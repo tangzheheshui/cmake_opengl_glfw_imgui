@@ -40,6 +40,7 @@ public:
     void setScissor(int x, int y, int w, int h) override;   // C2：坐标 = 目标左上原点
     void setSrgbWrite(bool enabled) override;               // 场景编码开 / UI 关
     void viewportSize(uint32_t& w, uint32_t& h) const override;   // 宽线展开换算用
+    void setBoneData(const void* data, uint32_t size) override;   // 骨骼动画（E6）
 
     void draw(uint32_t vertexCount, uint32_t firstVertex = 0) override;
     void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0) override;

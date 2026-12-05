@@ -220,7 +220,13 @@ void RenderSystem::runChurnTest() {
 }
 
 void RenderSystem::update() {
-
+    // E6：骨骼动画——每帧推进动画状态（骨骼矩阵在 Model::update 里算好，
+    // 绘制期经 cmd->setBoneData 上传）。空实现曾是动画不动的根因之一。
+    if (mCurScene) {
+        for (auto& obj : mCurScene->GetObjs()) {
+            obj->update();
+        }
+    }
 }
 
 void RenderSystem::BeginDraw() {
@@ -392,19 +398,26 @@ void RenderSystem::drawRhiSceneContents() {
                 }();
                 if (mtThreads > 1 && opaque.size() > 64
                     && m_rhiDevice->backend() == rhi::Backend::Vulkan && !multi) {
+                    // RHI_MT_STATS=1：分段计时（定位录制并行的瓶颈）
+                    static const bool mtStats = (std::getenv("RHI_MT_STATS") != nullptr);
+                    const auto tMT0 = std::chrono::high_resolution_clock::now();
                     ensureSecondaryLists(mtThreads + 1);   // +1 = 阴影 pass 列表（先提交）
                     // 阴影 pass 用第一个附加列表（提交顺序在批 0 之前）
                     recordShadowPass(m_secondaryLists[0]);
                     const size_t n = opaque.size();
                     const size_t perBatch = (n + mtThreads - 1) / mtThreads;
                     // 批 0（附加列表 1）：begin(clear) + 地面 + 批0 + end
+                    std::vector<double> mtBatchMs(mtThreads + 1, 0.0);   // RHI_MT_STATS
                     {
                         rhi::IRHICommandList* list = m_secondaryLists[1];
+                        const auto tb0 = std::chrono::high_resolution_clock::now();
                         list->beginRenderPass(rpClear);
                         recordGroundRHI(list, tileVP);
                         for (size_t i = 0; i < std::min(perBatch, n); ++i)
                             opaque[i]->draw(list, tileVP);
                         list->endRenderPass();
+                        mtBatchMs[1] = std::chrono::duration<double, std::milli>(
+                            std::chrono::high_resolution_clock::now() - tb0).count();
                     }
                     // 批 1..N-1（附加列表 2..N）：begin(load) + 批 + end（线程池）
                     if (!m_threadPool || m_threadPool->threadCount() < mtThreads - 1) {
@@ -415,13 +428,17 @@ void RenderSystem::drawRhiSceneContents() {
                         const size_t e = std::min(s + perBatch, n);
                         if (s >= e) continue;
                         rhi::IRHICommandList* list = m_secondaryLists[b + 1];
-                        m_threadPool->submit([list, &opaque, s, e, tileVP, &rpLoad]() {
+                        m_threadPool->submit([&mtBatchMs, b, list, &opaque, s, e, tileVP, &rpLoad]() {
+                            const auto tb = std::chrono::high_resolution_clock::now();
                             list->beginRenderPass(rpLoad);
                             for (size_t i = s; i < e; ++i) opaque[i]->draw(list, tileVP);
                             list->endRenderPass();
+                            mtBatchMs[b + 1] = std::chrono::duration<double, std::milli>(
+                                std::chrono::high_resolution_clock::now() - tb).count();
                         });
                     }
                     m_threadPool->waitAll();
+                    const auto tWait = std::chrono::high_resolution_clock::now();
                     // 主列表：begin(load) + 天空盒 + 透明 + end
                     cmd->beginRenderPass(rpLoad);
                     cmd->pushDebugLabel("RhiScene");
@@ -431,6 +448,23 @@ void RenderSystem::drawRhiSceneContents() {
                     }
                     for (auto& obj : transparent) obj->draw(cmd, tileVP);
                     cmd->endRenderPass();
+                    if (mtStats) {
+                        const auto tEnd = std::chrono::high_resolution_clock::now();
+                        static int mtFrames = 0;
+                        static double acc[5] = {};
+                        acc[0] += std::chrono::duration<double, std::milli>(tWait - tMT0).count();
+                        acc[1] += std::chrono::duration<double, std::milli>(tEnd - tWait).count();
+                        if (++mtFrames % 60 == 0) {
+                            char line[256]; int off = 0;
+                            off += std::snprintf(line + off, sizeof(line) - off,
+                                                 "[MTSTAT] submitWait=%.2fms mainTail=%.2fms batches=[",
+                                                 acc[0] / 60.0, acc[1] / 60.0);
+                            for (int b = 1; b <= mtThreads && off < (int)sizeof(line) - 16; ++b)
+                                off += std::snprintf(line + off, sizeof(line) - off, " %.2f", mtBatchMs[b]);
+                            ENGINE_LOG_INFO("%s ]", line);
+                            acc[0] = acc[1] = 0;
+                        }
+                    }
                 } else {
                     // 单线程：阴影 + 主列表 begin(clear) + 地面 + 全部 + 天空盒 + 透明 + end
                     recordShadowPass(cmd);

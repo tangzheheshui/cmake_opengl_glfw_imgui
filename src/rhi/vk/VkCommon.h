@@ -136,6 +136,10 @@ constexpr uint32_t kPushColorOffset = 64;  // vec4
 constexpr uint32_t kPushTotalSize   = 128;   // M4.3: 天空盒需双 mat4（uViewMat@0 + uProjMat@64）
 // 绘制级 uniform UBO 大小（engine::DrawUniforms = 176B，对齐预留到 256）
 constexpr uint32_t kDrawUniformsSize = 256;
+// 骨骼动画（E6）：骨骼矩阵数组容量（set0/binding1 动态 UBO）。
+// 与 legacy GLSL 的 MAX_BONES 一致；固定容量让 set0 布局与所有绘制通用。
+constexpr uint32_t kMaxBones = 100;
+constexpr uint32_t kBoneDataSize = kMaxBones * 64;   // 6400B
 // 采样槽位上限（= 描述符集 set1..setN，N 由设备 maxBoundDescriptorSets 裁）。
 // CAD 材质典型：albedo/normal/roughness/metal/emissive/AO/…，4 个不够。
 constexpr uint32_t kMaxTexSlots = 8;

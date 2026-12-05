@@ -70,6 +70,13 @@ public:
     // 屏幕空间展开类对象（宽线）据此换算像素→NDC，render 层不直接查 GL。
     virtual void viewportSize(uint32_t& w, uint32_t& h) const { w = 0; h = 0; }
 
+    // 骨骼矩阵数组（骨骼动画，E6）。data = 连续 mat4 列主序数组。
+    // GL：glUniformMatrix4fv 按 "uFinalBonesMatrices[0]" 整组上传；
+    // VK：整块写入帧内 uniform 环（绑定 set0 binding1 动态偏移），
+    //     着色器在 set0/binding1 声明 mat4 数组（数量固定，容量见 VkCommon kMaxBones）。
+    // 没调用的绘制走默认零块（着色器骨骼混合以 id<0 判空，退化为原位）。
+    virtual void setBoneData(const void* /*data*/, uint32_t /*size*/) {}
+
     // ---- 绘制 ----
     virtual void draw(uint32_t vertexCount, uint32_t firstVertex = 0) = 0;
     virtual void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0) = 0;

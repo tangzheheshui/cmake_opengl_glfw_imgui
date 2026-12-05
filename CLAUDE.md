@@ -66,7 +66,10 @@ DYLD_LIBRARY_PATH=/opt/homebrew/lib RHI_BACKEND=vulkan ./build/app/Debug/my_app
 #                  优先级低于 RHI_BACKEND 环境变量；文件已 gitignore）
 #   RHI_SMOKE   = 1 强制显示 RHI 冒烟三角形（无 UI 场景验证用）
 #   RHI_PROBE   = 1 第 30 帧回读屏幕中心像素打印（渲染链路验证）
-#   RHI_ASYNC_DEMO = 1 后台预解析 duck.dae（E5 流式加载验证；VK 生效，GL 同步退化）
+#   RHI_ASYNC_DEMO = 1 后台预解析模型（E5；两端通用）
+#   RHI_ANIM_DEMO  = 1 骨骼动画演示（E6：cesiumman.glb RHI 蒙皮，两端通用）
+#   RHI_STRESS / RHI_MT / RHI_FRAME_STATS / RHI_MT_STATS —— 多线程录制压测与基准
+#     （性能数据必须 RHI_VK_VALIDATION=0：验证层会把并行录制串行化，见 docs/6）
 #   RHI_EXIT_AFTER = <帧数> 跑完 N 帧正常退出（冒烟/回归，验证析构与缓存落盘）
 #   RHI_VK_MULTILIST = 1 多命令列表提交顺序自检（附加列表先、主列表后）
 #   RHI_CMDLIST_CHURN = <N> 附加列表创建/销毁压测（验证不累积）

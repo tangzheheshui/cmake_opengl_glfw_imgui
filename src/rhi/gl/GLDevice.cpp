@@ -694,8 +694,12 @@ void GLDevice::endFrame() {
     // RHI_PROBE / RHI_DUMP：第 30 帧回读验证（两者任一开启即触发）
     static bool probeEnabled = (std::getenv("RHI_PROBE") != nullptr);
     static bool dumpEnabled  = (std::getenv("RHI_DUMP")  != nullptr);
+    static int probeFrameTarget = [] {
+        const char* e = std::getenv("RHI_DUMP_FRAME");
+        return e ? std::atoi(e) : 30;   // 默认第 30 帧；骨骼动画验证用大帧号取不同姿态
+    }();
     static int probeFrame = 0;
-    if ((!probeEnabled && !dumpEnabled) || ++probeFrame != 30) return;
+    if ((!probeEnabled && !dumpEnabled) || ++probeFrame != probeFrameTarget) return;
     const int w = static_cast<int>(_size.width);
     const int h = static_cast<int>(_size.height);
     if (w <= 0 || h <= 0) return;

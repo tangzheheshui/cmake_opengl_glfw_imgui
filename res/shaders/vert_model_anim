@@ -1,8 +1,12 @@
 #version 330 core
+// E6 骨骼动画（RHI GL 路径）：与 VK 变体语义一致。
+// 属性布局（MeshPass 动画交错 VB）：pos0 + normal1 + uv2 + boneIds3 + weights4
+// + 实例矩阵5(mat4 占 5..8)。骨骼 id 用 vec4 承载（RHI 顶点格式只有 Float 族），
+// 着色器内 int() 取整。
 layout (location = 0) in vec3 aPos;
 layout (location = 1) in vec3 aNormal;
 layout (location = 2) in vec2 aTexCoord;
-layout (location = 3) in ivec4 aBoneIds; 
+layout (location = 3) in vec4 aBoneIds;
 layout (location = 4) in vec4 aWeights;
 layout (location = 5) in mat4 aInstanceMatrix;
 
@@ -24,24 +28,31 @@ out float vClipDistance;
 
 void main()
 {
-    vec4 totalPosition = vec4(1.0f);
+    vec4 totalPosition = vec4(0.0);
+    vec3 localNormal = vec3(0.0);
+    bool anyBone = false;
 
     for(int i = 0 ; i < MAX_BONE_INFLUENCE ; i++) {
-        int boneIndex = aBoneIds[i];
-        if(boneIndex == -1)
+        int boneIndex = int(aBoneIds[i] + 0.5);
+        if(boneIndex < 0)
             continue;
         if(boneIndex >= MAX_BONES) {
-            totalPosition = vec4(aPos,1.0f);
             break;
         }
-        vec4 localPosition = uFinalBonesMatrices[boneIndex] * vec4(aPos,1.0f);
-        totalPosition += localPosition * aWeights[i];
-   }
+        anyBone = true;
+        totalPosition += uFinalBonesMatrices[boneIndex] * vec4(aPos, 1.0) * aWeights[i];
+        // 法线用骨骼矩阵的 3x3（不含平移）加权
+        localNormal += mat3(uFinalBonesMatrices[boneIndex]) * aNormal * aWeights[i];
+    }
+    if (!anyBone) {
+        totalPosition = vec4(aPos, 1.0);   // 无骨骼权重：原位（bind pose）
+        localNormal = aNormal;
+    }
 
-    vs_out.pFragPos = (aInstanceMatrix * vec4(aPos, 1.0)).xyz;
+    vs_out.pFragPos = (aInstanceMatrix * totalPosition).xyz;
     vClipDistance = dot(vec4(vs_out.pFragPos, 1.0), uClipPlane);
     vs_out.pMatNormal = mat3(transpose(inverse(aInstanceMatrix)));
-    vs_out.pNormal = vs_out.pMatNormal * aNormal;
+    vs_out.pNormal = vs_out.pMatNormal * normalize(localNormal);
     vs_out.pTexCoord = aTexCoord;
-    gl_Position = uViewProj * aInstanceMatrix * totalPosition;// vec4(aPos, 1.0);
+    gl_Position = uViewProj * aInstanceMatrix * totalPosition;
 }

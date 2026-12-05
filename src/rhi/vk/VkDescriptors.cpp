@@ -23,14 +23,21 @@ bool VkDescriptors::init(VkDevice device, uint32_t minUboAlign,
 
 void VkDescriptors::createPoolsAndLayouts(uint32_t texSlotCount) {
     // ---- set0：帧数据（动态偏移 UBO）----
-    VkDescriptorSetLayoutBinding frameBinding{};
-    frameBinding.binding         = 0;
-    frameBinding.descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    frameBinding.descriptorCount = 1;
-    frameBinding.stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    // binding0 = 绘制数据（DrawUniforms，256B）；binding1 = 骨骼矩阵数组
+    // （E6 骨骼动画，kBoneDataSize）。普通绘制不声明 binding1（合法），
+    // 骨骼着色器声明之；动态偏移恒定 2 个（骨骼未用时指向零块）。
+    VkDescriptorSetLayoutBinding frameBindings[2]{};
+    frameBindings[0].binding         = 0;
+    frameBindings[0].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    frameBindings[0].descriptorCount = 1;
+    frameBindings[0].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    frameBindings[1].binding         = 1;
+    frameBindings[1].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    frameBindings[1].descriptorCount = 1;
+    frameBindings[1].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT;
     VkDescriptorSetLayoutCreateInfo fli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    fli.bindingCount = 1;
-    fli.pBindings    = &frameBinding;
+    fli.bindingCount = 2;
+    fli.pBindings    = frameBindings;
     VK_CHECK(vkCreateDescriptorSetLayout(_device, &fli, nullptr, &_frameSetLayout));
     _nameFn(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT,
             reinterpret_cast<uint64_t>(_frameSetLayout), "RHI_FrameSetLayout");
@@ -88,9 +95,10 @@ void VkDescriptors::growTexturePool() {
 }
 
 void VkDescriptors::growFramePool() {
+    // 每 set 两个 DYNAMIC binding（帧数据 + 骨骼数组，E6），descriptorCount 翻倍
     VkDescriptorPoolSize poolSize{};
     poolSize.type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    poolSize.descriptorCount = _frameCapSets;
+    poolSize.descriptorCount = _frameCapSets * 2;
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pi.maxSets       = _frameCapSets;
     pi.poolSizeCount = 1;
@@ -125,13 +133,21 @@ bool VkDescriptors::createFrameSet(VkBuffer ringBuffer, uint32_t tag, VkDescript
     }
 
     VkDescriptorBufferInfo bi{ringBuffer, 0, kDrawUniformsSize};
-    VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    w.dstSet          = outSet;
-    w.dstBinding      = 0;
-    w.descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    w.descriptorCount = 1;
-    w.pBufferInfo     = &bi;
-    vkUpdateDescriptorSets(_device, 1, &w, 0, nullptr);
+    VkDescriptorBufferInfo boneBi{ringBuffer, 0, kBoneDataSize};
+    VkWriteDescriptorSet ws[2]{};
+    ws[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    ws[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    ws[0].dstSet          = outSet;
+    ws[0].dstBinding      = 0;
+    ws[0].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    ws[0].descriptorCount = 1;
+    ws[0].pBufferInfo     = &bi;
+    ws[1].dstSet          = outSet;
+    ws[1].dstBinding      = 1;
+    ws[1].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    ws[1].descriptorCount = 1;
+    ws[1].pBufferInfo     = &boneBi;
+    vkUpdateDescriptorSets(_device, 2, ws, 0, nullptr);
 
     char name[48];
     std::snprintf(name, sizeof(name), "RHI_FrameSet_%u", tag);

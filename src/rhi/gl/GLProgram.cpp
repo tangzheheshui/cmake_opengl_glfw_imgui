@@ -140,4 +140,8 @@ void GLProgram::setMat4Array(const char* name, const float* m, int count) const 
     if (count > 0) glUniformMatrix4fv(loc(name), count, GL_FALSE, m);
 }
 
+GLint GLProgram::arrayElementCount(const char* name) const {
+    return loc((std::string(name) + "[0]").c_str());
+}
+
 } // namespace rhi

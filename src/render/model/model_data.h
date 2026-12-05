@@ -70,6 +70,7 @@ struct NodeAnim {
     }
     
     glm::mat4 getPosition(float ratio) {
+        if (positions.empty()) return glm::mat4(1.0f);   // E6：空通道防越界
         int index = ratio * positions.size();
         index = (index == positions.size()) ? (index-1) : index;
         ENGINE_LOG_WARN_ONCE("NodeAnim::getPosition index out of range: %d / %zu", index, positions.size());
@@ -77,6 +78,7 @@ struct NodeAnim {
     }
     
     glm::mat4 getRotation(float ratio) {
+        if (rotations.empty()) return glm::mat4(1.0f);   // E6：空通道防越界
         int index = ratio * rotations.size();
         index = (index == rotations.size()) ? (index-1) : index;
         auto rotation = glm::normalize(rotations[index].qua);
@@ -93,6 +95,14 @@ struct Animation {
     NodeAnim* findNodeAnim(const std::string &name) {
         for(auto &node : nodeAnims) {
             if (node.name == name) {
+                return &node;
+            }
+        }
+        // E6：FBX 动画通道名常带层级前缀（如 "Armature|Bone_00"），
+        // 节点名是裸名——按 "|" / ":" 之后的后缀再匹配一次
+        for(auto &node : nodeAnims) {
+            const size_t bar = node.name.find_last_of("|:");
+            if (bar != std::string::npos && node.name.substr(bar + 1) == name) {
                 return &node;
             }
         }

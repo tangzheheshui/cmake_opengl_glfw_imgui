@@ -168,32 +168,96 @@ void MeshPass::ensureRHIResources(rhi::IRHIDevice* device) {
     m_rhiBuilt = true;
 }
 
+// E6 骨骼动画资源的独立惰性构建：第一次 ensure 常发生在阴影/拾取路径
+// （此时骨骼矩阵尚未挂到 MeshPass 上，m_matBone 为空，只建了静态资源），
+// 动画资源必须等 DrawRHI 携带骨骼矩阵时再建，不能挂在 m_rhiBuilt 一次性开关里。
+bool MeshPass::ensureAnimResources(rhi::IRHIDevice* device) {
+    if (m_rhiPipelineAnim.valid() && m_rhiVBAnim.valid()) return true;
+    const auto& md = m_mesh_data;
+    const size_t vn = md->positions.size();
+    if (vn == 0 || md->indices.empty()) return false;
+
+    // ---- 专用交错 VB（16 float/顶点）+ 专用管线 ----
+    // 静态 VB 仍保留，供阴影/拾取走 bind pose。
+    // 着色器按贴图/纯色分路：GL 侧 vert_model_anim 共用，VK 侧颜色路径有专属变体。
+    std::vector<float> av;
+    av.reserve(vn * 16);
+    for (size_t i = 0; i < vn; ++i) {
+        const auto& p = md->positions[i];
+        const glm::vec3 n = i < md->normals.size() ? md->normals[i] : glm::vec3(0, 1, 0);
+        const glm::vec2 t = i < md->coords.size() ? md->coords[i] : glm::vec2(0);
+        const glm::ivec4 id = i < md->boneIDs.size() ? md->boneIDs[i] : glm::ivec4(-1);
+        const glm::vec4 w   = i < md->weights.size() ? md->weights[i] : glm::vec4(0);
+        const float vals[16] = {
+            p.x, p.y, p.z, n.x, n.y, n.z, t.x, t.y,
+            static_cast<float>(id.x), static_cast<float>(id.y),
+            static_cast<float>(id.z), static_cast<float>(id.w),
+            w.x, w.y, w.z, w.w,
+        };
+        av.insert(av.end(), vals, vals + 16);
+    }
+
+    rhi::GraphicsPipelineDesc adesc;
+    adesc.shaders = {
+        { rhi::ShaderStage::Vertex,   m_textured ? "vert_model_anim" : "vert_model_anim_color" },
+        { rhi::ShaderStage::Fragment, m_textured ? "frag_model"       : "frag_model_color" },
+    };
+    adesc.vertexLayout.stride = 16 * sizeof(float);   // pos3+normal3+uv2+boneId4+weight4
+    adesc.vertexLayout.instanceStride = sizeof(Matrix);
+    adesc.vertexLayout.attributes = {
+        { 0, rhi::VertexFormat::Float3, 0,  false },
+        { 1, rhi::VertexFormat::Float3, 12, false },
+        { 2, rhi::VertexFormat::Float2, 24, false },
+        { 3, rhi::VertexFormat::Float4, 32, false },   // 骨骼 id（float 承载）
+        { 4, rhi::VertexFormat::Float4, 48, false },   // 权重
+        { 5, rhi::VertexFormat::Float4, 0,  true },    // 实例矩阵 4 行
+        { 6, rhi::VertexFormat::Float4, 16, true },
+        { 7, rhi::VertexFormat::Float4, 32, true },
+        { 8, rhi::VertexFormat::Float4, 48, true },
+    };
+    adesc.primitive = rhi::PrimitiveType::Triangles;
+    adesc.cull      = rhi::CullMode::Back;
+    adesc.depth     = { true, true };
+    _animPipelineDesc = adesc;
+    m_rhiPipelineAnim = device->createPipeline(adesc);
+
+    rhi::BufferDesc avbDesc;
+    avbDesc.size = static_cast<uint32_t>(av.size() * sizeof(float));
+    avbDesc.usage = rhi::BUF_VERTEX;
+    avbDesc.initialData = av.data();
+    m_rhiVBAnim = device->createBuffer(avbDesc);
+    ENGINE_LOG_INFO("[ANIM] skeletal pipeline ready (%zu verts, %zu bones%s)",
+                    vn, m_matBone->size(), m_textured ? "" : ", color path");
+    return m_rhiPipelineAnim.valid() && m_rhiVBAnim.valid();
+}
+
 bool MeshPass::DrawRHI(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, float opacity) {
     auto& rs = RenderSystem::getInstance();
     auto* device = rs.rhiDevice();
     if (!device) return false;
 
-    // M4.2 限制：动画 / 阴影 / 拾取 / 多视口暂未迁移
-    if (m_matBone && !m_matBone->empty()) {
-        ENGINE_LOG_WARN_ONCE("[RHI] animated model not migrated yet (M4.3)");
-        return false;
-    }
     if (flags & (DrawOption::DRAW_SHADOW | DrawOption::DRAW_PICK)) {
         ENGINE_LOG_WARN_ONCE("[RHI] shadow/pick use dedicated entry points (DrawShadowRHI/DrawPickRHI)");
         return false;
     }
 
+    const bool anim = hasBones();
     ensureRHIResources(device);
     if (!m_rhiPipeline.valid() || !m_rhiVB.valid() || !m_rhiIB.valid()) return false;
+    if (anim && !ensureAnimResources(device)) {
+        ENGINE_LOG_WARN_ONCE("[ANIM] skeletal pipeline unavailable; skip animated mesh");
+        return false;
+    }
     const auto& md = m_mesh_data;
 
-    // E4：LOD 选择——相机到本对象第一个实例的距离超过阈值时换简化网格
-    rhi::BufferHandle drawVB = m_rhiVB;
+    // 绘制数据源：动画模型走专用交错 VB（含 boneIds/weights）+ 动画管线；
+    // LOD（E4）只作用于静态网格（动画模型保持完整网格）。
+    rhi::BufferHandle drawVB = anim ? m_rhiVBAnim : m_rhiVB;
     rhi::BufferHandle drawIB = m_rhiIB;
     uint32_t drawIndexCount = static_cast<uint32_t>(md->indices.size());
     {
         const auto& st = rs.settings();
-        if (st.lodEnabled && !matModel.empty()) {
+        if (!anim && st.lodEnabled && !matModel.empty()) {
             const float* m0 = matModel[0].buffer();
             const glm::vec3 center(m0[12], m0[13], m0[14]);
             const glm::vec3 cam = rs.activeCameraPos();
@@ -223,9 +287,10 @@ bool MeshPass::DrawRHI(rhi::IRHICommandList* cmd, const std::vector<Matrix> &mat
     const int displayMode = rs.settings().displayMode;
 
     // D3：透明对象走 blend 变体（depthWrite 关 + srcAlpha 混合；管线惰性建，
-    // 附件格式与 opaque 一致——B4 契约的 swapchain 兼容约束）
+    // 附件格式与 opaque 一致——B4 契约的 swapchain 兼容约束）。
+    // E6：动画模型从动画 desc 建自己的 blend 变体。
     const bool transparent = (opacity < 0.999f);
-    if (transparent && !m_rhiPipelineBlend.valid()) {
+    if (transparent && !anim && !m_rhiPipelineBlend.valid()) {
         rhi::GraphicsPipelineDesc bdesc = _lastPipelineDesc;
         bdesc.blend.blendEnable = true;
         bdesc.depth.depthWrite  = false;
@@ -234,11 +299,24 @@ bool MeshPass::DrawRHI(rhi::IRHICommandList* cmd, const std::vector<Matrix> &mat
             ENGINE_LOG_WARN_ONCE("[RHI] blend pipeline creation failed; falls back to opaque");
         }
     }
-    const rhi::PipelineHandle pipe = (transparent && m_rhiPipelineBlend.valid())
-                                         ? m_rhiPipelineBlend : m_rhiPipeline;
+    if (transparent && anim && !m_rhiPipelineAnimBlend.valid()) {
+        rhi::GraphicsPipelineDesc bdesc = _animPipelineDesc;
+        bdesc.blend.blendEnable = true;
+        bdesc.depth.depthWrite  = false;
+        m_rhiPipelineAnimBlend = device->createPipeline(bdesc);
+    }
+    rhi::PipelineHandle pipe;
+    if (anim) {
+        pipe = (transparent && m_rhiPipelineAnimBlend.valid())
+                   ? m_rhiPipelineAnimBlend : m_rhiPipelineAnim;
+    } else {
+        pipe = (transparent && m_rhiPipelineBlend.valid())
+                   ? m_rhiPipelineBlend : m_rhiPipeline;
+    }
 
-    // D5：线框管线（solid 着色器 + PolygonMode::Line，惰性建）
-    const bool wireNeeded = (displayMode != 0);
+    // D5：线框管线（solid 着色器 + PolygonMode::Line，惰性建）。
+    // E6：动画模型不支持线框（布局不同），保持实体着色。
+    const bool wireNeeded = (displayMode != 0) && !anim;
     if (wireNeeded && !m_rhiPipelineWire.valid()) {
         rhi::GraphicsPipelineDesc wdesc;
         wdesc.shaders = {
@@ -414,6 +492,12 @@ bool MeshPass::DrawRHI(rhi::IRHICommandList* cmd, const std::vector<Matrix> &mat
                         hasMetalroughTex ? 1.0f : 0.0f, hasAoTex ? 1.0f : 0.0f);
     cmd->setDrawUniforms(m_rhiUniformBlock, &du, sizeof(du));   // 重提（含纹理标记）
 
+    // E6：骨骼矩阵整组上传（动画模型才有；GL 按 uniform 数组截断，VK 进帧内环）
+    if (anim) {
+        cmd->setBoneData(m_matBone->data(),
+                         static_cast<uint32_t>(m_matBone->size() * sizeof(glm::mat4)));
+    }
+
     // V3-19：阴影贴图固定占槽 4（set5），材质纹理只用槽 0..3
     if (shadowTex.valid()) {
         cmd->bindTexture(shadowTex, 4, "uShadowMap");
@@ -427,8 +511,9 @@ bool MeshPass::DrawRHI(rhi::IRHICommandList* cmd, const std::vector<Matrix> &mat
     cmd->drawIndexed(drawIndexCount,
                      static_cast<uint32_t>(matModel.size()));
 
-    // D5：着色+边线 —— 第二遍线框（深度偏移已在管线里，防止 z-fighting）
-    if (displayMode == 2 && m_rhiPipelineWire.valid()) {
+    // D5：着色+边线 —— 第二遍线框（深度偏移已在管线里，防止 z-fighting）。
+    // E6：动画模型跳过（线框布局是静态的，会画出 bind pose）。
+    if (displayMode == 2 && !anim && m_rhiPipelineWire.valid()) {
         cmd->bindPipeline(m_rhiPipelineWire);
         cmd->setUniform("uViewProj", rhi::UniformValue::fromMat4(glm::value_ptr(vp)));
         const glm::vec4 wc = wireColorOf();

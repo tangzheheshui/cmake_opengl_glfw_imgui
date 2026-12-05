@@ -128,8 +128,14 @@ void VkCommandList::beginFrameSlot(uint32_t slot) {
     static const uint8_t kZeros[kDrawUniformsSize] = {};
     const uint32_t zeroOff = ring.alloc(kZeros, kDrawUniformsSize);
     _uniformOffset = (zeroOff == UINT32_MAX) ? 0 : zeroOff;
+    // E6：骨骼块零块（set0/binding1 动态 UBO；没调 setBoneData 的绘制指这里，
+    // 着色器骨骼混合以 id<0 判空，全零矩阵 × 权重 0 = 原位）
+    static const uint8_t kZeroBones[kBoneDataSize] = {};
+    const uint32_t boneZeroOff = ring.alloc(kZeroBones, kBoneDataSize);
+    _boneOffset = (boneZeroOff == UINT32_MAX) ? 0 : boneZeroOff;
     for (auto& s : _lastSets) s = VK_NULL_HANDLE;
-    _lastOffset  = UINT32_MAX;
+    _lastOffset     = UINT32_MAX;
+    _lastBoneOffset = UINT32_MAX;
     _pushDirty   = false;
     _curPipeline = PipelineHandle{};
 }
@@ -482,6 +488,32 @@ void VkCommandList::setDrawUniforms(UniformBlockHandle /*block*/, const void* da
     if (off != UINT32_MAX) _uniformOffset = off;
 }
 
+// E6 骨骼动画：矩阵数组整块追加进帧内环（set0/binding1 的动态偏移）。
+// UBO range 固定 kBoneDataSize，不足部分补零——着色器按容量读，读到邻块
+// 数据会闪现别处的骨骼。与 setDrawUniforms 同一环同一生命周期。
+void VkCommandList::setBoneData(const void* data, uint32_t size) {
+    _used = true;
+    claimThread();
+    if (!data || size == 0) return;
+
+    static thread_local uint8_t block[kBoneDataSize];
+    const uint32_t n = size < kBoneDataSize ? size : kBoneDataSize;
+    std::memcpy(block, data, n);
+    if (n < kBoneDataSize) std::memset(block + n, 0, kBoneDataSize - n);
+
+    detail::FrameUniformRing& ring = _rings[_slot];
+    uint32_t off = ring.alloc(block, kBoneDataSize);
+    if (off == UINT32_MAX) {
+        if (!ring.grow(ring.capacity() * 2) ||
+            !_device->createFrameSet(ring.buffer(), _slot, _frameSets[_slot])) {
+            ENGINE_LOG_ERROR("[VK] bone data ring grow failed; draw uses stale bones");
+            return;
+        }
+        off = ring.alloc(block, kBoneDataSize);
+    }
+    if (off != UINT32_MAX) _boneOffset = off;
+}
+
 void VkCommandList::setViewport(float x, float y, float w, float h) {
     // B3a：本后端统一用负高度 viewport 实现 GL 约定的 y 向上
     // （beginRenderPass 传入 y=+height / h=-height；maintenance1，Vulkan 1.1 核心）。
@@ -508,7 +540,7 @@ void VkCommandList::applyPushConstants() {
     }
 }
 
-// V3-2：一次绑 5 个描述符集（set0..4），动态偏移只有 set0 一个。
+// V3-2：一次绑 N 个描述符集（set0..N），set0 两个动态偏移（帧数据 + 骨骼数组，E6）。
 // 纹理槽没绑时用白纹理兜底（避免描述符未定义）。
 // 相邻绘制常共用同一组纹理 + 同一块 uniform，缓存命中就跳过绑定命令。
 void VkCommandList::bindDescriptorState() {
@@ -522,18 +554,19 @@ void VkCommandList::bindDescriptorState() {
         sets[i + 1] = texSet ? texSet : _device->fallbackTextureSet(i);
     }
 
-    bool same = (_lastOffset == _uniformOffset);
+    bool same = (_lastOffset == _uniformOffset && _lastBoneOffset == _boneOffset);
     for (uint32_t i = 0; same && i < 1 + texSlots; ++i) {
         same = (_lastSets[i] == sets[i]);
     }
     if (same) return;
 
-    const uint32_t dynOffset = _uniformOffset;
+    const uint32_t dynOffsets[2] = {_uniformOffset, _boneOffset};
     vkCmdBindDescriptorSets(commandBuffer(), VK_PIPELINE_BIND_POINT_GRAPHICS,
                             _device->pipelineLayout(), 0, 1 + texSlots,
-                            sets, 1, &dynOffset);
+                            sets, 2, dynOffsets);
     for (uint32_t i = 0; i < 1 + texSlots; ++i) _lastSets[i] = sets[i];
-    _lastOffset = _uniformOffset;
+    _lastOffset     = _uniformOffset;
+    _lastBoneOffset = _boneOffset;
 }
 
 void VkCommandList::draw(uint32_t vertexCount, uint32_t firstVertex) {

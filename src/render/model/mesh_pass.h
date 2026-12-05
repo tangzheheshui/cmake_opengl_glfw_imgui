@@ -35,6 +35,7 @@ public:
                        const Matrix& lightVP, const std::vector<Matrix>& matModel);
 protected:
     void ensureRHIResources(rhi::IRHIDevice* device);   // 惰性创建 RHI 资源
+    bool ensureAnimResources(rhi::IRHIDevice* device);  // E6：骨骼资源独立惰性建
 public:
     std::shared_ptr<Material> m_material;
     std::shared_ptr<MeshData> m_mesh_data;
@@ -49,6 +50,13 @@ public:
     rhi::PipelineHandle m_rhiPipelineBlend;   // D3：透明变体（blend+depthWrite off，惰性建）
     rhi::PipelineHandle m_rhiPipelineWire;    // D5：线框变体（solid 着色器 + Line 模式，惰性建）
     rhi::GraphicsPipelineDesc _lastPipelineDesc;   // D3：blend 变体从 opaque desc 复制改状态
+    // E6 骨骼动画：专用管线（vert_model_anim）+ 专用交错 VB（带 boneIds/weights）。
+    // 静态 VB 仍保留供阴影/拾取（bind pose）；透明变体同样从动画 desc 惰性建。
+    bool hasBones() const { return m_matBone && !m_matBone->empty(); }
+    rhi::PipelineHandle m_rhiPipelineAnim;
+    rhi::PipelineHandle m_rhiPipelineAnimBlend;
+    rhi::BufferHandle   m_rhiVBAnim;
+    rhi::GraphicsPipelineDesc _animPipelineDesc;
     rhi::UniformBlockHandle m_rhiUniformBlock;
     // E4：LOD——顶点聚簇简化网格（惰性构建，首次需要时生成）
     rhi::BufferHandle m_rhiVB1;

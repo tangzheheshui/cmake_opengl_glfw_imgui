@@ -245,7 +245,12 @@ void VulkanDevice::endFrame() {
     // 单帧调试路径，允许同步 vkQueueWaitIdle。
     static int frameCount = 0;
     static bool probeEnabled = (std::getenv("RHI_PROBE") != nullptr);
-    if (probeEnabled && ++frameCount == 30) {
+    // 目标帧可调（RHI_DUMP_FRAME，默认 30）；骨骼动画验证用大帧号取不同姿态
+    static const int probeFrameTarget = [] {
+        const char* e = std::getenv("RHI_DUMP_FRAME");
+        return e ? std::atoi(e) : 30;
+    }();
+    if (probeEnabled && ++frameCount == probeFrameTarget) {
         vkQueueWaitIdle(_queue);   // 主提交完成；图像处于 PRESENT_SRC，仍 acquired
         VkBuffer readback;
         VkMemAlloc readbackMem;   // E1：子分配 + 页持久映射

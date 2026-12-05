@@ -198,6 +198,19 @@ void buildScene(const std::string& rootPath, bool useVulkan) {
         ENGINE_LOG_INFO("[PBR] 5 ducks: 粗糙木 -> 光滑塑料 -> 陶瓷 -> 金属 -> 镜面金属");
     }
 
+    // 骨骼动画演示（RHI_ANIM_DEMO=1）：带骨骼的 FBX 角色，E6 RHI 蒙皮路径
+    // （vert_model_anim 顶点混合 + setBoneData 每帧骨骼矩阵上传，GL/VK 同一实现）
+    if (std::getenv("RHI_ANIM_DEMO")) {
+        auto animMan = std::make_shared<Model>();
+        animMan->LoadFile(engine::fs::utf8FromPath(
+            engine::fs::pathFromUtf8(rootPath) / "res" / "model" / "cesiumman.glb"));
+        animMan->setCount(1);
+        animMan->setPosition(0, {3.0f, 0.0f, -3.0f});
+        animMan->setScale(0, 1.0f);   // 角色本体 ~1.8m，无需缩放
+        pScene->AddObj(animMan);
+        ENGINE_LOG_INFO("[ANIM] RHI_ANIM_DEMO: cesiumman.glb loaded (skeletal path; CC-BY, Analytical Graphics)");
+    }
+
     // PBR 贴图演示（RHI_PBR_TEX=1）：6 个 ambientCG 材质（albedo/normal/metalrough/ao）
     if (std::getenv("RHI_PBR_TEX")) {
         const char* mats[] = {

@@ -45,6 +45,9 @@ public:
     void setFloat4(const char* name, float x, float y, float z, float w) const;
     void setMat4(const char* name, const float m[16]) const;
     void setMat4Array(const char* name, const float* m, int count) const;
+    // uniform 数组的实际元素数（glGetUniformLocation(name + "[0]")）。
+    // 着色器未声明该数组时返回 -1；E6 骨骼上传按它截断，防越界。
+    GLint arrayElementCount(const char* name) const;
 
 private:
     GLint loc(const char* name) const;   // 首查缓存

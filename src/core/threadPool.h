@@ -14,6 +14,9 @@
 
 #include <thread>
 #include <mutex>
+#ifdef __APPLE__
+#include <pthread.h>
+#endif
 #include <condition_variable>
 #include <queue>
 #include <functional>
@@ -48,6 +51,11 @@ public:
 
 private:
     void workerLoop() {
+#ifdef __APPLE__
+        // 录制是用户可感知的关键路径：显式声明 QoS，避免被调度到能效核
+        // （实测 std::thread 默认策略下工作线程每笔绘制慢 ~4 倍，蒙皮核心全在 P 核忙别的）
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
         while (true) {
             std::function<void()> fn;
             {

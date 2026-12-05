@@ -322,6 +322,20 @@ void GLCommandList::viewportSize(uint32_t& w, uint32_t& h) const {
     h = _vpH;
 }
 
+// 骨骼矩阵整组上传（骨骼动画，E6）。按管线 uniform 数组的实际元素数截断——
+// 着色器只声明 MAX_BONES 个元素，多传会被驱动拒绝（	glUniform*RangeExceeded）。
+void GLCommandList::setBoneData(const void* data, uint32_t size) {
+    if (!data || size == 0 || !_curPipeline.valid()) return;
+    const GLPipeline& pipe = _device->pipeline(_curPipeline);
+    if (!pipe.program) return;
+    pipe.program->use();
+    const GLint count = pipe.program->arrayElementCount("uFinalBonesMatrices");
+    if (count <= 0) return;   // 当前管线不消费骨骼矩阵（如拾取/阴影）
+    const uint32_t n = std::min<uint32_t>(static_cast<uint32_t>(count), size / sizeof(float) / 16);
+    pipe.program->setMat4Array("uFinalBonesMatrices",
+                               static_cast<const float*>(data), static_cast<int>(n));
+}
+
 void GLCommandList::setSrgbWrite(bool enabled) {
     if (enabled) glEnable(GL_FRAMEBUFFER_SRGB);
     else         glDisable(GL_FRAMEBUFFER_SRGB);

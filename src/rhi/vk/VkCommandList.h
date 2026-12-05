@@ -33,6 +33,7 @@ public:
                      const char* samplerName = nullptr) override;
     void setViewport(float x, float y, float w, float h) override;
     void viewportSize(uint32_t& w, uint32_t& h) const override { w = _vpW; h = _vpH; }
+    void setBoneData(const void* data, uint32_t size) override;   // 骨骼动画（E6）
     void setScissor(int x, int y, int w, int h) override;   // C2：VK 帧缓冲即左上原点，直接透传
 
     void draw(uint32_t vertexCount, uint32_t firstVertex = 0) override;
@@ -98,9 +99,12 @@ private:
     TextureHandle _texSlots[kMaxTexSlots];
     // 当前绘制数据块在帧内环里的偏移（setDrawUniforms 更新）
     uint32_t      _uniformOffset = 0;
+    // 骨骼矩阵块偏移（E6；setBoneData 更新，未用时指零块）
+    uint32_t      _boneOffset = 0;
     // 去重缓存：和上次绑定完全一致就跳过 vkCmdBindDescriptorSets
     VkDescriptorSet _lastSets[1 + kMaxTexSlots] = {};
     uint32_t        _lastOffset = UINT32_MAX;
+    uint32_t        _lastBoneOffset = UINT32_MAX;
 
     // V3-12：本 Pass 实际附件格式 + 与当前管线不匹配时跳过绘制
     bool   _passHasColor = false;

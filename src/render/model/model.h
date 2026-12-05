@@ -99,7 +99,7 @@ private:
     void loadFileInternal(const std::string &path);
     void processNode(aiNode* node, const aiScene* scene, std::shared_ptr<Node> nodeParent);
     std::shared_ptr<Mesh> processMesh(aiMesh *mesh, const aiScene *scene);
-    void processBoneWeightForVertices(aiMesh *mesh, std::shared_ptr<MeshData> meshData);
+    void processBoneWeightForVertices(aiMesh *mesh, std::shared_ptr<MeshData> meshData, const aiScene* scene);
     void processTexture(const aiScene* scene);
     void processMaterial(const aiScene* scene);
     void processAnimation(const aiScene* scene);

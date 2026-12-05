@@ -318,7 +318,7 @@ void Model::processNode(aiNode* node, const aiScene* scene, std::shared_ptr<Node
     }
 }
 
-void Model::processBoneWeightForVertices(aiMesh *mesh, std::shared_ptr<MeshData> meshData) {
+void Model::processBoneWeightForVertices(aiMesh *mesh, std::shared_ptr<MeshData> meshData, const aiScene* scene) {
     if (!mesh) {
         return;
     }
@@ -334,8 +334,35 @@ void Model::processBoneWeightForVertices(aiMesh *mesh, std::shared_ptr<MeshData>
         {
             BoneInfo newBoneInfo;
             newBoneInfo.index = m_BoneCounter;
-            newBoneInfo.offset = AssimpGLMHelpers::ConvertMatrixToGLMFormat(
-                                                                            mesh->mBones[boneIndex]->mOffsetMatrix);
+            // E6：offset = inverse(骨骼 bind 全局变换)——沿 aiBone::mNode 父链自算，
+            // assimp 对部分 FBX（Blender 导出）给的 mOffsetMatrix 与节点链空间不一致；
+            // 拿不到节点时退回 mOffsetMatrix
+            glm::mat4 offset;
+            aiBone* bone = mesh->mBones[boneIndex];
+            aiNode* boneNode = nullptr;
+            if (scene && scene->mRootNode) {
+                // E6：按名字在 aiNode 树里找骨骼节点（assimp FBX 不填 aiBone::mNode）
+                struct Finder {
+                    static aiNode* find(aiNode* n, const std::string& name) {
+                        if (name == n->mName.C_Str()) return n;
+                        for (unsigned i = 0; i < n->mNumChildren; ++i) {
+                            if (aiNode* r = find(n->mChildren[i], name)) return r;
+                        }
+                        return nullptr;
+                    }
+                };
+                boneNode = Finder::find(scene->mRootNode, boneName);
+            }
+            if (boneNode) {
+                aiMatrix4x4 g = boneNode->mTransformation;
+                for (aiNode* p = boneNode->mParent; p; p = p->mParent) {
+                    g = p->mTransformation * g;
+                }
+                offset = AssimpGLMHelpers::ConvertMatrixToGLMFormat(g.Inverse());
+            } else {
+                offset = AssimpGLMHelpers::ConvertMatrixToGLMFormat(bone->mOffsetMatrix);
+            }
+            newBoneInfo.offset = offset;
             m_model_data.mapBoneInfo[boneName] = newBoneInfo;
             boneID = m_BoneCounter;
             m_BoneCounter++;
@@ -441,7 +468,7 @@ std::shared_ptr<Mesh> Model::processMesh(aiMesh *mesh, const aiScene *scene) {
     // 材质索引
     meshData->index_material = mesh->mMaterialIndex;
 
-    processBoneWeightForVertices(mesh, meshData);
+    processBoneWeightForVertices(mesh, meshData, scene);
     
     auto pMesh = std::make_shared<Mesh>(meshData, m_model_data.materials[mesh->mMaterialIndex]);
     return pMesh;
@@ -547,12 +574,17 @@ void Model::updateNode(Node* node, Node* nodeParent) {
         return;
     }
     
-    if (nodeParent) {
+    // E6 修复：子节点合成「自己的」局部变换（旧实现取 nodeParent->transformation，
+    // 层级错乱把蒙皮顶点推出数百单位外）；根节点取自身变换（动画通道覆盖）。
+    if (!nodeParent) {
+        auto rootAni = m_model_data.animation.findNodeAnim(node->name);
+        node->matCur = rootAni ? rootAni->getMat4(m_anim_ratio) : node->transformation;
+    } else {
         auto nodeAni = m_model_data.animation.findNodeAnim(node->name);
         if (nodeAni) {
             node->matCur = nodeParent->matCur * nodeAni->getMat4(m_anim_ratio);
         } else {
-            node->matCur = nodeParent->matCur * nodeParent->transformation;
+            node->matCur = nodeParent->matCur * node->transformation;
         }
     }
     
