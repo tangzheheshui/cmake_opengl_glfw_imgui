@@ -303,7 +303,27 @@ tr:last-child td{border-bottom:none}
 <!-- ============ L1 ============ -->
 <div class="panel" id="p1">
   <div class="pan-head"><span class="pnum">L1</span><span class="ptitle">应用层：我有一扇窗，一双手</span></div>
-  <p class="lead"><b>GlfwHost 一个类讲不完这层，但它讲完了这层的「状态」</b>——窗口、输入回调、ImGui 生命周期、一张 DeviceDesc 参数表，全部住在它身上。这层的「流程」在 <code>main.cpp</code>：启动九步 + 每帧四步 + 关闭三步。所以答案是：<b>看类知道它持有什么，看 main 知道它干什么</b>。</p>
+  <p class="lead"><b>GlfwHost 不是什么系统，就是我们自己写的两个文件</b>（<code>app/GlfwHost.h/.cpp</code>，约 300 行的壳类）。窗口真正是第三方库 <b>GLFW</b>（<code>3rdparty/glfw/</code>）创建的，GlfwHost 只是包了一层调用。</p>
+
+  <div class="flow">
+    <div class="ftitle">先破题：「Host（宿主）」是什么？窗口到底谁建的？</div>
+      <div class="fnode start"><b>Host = 宿主 = 你这个 app 自己</b><div class="fd">引擎是<b>库</b>，设计上要被嵌进别的软件（比如 CAD 主程序）。别人的主程序叫「宿主」——它负责出窗口、出鼠标键盘。我们的示例 app 扮演的就是宿主，所以包 GLFW 的类叫 GlfwHost。名字抽象，本质就是个「窗口壳」；叫 AppWindow 会更好懂。</div></div>
+      <div class="farr">↓ 窗口创建的真实链路（就在 GlfwHost::createWindow 里，共 6 行）</div>
+      <div class="fnode"><b>① glfwInit()</b><div class="fd">初始化 GLFW 库</div></div>
+      <div class="farr">↓</div>
+      <div class="fnode"><b>② glfwWindowHint(...)</b><div class="fd">VK 模式：GLFW_NO_API（别建 GL 上下文）；GL 模式：要 3.3 core + sRGB capable</div></div>
+      <div class="farr">↓</div>
+      <div class="fnode vk"><b>③ glfwCreateWindow(1600, 900, ...) —— 这一行真正创建操作系统窗口</b><div class="fd">macOS 上是 NSWindow，Windows 上是 HWND——GLFW 替你做了这些平台细节</div></div>
+      <div class="farr">↓ GL 模式</div>
+      <div class="fnode"><b>④ glfwMakeContextCurrent + gladLoadGLLoader</b><div class="fd">GL 上下文设为当前；加载 GL 函数指针（glad 库）</div></div>
+      <div class="farr">↓</div>
+      <div class="fnode"><b>⑤ glfwSetXxxCallback × 5</b><div class="fd">鼠标/滚轮/按键回调 → 转发给 RenderSystem（引擎自己不碰 GLFW）</div></div>
+      <div class="farr">↓</div>
+      <div class="fnode end"><b>⑥ DeviceDesc = 一张「开机参数表」</b><div class="fd">我们自己定义的结构体（rhi/RhiTypes.h）：宽高、窗口句柄、swapBuffers 函数指针、VK surface 回调、着色器路径。全是数字和函数指针，没有魔法。引擎拿着它创建 Vulkan/OpenGL 设备。</div></div>
+    <div class="fnote2">结论：这层 = <b>GlfwHost 持状态</b>（窗口/回调/参数表/ImGui）+ <b>main.cpp 管流程</b>（启动→每帧→关闭）。下面的步骤表按这个顺序展开。</div>
+  </div>
+
+  <p class="lead" style="margin-top:14px"><b>再看这层的「流程」</b>：<code>main.cpp</code> 启动 7 步 + 每帧 4 步 + 关闭 3 步，全部在下面的步骤表里，左列是干了什么、右列是真代码。</p>
 
   <div class="roster" style="--c:var(--l1)">
     <div class="rc"><div class="rh">包含</div><ul>
