@@ -5,6 +5,7 @@
 //  顶部主菜单栏（BeginMainMenuBar）：固定横跨窗口上方，像普通软件菜单。
 //
 #include "DebugPanel.h"
+#include "SceneDemo.h"
 #include "rhi/IRHIDevice.h"
 #include "RenderSystem.h"
 #include "scene.h"
@@ -27,8 +28,11 @@ void DebugPanel::draw(RenderSettings& settings, const rhi::IRHIDevice* device) {
 
     // ---- 渲染 ----
     if (ImGui::BeginMenu("渲染")) {
-        ImGui::MenuItem("RHI 冒烟三角形", nullptr, &settings.rhiSmokeTriangle);
-        ImGui::MenuItem("RHI 贴图四边形", nullptr, &settings.rhiTexQuad);
+        // 开发验证设施走环境变量（RHI_SMOKE / RHI_TEXQUAD），面板不再展示
+        static bool animDemo = false;
+        if (ImGui::MenuItem("骨骼动画角色", nullptr, &animDemo)) {
+            SceneDemo::setAnimatedDemo(animDemo);   // E6：UI 开关加载/隐藏 cesiumman
+        }
         ImGui::Separator();
         ImGui::MenuItem("阴影 Pass", nullptr, &settings.drawShadowPass);
         ImGui::MenuItem("天空盒 Pass", nullptr, &settings.drawSkyPass);
@@ -39,6 +43,9 @@ void DebugPanel::draw(RenderSettings& settings, const rhi::IRHIDevice* device) {
     if (ImGui::BeginMenu("显示")) {
         const char* modes[] = { "着色", "线框", "着色+边线" };
         ImGui::Combo("显示模式", &settings.displayMode, modes, 3);
+        const char* selStyles[] = { "混色", "描边", "线框叠加", "呼吸混色" };
+        ImGui::Combo("选中效果", &settings.selectionStyle, selStyles, 4);
+        ImGui::TextDisabled("描边/线框在 PBR 材质上更醒目（动画模型自动转线框）");
         ImGui::MenuItem("剖切平面", nullptr, &settings.clipPlaneEnabled);
         if (settings.clipPlaneEnabled) {
             ImGui::SliderFloat("剖切位置 X", &settings.clipPlaneDistance, -20.0f, 20.0f);

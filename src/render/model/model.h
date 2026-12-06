@@ -72,6 +72,8 @@ public:
     const AABB& getLocalAABB() const { return m_aabb; }
     // D2: RHI 拾取绘制（pick RT 内调用；调用方管理 pass 与回读）
     bool drawPickRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline, const Matrix& viewProj);
+    // D8 扩展：选中效果叠加层（描边/线框；场景透明之后调用）
+    void drawSelectionRHI(rhi::IRHICommandList* cmd, const Matrix& viewProj, int style);
     // V3-18：阴影 Pass（深度专用管线 + 光空间矩阵）
     bool drawShadowRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline, const Matrix& lightVP);
     virtual void update() override;

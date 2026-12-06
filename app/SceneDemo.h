@@ -11,6 +11,8 @@ namespace SceneDemo {
 // 组装示例场景：坐标轴/鸭子群/光源模型/天空盒（GL 模式另有地面与文字）。
 // rootPath = 项目根（UTF-8）。
 void buildScene(const std::string& rootPath, bool useVulkan);
+// E6：骨骼动画角色显隐（UI 开关用；首次开启时加载 cesiumman.glb）
+void setAnimatedDemo(bool visible);
 }
 
 #endif /* SceneDemo_h */

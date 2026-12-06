@@ -273,7 +273,9 @@ bool VkPipelines::create(const GraphicsPipelineDesc& desc, VkPipelineRes& res) {
         ENGINE_LOG_WARN_ONCE("[VK] fillModeNonSolid unsupported; wireframe falls back to fill");
         rs.polygonMode = VK_POLYGON_MODE_FILL;
     }
-    rs.cullMode    = (desc.cull == CullMode::Back) ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
+    rs.cullMode    = (desc.cull == CullMode::Back)  ? VK_CULL_MODE_BACK_BIT
+                   : (desc.cull == CullMode::Front) ? VK_CULL_MODE_FRONT_BIT   // D8 扩展：inverted hull 描边
+                                                    : VK_CULL_MODE_NONE;
     // B3a：负高度 viewport 把 NDC y 镜像到屏幕，绕序相对 GL 约定翻转；
     // GL 网格（CCW 正面）在此后端声明 CLOCKWISE 才能正确剔除背面
     rs.frontFace   = VK_FRONT_FACE_CLOCKWISE;

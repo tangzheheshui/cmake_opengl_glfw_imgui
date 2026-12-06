@@ -1,13 +1,17 @@
 #version 330 core
-// RHI 拾取 顶点着色器（D2，GL 变体；与 res/shaders_vk/vert_pick_rhi.vert 语义一致）
-// 只消费位置 + 实例矩阵；法线/UV 在管线顶点布局中存在但着色器不消费
+// RHI 拾取 顶点着色器（D2，GL 变体）。
+// E7 逐实例拾取：gl_InstanceID+1 经插值传片元 → alpha 通道（alpha 不做 sRGB
+// 编码，回读 byte = 实例号+1 精确还原；实例 0 → alpha=1/255 ≠ 0 清屏）。
 layout (location = 0) in vec3 aPos;
 layout (location = 3) in mat4 aInstanceMatrix;
 
 uniform mat4 uViewProj;
-uniform vec4 uPickColor;   // 对象 ID 编码色（CPU 侧编码，ID 渲染直出）
+uniform vec4 uPickColor;   // rgb = 对象 ID 编码色（CPU 侧编码）
+
+flat out float vInstance;  // (实例号+1)/255，同一实例内恒定
 
 void main()
 {
     gl_Position = uViewProj * aInstanceMatrix * vec4(aPos, 1.0);
+    vInstance = float(gl_InstanceID + 1) / 255.0;
 }

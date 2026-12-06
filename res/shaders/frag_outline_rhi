@@ -1,0 +1,5 @@
+#version 330 core
+// 选中描边：纯色直出（颜色经 uColor push/uniform）。
+out vec4 FragColor;
+uniform vec3 uColor;
+void main() { FragColor = vec4(uColor, 1.0); }

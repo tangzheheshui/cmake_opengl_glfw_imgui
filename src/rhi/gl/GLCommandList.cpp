@@ -230,6 +230,9 @@ void GLCommandList::bindPipeline(PipelineHandle pipeline) {
     if (desc.cull == CullMode::Back) {
         glEnable(GL_CULL_FACE);
         glCullFace(GL_BACK);
+    } else if (desc.cull == CullMode::Front) {
+        glEnable(GL_CULL_FACE);              // D8 扩展：inverted hull 描边
+        glCullFace(GL_FRONT);
     } else {
         glDisable(GL_CULL_FACE);
     }

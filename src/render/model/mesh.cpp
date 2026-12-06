@@ -45,3 +45,8 @@ bool Mesh::DrawShadowRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPi
     return m_pass ? m_pass->DrawShadowRHI(cmd, shadowPipeline, lightVP, matModel) : false;
 }
 
+bool Mesh::DrawSelectionRHI(rhi::IRHICommandList* cmd, const Matrix& viewProj,
+                            const std::vector<Matrix>& matModel, int style) {
+    return m_pass ? m_pass->DrawSelectionRHI(cmd, viewProj, matModel, style) : false;
+}
+

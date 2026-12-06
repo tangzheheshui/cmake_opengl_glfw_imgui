@@ -46,9 +46,13 @@ struct RenderSettings {
 
     // ---- CAD 选中高亮（D8）----
     // selectedId = 拾取命中的对象 ID（BaseDraw::GetID，0 = 无选中）；
-    // 高亮颜色固定淡蓝，强度面板可调（0 = 关）
+    // selectionStyle：0=混色（默认，PBR 贴图上不明显）1=描边（inverted hull 轮廓）
+    //                 2=线框叠加 3=呼吸混色（脉冲）；描边/线框对动画模型自动转线框
     uint16_t selectedId        = 0;
+    int16_t  selectedInstance  = -1;   // E7：实例级选中（-1 = 整组/无；多实例模型单选一只）
     float    highlightStrength = 0.40f;
+    int      selectionStyle    = 0;
+    int16_t  hoverInstance     = -1;   // E7：实例级悬停
     // 拾取诊断：最近一次点击的结果（-1=未尝试, 0=未命中, >0=命中的对象 ID）
     int      lastPickResult    = -1;
     // 悬停高亮（D8 扩展）：鼠标悬停对象淡提示色；默认关（频繁 vkQueueWaitIdle 回读

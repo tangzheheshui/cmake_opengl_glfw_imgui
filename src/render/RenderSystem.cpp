@@ -362,6 +362,14 @@ void RenderSystem::drawRhiSceneContents() {
             auto drawSceneContent = [&](const Matrix& tileVP,
                                         const std::shared_ptr<Camera>& tileCam) {
                 g_stats.on = (std::getenv("RHI_FRAME_STATS") != nullptr);
+                // TEMP-PROBE: 选中状态周期打印（查叠加层不生效，验完即删）
+                {
+                    static int probeFrames = 0;
+                    if (++probeFrames % 30 == 1) {
+                        ENGINE_LOG_INFO("[SELPROBE] frame=%d selectedId=%u style=%d",
+                                        probeFrames, m_settings.selectedId, m_settings.selectionStyle);
+                    }
+                }
                 const auto tCull0 = std::chrono::high_resolution_clock::now();
                 // D3：透明排序 + E3：视锥剔除——按 tile 相机计算（多相机下
                 // 各 tile 的可见集不同，剔除与排序必须逐 tile 做）
@@ -447,6 +455,22 @@ void RenderSystem::drawRhiSceneContents() {
                             sky->drawRHI(cmd, tileCam->GetViewMatrix(), tileCam->GetProjectMatrix());
                     }
                     for (auto& obj : transparent) obj->draw(cmd, tileVP);
+                    // D8 扩展：选中效果叠加层（描边/线框样式；混色样式在 MeshPass 内部）
+                    static bool overlayLogged = false;
+                    if (!overlayLogged && m_settings.selectedId != 0) {
+                        overlayLogged = true;
+                        ENGINE_LOG_INFO("[SEL] selectedId=%u style=%d drawList=%zu",
+                                        m_settings.selectedId, m_settings.selectionStyle, drawList.size());
+                    }
+                    if (m_settings.selectedId != 0 && m_settings.selectionStyle >= 1) {
+                        for (auto& obj : drawList) {
+                            if (obj->GetID() != m_settings.selectedId) continue;
+                            if (auto model = std::dynamic_pointer_cast<Model>(obj)) {
+                                model->drawSelectionRHI(cmd, tileVP, m_settings.selectionStyle);
+                            }
+                            break;
+                        }
+                    }
                     cmd->endRenderPass();
                     if (mtStats) {
                         const auto tEnd = std::chrono::high_resolution_clock::now();
@@ -477,6 +501,22 @@ void RenderSystem::drawRhiSceneContents() {
                             sky->drawRHI(cmd, tileCam->GetViewMatrix(), tileCam->GetProjectMatrix());
                     }
                     for (auto& obj : transparent) obj->draw(cmd, tileVP);
+                    // D8 扩展：选中效果叠加层（描边/线框样式；混色样式在 MeshPass 内部）
+                    static bool overlayLogged = false;
+                    if (!overlayLogged && m_settings.selectedId != 0) {
+                        overlayLogged = true;
+                        ENGINE_LOG_INFO("[SEL] selectedId=%u style=%d drawList=%zu",
+                                        m_settings.selectedId, m_settings.selectionStyle, drawList.size());
+                    }
+                    if (m_settings.selectedId != 0 && m_settings.selectionStyle >= 1) {
+                        for (auto& obj : drawList) {
+                            if (obj->GetID() != m_settings.selectedId) continue;
+                            if (auto model = std::dynamic_pointer_cast<Model>(obj)) {
+                                model->drawSelectionRHI(cmd, tileVP, m_settings.selectionStyle);
+                            }
+                            break;
+                        }
+                    }
                     cmd->endRenderPass();
                 }
                 const auto tRec1 = std::chrono::high_resolution_clock::now();
@@ -909,7 +949,7 @@ void RenderSystem::runPickPass() {
         std::map<uint16_t, size_t> idCount;
         size_t firstHit = SIZE_MAX;
         for (size_t i = 0; i < img.size(); i += 4) {
-            if (img[i + 3] >= 128) {
+            if (img[i + 3] > 0) {
                 // 回读字节序 = BGRA（双端一致，B4 已验证）：R=img[i+2] G=img[i+1]
                 const uint16_t id = static_cast<uint16_t>(img[i + 2] | (img[i + 1] << 8));
                 idCount[id]++;
@@ -943,6 +983,7 @@ void RenderSystem::runPickPass() {
                 ENGINE_LOG_INFO("[PICK][selftest] pick_debug.ppm written");
             }
         }
+        return;   // 自测已按全图扫描选中；落到下方单点解码会把自测的选中清掉
     }
 
     auto colorTex = m_rhiDevice->renderTargetColorTexture(m_pickRT);
@@ -962,7 +1003,8 @@ void RenderSystem::runPickPass() {
     };
 
     unsigned char px[4] = {0, 0, 0, 0};
-    bool hit = readAt(static_cast<int>(m_pickReq.x), static_cast<int>(m_pickReq.y), px) && px[3] >= 128;
+    bool hit = readAt(static_cast<int>(m_pickReq.x), static_cast<int>(m_pickReq.y), px) && px[3] > 0;
+    // E7：alpha = 实例号+1（1/255..255/255），清屏 alpha=0 = 未命中
     // 容错：中心没命中时，一次回读 21x21 邻域找最近命中（鸭子形状不规则，点边缘/间隙也能选中）
     if (!hit) {
         const int R = 10;
@@ -983,7 +1025,7 @@ void RenderSystem::runPickPass() {
             for (int ry = 0; ry < rh; ++ry) {
                 for (int rx = 0; rx < rw; ++rx) {
                     const unsigned char* q = &region[(static_cast<size_t>(ry) * rw + rx) * 4];
-                    if (q[3] < 128) continue;
+                    if (q[3] == 0) continue;
                     const int dx = (x0 + rx) - cx;
                     const int dy = (y0 + ry) - cy;
                     const int d = dx * dx + dy * dy;
@@ -997,16 +1039,19 @@ void RenderSystem::runPickPass() {
             ENGINE_LOG_INFO("[PICK] no hit at (%u,%u)", m_pickReq.x, m_pickReq.y);
             m_settings.lastPickResult = 0;   // 诊断：未命中
             m_settings.selectedId = 0;       // 点击空白 → 取消选中（清除高亮）
+            m_settings.selectedInstance = -1;
         }
         if (m_pickReq.isHover) {
             m_settings.hoverId = 0;   // 悬停落空 → 清除提示
+            m_settings.hoverInstance = -1;
         }
         return;
     }
     // BGRA 序：R=px[2]（ID 低字节） G=px[1]（ID 高字节）
     const uint16_t hitId = static_cast<uint16_t>(px[2] | (px[1] << 8));
     if (m_pickReq.isHover) {
-        m_settings.hoverId = hitId;   // 悬停命中 → 提示色（不改变选中）
+        m_settings.hoverId = hitId;              // 悬停命中 → 提示色（不改变选中）
+        m_settings.hoverInstance = static_cast<int16_t>(px[3] - 1);   // E7：实例号
         return;
     }
     // 解析对象：遍历场景 Model，匹配 GetID()；命中即选中（D8 高亮）
@@ -1014,7 +1059,8 @@ void RenderSystem::runPickPass() {
         auto model = std::dynamic_pointer_cast<Model>(obj);
         if (model && model->GetID() == hitId) {
             ENGINE_LOG_INFO("[PICK] HIT id=%u (Model) -> selected", hitId);
-            m_settings.selectedId = hitId;   // D8：选中高亮
+            m_settings.selectedId = hitId;          // D8：选中高亮
+            m_settings.selectedInstance = static_cast<int16_t>(px[3] - 1);   // E7：实例号
             m_settings.lastPickResult = static_cast<int>(hitId);   // 诊断：命中
             return;
         }

@@ -1,0 +1,17 @@
+#version 330 core
+// D8 扩展：选中线框叠加 顶点着色器（动画布局变体）——
+// 属性布局与 vert_model_anim 一致（实例矩阵在 location 5..8）。
+layout (location = 0) in vec3 aPos;
+layout (location = 5) in mat4 aInstanceMatrix;
+
+uniform mat4 uViewProj;
+uniform vec4 uClipPlane;   // D7：线框同样遵守剖切平面
+
+out float vClipDistance;
+
+void main()
+{
+    vec3 worldPos = (aInstanceMatrix * vec4(aPos, 1.0)).xyz;
+    vClipDistance = dot(vec4(worldPos, 1.0), uClipPlane);
+    gl_Position = uViewProj * aInstanceMatrix * vec4(aPos, 1.0);
+}

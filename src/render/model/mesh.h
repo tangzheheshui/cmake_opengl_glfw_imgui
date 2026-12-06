@@ -37,6 +37,9 @@ public:
     // V3-18：阴影 Pass 绘制（经 MeshPass 的深度专用管线）
     bool DrawShadowRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline,
                        const Matrix& lightVP, const std::vector<Matrix>& matModel);
+    // D8 扩展：选中效果叠加层（描边/线框）
+    bool DrawSelectionRHI(rhi::IRHICommandList* cmd, const Matrix& viewProj,
+                          const std::vector<Matrix>& matModel, int style);
 private:
     std::shared_ptr<MeshPass> m_pass;
 };

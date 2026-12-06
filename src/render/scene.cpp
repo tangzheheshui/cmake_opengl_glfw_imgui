@@ -50,6 +50,13 @@ void Scene::AddObj(std::shared_ptr<BaseDraw> obj) {
     m_vec_drawobj.push_back(obj);
 }
 
+void Scene::RemoveObj(const std::shared_ptr<BaseDraw>& obj) {
+    std::remove(m_vec_drawobj.begin(), m_vec_drawobj.end(), obj);
+    // 立即压实：下一帧绘制列表不再包含该对象（无延迟销毁需求，shared_ptr 释放即可）
+    m_vec_drawobj.erase(std::remove(m_vec_drawobj.begin(), m_vec_drawobj.end(), obj),
+                        m_vec_drawobj.end());
+}
+
 // D3/X-ray：透明分相谓词（X-ray 开启时模型整体视为透明），各绘制路径共用
 bool Scene::isTransparentDraw(const std::shared_ptr<BaseDraw>& obj) {
     if (obj->getAlpha() < 0.999f) return true;

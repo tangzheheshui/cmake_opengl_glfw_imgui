@@ -26,6 +26,11 @@ public:
     bool Draw(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, int numViewpoit, float opacity = 1.0f);
     // D3：opacity < 1 走 blend 管线变体（depthWrite 关 + srcAlpha 混合）
     bool DrawRHI(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, float opacity = 1.0f);
+    // 选中效果叠加层（D8 扩展）：style 1=描边（inverted hull 轮廓）2=线框叠加。
+    // 场景透明之后录制，颜色固定橙（PBR 贴图上依然醒目）。
+    // 动画模型自动转线框（线框管线按动画布局另建；蒙皮描边未做）。
+    bool DrawSelectionRHI(rhi::IRHICommandList* cmd, const Matrix& viewProj,
+                          const std::vector<Matrix>& matModel, int style);
     // D2: RHI 拾取绘制（pick 管线 + ID 色直出；调用方管理 RT/pass）
     bool DrawPickRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline,
                      const Matrix& viewProj, const std::vector<Matrix>& matModel,
@@ -59,6 +64,10 @@ public:
     rhi::GraphicsPipelineDesc _animPipelineDesc;
     // E6：动画阴影管线（顶点先蒙皮再投影光空间），影子跟随动画
     rhi::PipelineHandle m_rhiShadowPipelineAnim;
+    // D8 扩展：选中效果管线（描边 inverted hull / 线框叠加），惰性建
+    rhi::PipelineHandle m_rhiOutlinePipeline;      // 静态布局（inverted hull）
+    rhi::PipelineHandle m_rhiSelWirePipeline;      // 线框叠加（静态布局，深度只读）
+    rhi::PipelineHandle m_rhiWirePipelineAnim;     // 线框叠加（动画布局）
     rhi::UniformBlockHandle m_rhiUniformBlock;
     // E4：LOD——顶点聚簇简化网格（惰性构建，首次需要时生成）
     rhi::BufferHandle m_rhiVB1;

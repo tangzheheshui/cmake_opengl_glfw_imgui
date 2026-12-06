@@ -34,6 +34,8 @@ public:
 
     std::vector<std::shared_ptr<BaseDraw>> GetObjs() { return m_vec_drawobj; }
     void AddObj(std::shared_ptr<BaseDraw> obj);
+    // E7：按指针移除对象（UI 开关动态增删演示对象用）
+    void RemoveObj(const std::shared_ptr<BaseDraw>& obj);
     // C2 收尾：多相机视口——tile i>0 依次使用加入的相机（tile 0 恒为主相机）
     void addViewportCamera(std::shared_ptr<Camera> cam) { m_viewportCameras.push_back(cam); }
     const std::vector<std::shared_ptr<Camera>>& getViewportCameras() const { return m_viewportCameras; }

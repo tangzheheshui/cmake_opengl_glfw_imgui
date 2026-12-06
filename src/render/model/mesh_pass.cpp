@@ -8,6 +8,7 @@
 #include "mesh_pass.h"
 #include <unordered_map>
 #include <shared_mutex>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <set>
@@ -46,12 +47,19 @@ static glm::vec4 hoverValueOf(uint32_t flags) {
     return glm::vec4(0.60f, 0.75f, 0.95f, strength);
 }
 
-// D8：高亮 push/uniform 值（选中 = 淡蓝 × 强度；未选中 = 全零即关闭）
+// D8：高亮 push/uniform 值（选中 = 淡蓝 × 强度；未选中 = 全零即关闭）。
+// style 3 = 呼吸：强度乘正弦脉冲（≈1.2Hz）。
 static glm::vec4 highlightValueOf(uint32_t flags) {
     if (!(flags & DrawOption::DRAW_HIGHLIGHT)) {
         return glm::vec4(0.0f, 0.0f, 0.0f, 0.0f);
     }
-    const float strength = RenderSystem::getInstance().settings().highlightStrength;
+    const auto& st = RenderSystem::getInstance().settings();
+    float strength = st.highlightStrength;
+    if (st.selectionStyle == 3) {
+        const double t = std::chrono::duration<double>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        strength *= 0.45f + 0.55f * (0.5f + 0.5f * std::sin(static_cast<float>(t * 6.283) * 1.2f));
+    }
     return glm::vec4(0.25f, 0.55f, 1.0f, strength);
 }
 
@@ -631,6 +639,126 @@ bool MeshPass::ensureLodGeometry(rhi::IRHIDevice* device) {
                     m_lod0Tris, m_lod1Tris,
                     m_lod0Tris ? (m_lod1Tris * 100.0f / m_lod0Tris) : 0.0f);
     return m_rhiVB1.valid() && m_rhiIB1.valid();
+}
+
+// ================= D8 扩展：选中效果叠加层 =================
+// style 1 = 描边（inverted hull：法线外扩 + 只画背面，深度只读）；
+// style 2 = 线框叠加（PolygonMode::Line，深度只读）。
+// 颜色固定橙（PBR 贴图上依然醒目）；动画模型描边退化为线框（蒙皮描边未做）。
+static glm::vec4 selectionColorOf() {
+    return glm::vec4(1.0f, 0.55f, 0.1f, 1.0f);   // CAD 常见橙
+}
+
+bool MeshPass::DrawSelectionRHI(rhi::IRHICommandList* cmd, const Matrix& viewProj,
+                                const std::vector<Matrix>& matModel, int style) {
+    auto* device = RenderSystem::getInstance().rhiDevice();
+    if (!device || !cmd) return false;
+    ensureRHIResources(device);
+    if (!m_rhiVB.valid() || !m_rhiIB.valid()) return false;
+
+    const uint32_t instBytes = static_cast<uint32_t>(matModel.size() * sizeof(Matrix));
+    if (instBytes > 64 * 4) return false;
+    device->updateBuffer(m_rhiInstanceVB, matModel.data(), instBytes);
+
+    const bool anim = hasBones();
+    const bool wireStyle = (style != 1) || anim;   // 动画模型一律线框
+    glm::mat4 vp = Matrix::toMatrix(viewProj);
+    const glm::vec4 selColor = selectionColorOf();
+
+    if (!wireStyle) {
+        // ---- 描边（inverted hull）----
+        if (!m_rhiOutlinePipeline.valid()) {
+            rhi::GraphicsPipelineDesc odesc;
+            odesc.shaders = {
+                { rhi::ShaderStage::Vertex,   "vert_outline_rhi" },
+                { rhi::ShaderStage::Fragment, "frag_outline_rhi" },
+            };
+            odesc.vertexLayout = _lastPipelineDesc.vertexLayout;
+            odesc.primitive = rhi::PrimitiveType::Triangles;
+            odesc.cull      = rhi::CullMode::Front;          // 只画背面 → 轮廓
+            odesc.depth     = { true, false };               // 深度只读：被遮挡处不出描边
+            odesc.blend     = { false };
+            m_rhiOutlinePipeline = device->createPipeline(odesc);
+            if (!m_rhiOutlinePipeline.valid()) {
+                ENGINE_LOG_WARN_ONCE("[SEL] outline pipeline creation failed");
+                return false;
+            }
+        }
+        cmd->bindPipeline(m_rhiOutlinePipeline);
+        cmd->setUniform("uViewProj", rhi::UniformValue::fromMat4(glm::value_ptr(vp)));
+        const float outlineParams[4] = { 0.035f, 0.0f, 0.0f, 0.0f };   // x=描边宽度（世界单位）
+        cmd->setUniform("uClipPlane", rhi::UniformValue::fromVec4(outlineParams));
+        cmd->setUniform("uColor", rhi::UniformValue::fromVec4(glm::value_ptr(selColor)));
+    } else {
+        // ---- 线框叠加 ----
+        if (anim && !m_rhiWirePipelineAnim.valid()) {
+            if (!ensureAnimResources(device)) return false;
+            rhi::GraphicsPipelineDesc wdesc = _animPipelineDesc;
+            wdesc.shaders = {
+                { rhi::ShaderStage::Vertex,   "vert_wireframe_rhi_anim" },
+                { rhi::ShaderStage::Fragment, "frag_wireframe_rhi" },
+            };
+            wdesc.vertexLayout.stride = 16 * sizeof(float);
+            wdesc.vertexLayout.attributes = {
+                { 0, rhi::VertexFormat::Float3, 0,  false },
+                { 1, rhi::VertexFormat::Float3, 12, false },
+                { 2, rhi::VertexFormat::Float2, 24, false },
+                { 3, rhi::VertexFormat::Float4, 32, false },
+                { 4, rhi::VertexFormat::Float4, 48, false },
+                { 5, rhi::VertexFormat::Float4, 0,  true },
+                { 6, rhi::VertexFormat::Float4, 16, true },
+                { 7, rhi::VertexFormat::Float4, 32, true },
+                { 8, rhi::VertexFormat::Float4, 48, true },
+            };
+            wdesc.primitive = rhi::PrimitiveType::Triangles;
+            wdesc.cull      = rhi::CullMode::None;
+            wdesc.depth     = { true, false };
+            wdesc.blend     = { false };
+            wdesc.raster.polygonMode = rhi::PolygonMode::Line;
+            m_rhiWirePipelineAnim = device->createPipeline(wdesc);
+            if (!m_rhiWirePipelineAnim.valid()) {
+                ENGINE_LOG_WARN_ONCE("[SEL] anim wire pipeline creation failed");
+                return false;
+            }
+        }
+        if (!anim && !m_rhiSelWirePipeline.valid()) {
+            rhi::GraphicsPipelineDesc wdesc;
+            wdesc.shaders = {
+                { rhi::ShaderStage::Vertex,   "vert_wireframe_rhi" },
+                { rhi::ShaderStage::Fragment, "frag_wireframe_rhi" },
+            };
+            wdesc.vertexLayout = _lastPipelineDesc.vertexLayout;
+            wdesc.primitive = rhi::PrimitiveType::Triangles;
+            wdesc.cull      = rhi::CullMode::None;
+            wdesc.depth     = { true, false };
+            wdesc.blend     = { false };
+            wdesc.raster.polygonMode = rhi::PolygonMode::Line;
+            m_rhiSelWirePipeline = device->createPipeline(wdesc);
+            if (!m_rhiSelWirePipeline.valid()) {
+                ENGINE_LOG_WARN_ONCE("[SEL] wire pipeline creation failed");
+                return false;
+            }
+        }
+        const rhi::PipelineHandle wirePipe = anim ? m_rhiWirePipelineAnim : m_rhiSelWirePipeline;
+        if (!wirePipe.valid()) return false;
+        cmd->bindPipeline(wirePipe);
+        cmd->setUniform("uViewProj", rhi::UniformValue::fromMat4(glm::value_ptr(vp)));
+        cmd->setUniform("uColor", rhi::UniformValue::fromVec4(glm::value_ptr(selColor)));
+    }
+
+    if (anim) {
+        if (!ensureAnimResources(device)) return false;
+        cmd->setBoneData(m_matBone->data(),
+                         static_cast<uint32_t>(m_matBone->size() * sizeof(glm::mat4)));
+        cmd->bindVertexBuffer(m_rhiVBAnim);
+    } else {
+        cmd->bindVertexBuffer(m_rhiVB);
+    }
+    if (m_rhiInstanceVB.valid()) cmd->bindVertexBuffer(m_rhiInstanceVB, 1);
+    cmd->bindIndexBuffer(m_rhiIB);
+    cmd->drawIndexed(static_cast<uint32_t>(m_mesh_data->indices.size()),
+                     static_cast<uint32_t>(matModel.size()));
+    return true;
 }
 
 bool MeshPass::DrawShadowRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline,

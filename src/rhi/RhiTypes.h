@@ -195,7 +195,7 @@ struct ShaderFileDesc {
 
 // ---- 图形管线：全部渲染状态在创建期烘焙 ----
 enum class PrimitiveType : int { Triangles, Lines, TriangleStrip };
-enum class CullMode : int { None, Back };
+enum class CullMode : int { None, Back, Front };   // Front：inverted hull 描边（D8 扩展）
 
 struct DepthState {
     bool depthTest  = true;

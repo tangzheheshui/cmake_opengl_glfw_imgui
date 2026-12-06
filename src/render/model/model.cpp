@@ -515,6 +515,13 @@ void Model::genMesh() {
     
 }
 
+// D8 扩展：选中效果叠加层——遍历网格录描边/线框（透明之后画，盖在材质上）
+void Model::drawSelectionRHI(rhi::IRHICommandList* cmd, const Matrix& viewProj, int style) {
+    for (auto mesh : m_mesh) {
+        mesh->DrawSelectionRHI(cmd, viewProj, m_vec_modelMat, style);
+    }
+}
+
 // D3：透明排序深度键 = 第一个实例的世界平移（Matrix 列主序，平移在 [12..14]）
 glm::vec3 Model::worldCenter() const {
     if (m_vec_modelMat.empty()) return glm::vec3(0.0f);
@@ -628,16 +635,27 @@ bool Model::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
         flags |= DrawOption::LIGHT_OPEN;
     }
 
-    // D8：本对象被选中（拾取命中 → settings().selectedId）
+    // D8/E7：本对象被选中或悬停（拾取命中 → settings）。
+    // 实例级效果（E7）：selectedInstance/hoverInstance 命中具体实例时，
+    // 只对该实例做效果——分两笔绘制（其余实例 + 效果实例），多实例模型
+    // 悬停/选中一只不再全组高亮。
+    int effInstance = -1;          // -1 = 整组同效果 / 无效果
+    uint32_t effFlags = 0;         // 效果实例的 flags
     {
         auto& rs = RenderSystem::getInstance();
+        const int selStyle = rs.settings().selectionStyle;
+        const bool tintStyle = (selStyle == 0 || selStyle == 3);   // 描边/线框由叠加层负责
         if (rs.settings().selectedId == GetID() && rs.settings().highlightStrength > 0.0f) {
-            flags |= DrawOption::DRAW_HIGHLIGHT;
+            effInstance = rs.settings().selectedInstance;
+            if (tintStyle) effFlags = DrawOption::DRAW_HIGHLIGHT;
         } else if (rs.settings().hoverEnabled && rs.settings().hoverId == GetID()
-                   && rs.settings().hoverStrength > 0.0f) {
-            flags |= DrawOption::DRAW_HOVER;   // 悬停提示（未选中时才显示）
+                   && rs.settings().hoverStrength > 0.0f && tintStyle) {
+            effInstance = rs.settings().hoverInstance;
+            effFlags = DrawOption::DRAW_HOVER;   // 悬停提示（未选中时才显示）
         }
     }
+    const uint32_t baseFlags = flags & ~uint32_t(DrawOption::DRAW_HIGHLIGHT | DrawOption::DRAW_HOVER);
+    const uint32_t effFlagsFull = baseFlags | effFlags;
 
     // D3：透明对象（alpha < 1）走 blend 管线变体。
     // X-ray：全部模型按设定不透明度走透明管线（幻影透视）
@@ -649,9 +667,27 @@ bool Model::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
         }
     }
 
+    const bool needSplit = (effFlags != 0) && effInstance >= 0
+                           && effInstance < static_cast<int>(m_vec_modelMat.size());
     for (auto mesh : m_mesh) {
         mesh->setBoneMat(m_FinalBoneMatrices);
-        mesh->Draw(cmd, m_vec_modelMat, mtx, flags, m_nMultiViewport, opacity);
+        if (!needSplit) {
+            // 整组一笔（无实例效果 / 效果作用于整组 / 描边线框样式）
+            mesh->Draw(cmd, m_vec_modelMat, mtx,
+                       effFlags ? effFlagsFull : baseFlags, m_nMultiViewport, opacity);
+            continue;
+        }
+        // E7：分两笔——其余实例（无效果）+ 效果实例（高亮/悬停）
+        std::vector<Matrix> others;
+        others.reserve(m_vec_modelMat.size() - 1);
+        for (int i = 0; i < static_cast<int>(m_vec_modelMat.size()); ++i) {
+            if (i != effInstance) others.push_back(m_vec_modelMat[i]);
+        }
+        if (!others.empty()) {
+            mesh->Draw(cmd, others, mtx, baseFlags, m_nMultiViewport, opacity);
+        }
+        std::vector<Matrix> one{m_vec_modelMat[effInstance]};
+        mesh->Draw(cmd, one, mtx, effFlagsFull, m_nMultiViewport, opacity);
     }
     return true;
 }

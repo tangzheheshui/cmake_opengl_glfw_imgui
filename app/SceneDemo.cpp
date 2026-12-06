@@ -20,6 +20,13 @@
 #include "camera/camera.h"
 #include "fs/FilePathUtil.h"
 
+// ---- E6：骨骼动画角色显隐（面板菜单/RHI_ANIM_DEMO 共用）----
+// rootPath 在 buildScene 时记忆（面板开关晚于场景组装调用）
+namespace {
+std::shared_ptr<Model> g_animMan;
+std::string g_animRootPath;
+}
+
 namespace SceneDemo {
 
 // 生成一个 UV 规整（0-1）的立方体 MeshData，展示 PBR 纹理用
@@ -105,6 +112,7 @@ static std::shared_ptr<Model> makePbrBox(const std::string& base, const glm::vec
 
 void buildScene(const std::string& rootPath, bool useVulkan) {
     (void)useVulkan;   // 地面已统一走 RHI（recordGroundRHI），此参数暂不再区分后端
+    g_animRootPath = rootPath;   // E6：面板动画开关要用
     auto pScene = RenderSystem::getInstance().GetCurScene();
     if (!pScene) return;
 
@@ -198,17 +206,9 @@ void buildScene(const std::string& rootPath, bool useVulkan) {
         ENGINE_LOG_INFO("[PBR] 5 ducks: 粗糙木 -> 光滑塑料 -> 陶瓷 -> 金属 -> 镜面金属");
     }
 
-    // 骨骼动画演示（RHI_ANIM_DEMO=1）：带骨骼的 FBX 角色，E6 RHI 蒙皮路径
-    // （vert_model_anim 顶点混合 + setBoneData 每帧骨骼矩阵上传，GL/VK 同一实现）
+    // 骨骼动画演示（RHI_ANIM_DEMO=1 或面板菜单开关）
     if (std::getenv("RHI_ANIM_DEMO")) {
-        auto animMan = std::make_shared<Model>();
-        animMan->LoadFile(engine::fs::utf8FromPath(
-            engine::fs::pathFromUtf8(rootPath) / "res" / "model" / "cesiumman.glb"));
-        animMan->setCount(1);
-        animMan->setPosition(0, {3.0f, 0.0f, -3.0f});
-        animMan->setScale(0, 1.0f);   // 角色本体 ~1.8m，无需缩放
-        pScene->AddObj(animMan);
-        ENGINE_LOG_INFO("[ANIM] RHI_ANIM_DEMO: cesiumman.glb loaded (skeletal path; CC-BY, Analytical Graphics)");
+        setAnimatedDemo(true);
     }
 
     // PBR 贴图演示（RHI_PBR_TEX=1）：6 个 ambientCG 材质（albedo/normal/metalrough/ao）
@@ -351,8 +351,11 @@ void buildScene(const std::string& rootPath, bool useVulkan) {
 
     // 文字（D4：两端同一 SDF RHI 图集路径）
     {
-        if (const char* m = std::getenv("RHI_DISPLAY_MODE")) {   // D5 验证开关：0/1/2
+        if (const char* m = std::getenv("RHI_DISPLAY_MODE")) {
             RenderSystem::getInstance().settings().displayMode = std::atoi(m);
+        }
+        if (const char* m = std::getenv("RHI_SEL_STYLE")) {   // 选中效果 0混色/1描边/2线框/3呼吸
+            RenderSystem::getInstance().settings().selectionStyle = std::atoi(m);
         }
         if (std::getenv("RHI_XRAY")) {   // X-ray 验证开关
             auto& st = RenderSystem::getInstance().settings();
@@ -384,6 +387,25 @@ void buildScene(const std::string& rootPath, bool useVulkan) {
         if (!std::getenv("RHI_COURTYARD")) {
             pScene->AddObj(objText);
         }
+    }
+}
+
+void SceneDemo::setAnimatedDemo(bool visible) {
+    auto scene = RenderSystem::getInstance().GetCurScene();
+    if (!scene) return;
+    if (visible && !g_animMan && !g_animRootPath.empty()) {
+        g_animMan = std::make_shared<Model>();
+        g_animMan->LoadFile(engine::fs::utf8FromPath(
+            engine::fs::pathFromUtf8(g_animRootPath) / "res" / "model" / "cesiumman.glb"));
+        g_animMan->setCount(1);
+        g_animMan->setPosition(0, {3.0f, 0.0f, -3.0f});
+        g_animMan->setScale(0, 1.0f);
+        scene->AddObj(g_animMan);
+        ENGINE_LOG_INFO("[ANIM] 角色已显示 (cesiumman.glb; CC-BY, Analytical Graphics)");
+    } else if (!visible && g_animMan) {
+        scene->RemoveObj(g_animMan);
+        g_animMan.reset();
+        ENGINE_LOG_INFO("[ANIM] 角色已隐藏");
     }
 }
 
