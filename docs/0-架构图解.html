@@ -41,6 +41,18 @@ h1 span{color:var(--l2)}
 .fsplit .fcol h5{font-family:var(--mono);font-size:11.5px;color:var(--tx2);margin-bottom:8px;font-weight:600}
 .fnote2{font-size:12px;color:var(--tx3);margin-top:8px;line-height:1.6}
 
+
+/* ---- 步骤对照（左：极简概括 / 右：关键代码） ---- */
+.steps{margin:14px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.step{display:grid;grid-template-columns:230px 1fr;border-bottom:1px solid var(--line)}
+.step:last-child{border-bottom:none}
+.sl{background:var(--panel2);padding:10px 12px;border-right:1px solid var(--line)}
+.sl .sn{font-family:var(--mono);font-size:11px;color:var(--l4);letter-spacing:.1em}
+.sl .st{font-size:13.5px;font-weight:650;margin-top:2px}
+.sl .sd{font-size:12px;color:var(--tx3);margin-top:4px;line-height:1.5}
+.sr{padding:8px 12px;background:#0a0e14}
+.sr pre{border:none;background:transparent;margin:0;padding:4px 0;font-size:12px;line-height:1.6}
+
 /* 标签栏 */
 .tabs{position:sticky;top:0;z-index:60;display:flex;gap:6px;overflow-x:auto;padding:9px 0;
   background:rgba(11,14,19,.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
@@ -201,7 +213,7 @@ tr:last-child td{border-bottom:none}
 
   <div class="toc">
     <div class="trow" data-p="p0"><div class="tnum">01</div><div class="tname">全景</div><div class="tdesc">四层楼 + 一堵墙 + 一个基座；为什么墙不是层；名册（含 / 持 / 不含）；依赖矩阵与三处越界</div></div>
-    <div class="trow" data-p="p1"><div class="tnum">02</div><div class="tname">L1 应用层</div><div class="tdesc">只填一张 DeviceDesc 的宿主；main 九步；关闭顺序为什么是这个反序</div></div>
+    <div class="trow" data-p="p1"><div class="tnum">02</div><div class="tname">L1 应用层</div><div class="tdesc">GlfwHost 是状态载体、main 是流程载体；14 个步骤左「干了什么」右「关键代码」</div></div>
     <div class="trow" data-p="p2"><div class="tnum">03</div><div class="tname">L2 渲染系统</div><div class="tdesc">设备的真主人；一帧的形状（beginFrame 为什么返回 bool）；谁排四个 pass</div></div>
     <div class="trow" data-p="p3"><div class="tnum">04</div><div class="tname">L3 RHI 抽象层</div><div class="tdesc">6 个句柄 + 8 个 Desc + 15 条方法；HandleTable 的 gen；两条写不进类型里的硬规则</div></div>
     <div class="trow" data-p="p4"><div class="tnum">05</div><div class="tname">L4 RHI 实现</div><div class="tdesc">同一句 bindTexture 的两种落法；四个时刻（fence / renderDone / 延迟两帧 / layout）；GL 习惯在 VK 上为什么是错的</div></div>
@@ -289,62 +301,76 @@ tr:last-child td{border-bottom:none}
 <!-- ============ L1 ============ -->
 <div class="panel" id="p1">
   <div class="pan-head"><span class="pnum">L1</span><span class="ptitle">应用层：我有一扇窗，一双手</span></div>
-  <p class="lead">第一个跑起来的是 <code>app/main.cpp</code>：建窗口、填 DeviceDesc、进死循环。</p>
-
-  <div class="peel">
-    <div class="pcell"><div class="plab">输入</div><div class="ptxt">窗口、鼠标键盘、原生 surface。</div></div>
-    <div class="pcell"><div class="plab">决定</div><div class="ptxt">何时开始一帧；这帧要不要画。</div></div>
-    <div class="pcell"><div class="plab">输出</div><div class="ptxt">一张 DeviceDesc + 每帧一次 <code>renderFrame()</code>。</div></div>
-    <div class="pcell"><div class="plab">不懂</div><div class="ptxt">顶点、矩阵、阴影。连「三角形」都不该提。</div></div>
-  </div>
+  <p class="lead"><b>GlfwHost 一个类讲不完这层，但它讲完了这层的「状态」</b>——窗口、输入回调、ImGui 生命周期、一张 DeviceDesc 参数表，全部住在它身上。这层的「流程」在 <code>main.cpp</code>：启动九步 + 每帧四步 + 关闭三步。所以答案是：<b>看类知道它持有什么，看 main 知道它干什么</b>。</p>
 
   <div class="roster" style="--c:var(--l1)">
     <div class="rc"><div class="rh">包含</div><ul>
-      <li><code>GlfwHost</code> —— 本层唯一有状态的类</li>
-      <li><code>main.cpp</code> —— 启动 + 主循环</li>
-      <li><code>SceneDemo</code> —— 函数，装配示例场景</li>
-      <li><code>DebugPanel</code> —— 纯 static</li>
-    </ul></div>
-    <div class="rc"><div class="rh">持有</div><ul>
-      <li><code>_window</code>：<code>GLFWwindow*</code></li>
-      <li><code>_deviceDesc</code>：<b>只是一张参数表</b></li>
-      <li><code>_imguiDescriptorPool</code>：仅 VK 构建</li>
-      <li>五个事件回调 + <code>swapAdapter</code></li>
+      <li><code>GlfwHost</code> —— 状态载体：窗口 / 回调 / DeviceDesc / ImGui 池</li>
+      <li><code>main.cpp</code> —— 流程载体：启动 + 每帧 + 收尾</li>
+      <li><code>SceneDemo</code> —— 装配示例场景（纯函数 + 一个静态句柄）</li>
+      <li><code>DebugPanel</code> —— 纯 static 菜单面板</li>
     </ul></div>
     <div class="rc"><div class="rh">不包含</div><ul>
-      <li><b>不持有 device</b>（已上移给 RenderSystem）</li>
-      <li>Pass、句柄表、矩阵</li>
-      <li><code>vk*</code>/<code>gl*</code>（唯一例外：<code>createSurface</code> 回调里的 <code>glfwCreateWindowSurface</code>）</li>
+      <li><b>不持有 device</b>（引擎自建自毁，app 只递参数表）</li>
+      <li>Pass、句柄表、矩阵、顶点</li>
+      <li><code>vk*</code>/<code>gl*</code>（唯一例外：<code>glfwCreateWindowSurface</code> 回调）</li>
     </ul></div>
   </div>
 
-  <div class="chain">
-    <div class="cg"><div class="cn">1</div><div class="cb"><code>GlfwHost::buildDeviceDesc(useVulkan)</code> 填 <code>_deviceDesc</code>：像素尺寸、原生窗口 + <code>swapBuffers</code>、VK 的 <code>createSurface</code> 回调、<code>shaderRootPath</code>。</div></div>
-    <div class="cg"><div class="cn">2</div><div class="cb"><code>main</code> 把它塞进 <code>RenderSystem::InitDesc.deviceDesc</code> 再 <code>init()</code>。<b>设备由引擎建、引擎销毁。</b></div></div>
-    <div class="cg"><div class="cn">3</div><div class="cb">要用原生句柄时（ImGui），宿主回头问 <code>RenderSystem::rhiDevice()</code> 拿 <code>nativeHandles(h)</code>，自己不存设备。</div></div>
+  <div class="steps">
+    <div class="step"><div class="sl"><div class="sn">启动 · 1</div><div class="st">选后端</div><div class="sd">环境变量 &gt; backend.cfg &gt; 默认 GL；无 VK 编译则回退</div></div>
+      <div class="sr"><pre>useVulkan = getenv("RHI_BACKEND") 含 "vulkan"
+        || backend.cfg 首词为 "1"/"vulkan";
+#if !ENGINE_HAS_VULKAN  → useVulkan 强制 false（回退 GL）</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 2</div><div class="st">建窗口 / GL 上下文</div><div class="sd">VK 模式不建 GL 上下文（NO_API）；GL 模式要 sRGB capable</div></div>
+      <div class="sr"><pre>host.createWindow(1600, 900, useVulkan, &err);
+// GLFW_NO_API 或 3.3-core + GLFW_SRGB_CAPABLE
+// 顺手装好 鼠标/滚轮/按键/framebuffer 回调</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 3</div><div class="st">填 DeviceDesc</div><div class="sd">只是一张参数表：尺寸 + 原生窗口 + 两个回调 + 着色器路径</div></div>
+      <div class="sr"><pre>host.buildDeviceDesc(useVulkan, &err);
+// desc.window.handle = _window; swapBuffers = swapAdapter;
+// desc.createSurface = glfwCreateWindowSurface 回调（VK）
+// desc.shaderRootPath = &lt;root&gt;/res/shaders(_vk)/</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 4</div><div class="st">引擎初始化（设备在此出生）</div><div class="sd">app 递表不递设备；引擎建、引擎毁</div></div>
+      <div class="sr"><pre>RenderSystem::InitDesc d;
+d.deviceDesc = host.deviceDesc();   // 模式 2：引擎自建
+d.frameWidth/Height = 像素尺寸; d.windowWidth/Height = 逻辑尺寸;
+RenderSystem::getInstance().init(d, &err);
+onWindowSizeChanged(fbW, fbH);      // 初始视口</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 5</div><div class="st">资源预载 + 开关注入</div><div class="sd">纹理/字体是 app 的职责，引擎不假设资源布局</div></div>
+      <div class="sr"><pre>renderSys.preloadTextures(root + "/res");
+renderSys.GetFontMng()-&gt;LoadFont(root + "/res/font/arial.ttf", 48);
+if (getenv("RHI_SMOKE")) settings().rhiSmokeTriangle = true;  // …等同理</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 6</div><div class="st">初始化 ImGui（必须晚于设备）</div><div class="sd">VK 后端要现成的 instance/device/queue，顺序反了在驱动里崩</div></div>
+      <div class="sr"><pre>host.initImGui(useVulkan);
+// VK：从 nativeHandles() 拿 instance/device，_imguiDescriptorPool 自建
+// MSAA 时必须设 InitInfo.MSAASamples（否则验证层每帧报错）</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 7</div><div class="st">装配场景</div><div class="sd">鸭子群 / 坐标轴 / 天空盒 / 文字；演示开关也是环境变量</div></div>
+      <div class="sr"><pre>SceneDemo::buildScene(proPath, useVulkan);</pre></div></div>
+
+    <div class="step"><div class="sl"><div class="sn">每帧 · A</div><div class="st">推动画状态</div><div class="sd">骨骼矩阵等每帧状态先算好</div></div>
+      <div class="sr"><pre>renderSys.update();</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">每帧 · B</div><div class="st">UI 帧（ImGui）</div><div class="sd">面板在这里改 settings；菜单回调可动态增删对象</div></div>
+      <div class="sr"><pre>host.newFrameImGui(useVulkan);
+ImGui::NewFrame();
+DebugPanel::draw(renderSys.settings(), renderSys.rhiDevice());
+ImGui::Render();</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">每帧 · C</div><div class="st">完整一帧</div><div class="sd">beginFrame → 场景 → overlay 合成 → endFrame → present</div></div>
+      <div class="sr"><pre>renderSys.renderFrame();</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">每帧 · D</div><div class="st">事件轮询</div><div class="sd">回调只记状态，渲染在下一帧 C 步发生</div></div>
+      <div class="sr"><pre>glfwPollEvents();</pre></div></div>
+
+    <div class="step"><div class="sl"><div class="sn">关闭 · 1</div><div class="st">先杀 UI</div><div class="sd">ImGui 还引用着 device 的资源，必须第一个走</div></div>
+      <div class="sr"><pre>host.shutdownImGui(useVulkan);   // 内部先 vkDeviceWaitIdle</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">关闭 · 2</div><div class="st">引擎收摊（含设备）</div><div class="sd">场景/字体/延迟销毁队列/设备，顺序在引擎内</div></div>
+      <div class="sr"><pre>RenderSystem::getInstance().shutdown();</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">关闭 · 3</div><div class="st">最后杀窗口</div><div class="sd">单例静态析构在窗口销毁之后——所以资源绝不能留到那时再放</div></div>
+      <div class="sr"><pre>glfwTerminate();</pre></div></div>
   </div>
 
-  <details>
-    <summary>main 的九步<span class="sm">别跳步</span></summary>
-    <div class="body">
-      <ol class="seq">
-        <li><code>installCrashBacktrace</code>（<code>RHI_DEBUG_LOG</code> 时）</li>
-        <li>读 <code>RHI_BACKEND</code> 定 <code>useVulkan</code>；<b>默认 OpenGL</b></li>
-        <li>编译期无 VK 时回退 GL</li>
-        <li><code>host.createWindow(1600,900,useVulkan)</code></li>
-        <li><code>host.buildDeviceDesc</code></li>
-        <li><code>RenderSystem::init(initDesc)</code> —— <b>device 在此出生</b> → <code>onWindowSizeChanged</code></li>
-        <li>预载纹理 / 字体，开关经 <code>settings()</code> 注入</li>
-        <li><code>host.initImGui</code>（必须在 device 之后）</li>
-        <li class="end"><code>SceneDemo::buildScene</code> + 主循环</li>
-      </ol>
-      <p>关闭顺序即契约：<code>shutdownImGui</code>（先 <code>waitIdle</code>）→ <code>RenderSystem::shutdown()</code>（含设备）→ <code>glfwTerminate</code>。</p>
-    </div>
-  </details>
-
-  <div class="warn">
-    <span class="nl">坑</span>
-    ImGui 的 Vulkan backend 要<b>现成的</b> instance / device / queue。顺序反了不报错，在驱动里崩，栈还很浅。
+  <div class="note">
+    <span class="nl">自查</span>
+    这层出现「三角形」「矩阵」「shader」字样的代码 = 分层越界。它只该有窗口、回调、参数表、每帧一次 <code>renderFrame()</code>。
   </div>
 </div>
 
@@ -1078,5 +1104,6 @@ dev-&gt;present();                           <span class="c">// 呈现</span></p
   }
 })();
 </script>
+</div><!-- /wrap -->
 </body>
 </html>
