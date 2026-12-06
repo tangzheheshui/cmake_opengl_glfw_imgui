@@ -51,10 +51,10 @@ void Scene::AddObj(std::shared_ptr<BaseDraw> obj) {
 }
 
 void Scene::RemoveObj(const std::shared_ptr<BaseDraw>& obj) {
-    std::remove(m_vec_drawobj.begin(), m_vec_drawobj.end(), obj);
-    // 立即压实：下一帧绘制列表不再包含该对象（无延迟销毁需求，shared_ptr 释放即可）
+    const size_t before = m_vec_drawobj.size();
     m_vec_drawobj.erase(std::remove(m_vec_drawobj.begin(), m_vec_drawobj.end(), obj),
                         m_vec_drawobj.end());
+    ENGINE_LOG_INFO("[SCENE] RemoveObj %zu -> %zu (obj=%p)", before, m_vec_drawobj.size(), (void*)obj.get());
 }
 
 // D3/X-ray：透明分相谓词（X-ray 开启时模型整体视为透明），各绘制路径共用
@@ -84,7 +84,11 @@ std::vector<std::shared_ptr<BaseDraw>> Scene::getSortedDrawList(const glm::vec3&
         cullActive = true;
     }
 
+    // TEMP-PROBE: 悬空对象检测（RemoveObj 崩溃排查，验完即删）
     for (const auto& obj : m_vec_drawobj) {
+        if (!obj) {
+            ENGINE_LOG_ERROR("[PROBE] NULL object in draw list!");
+        }
         if (cullActive) {
             if (auto model = std::dynamic_pointer_cast<Model>(obj)) {
                 float x0, y0, z0, x1, y1, z1;

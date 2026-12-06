@@ -26,6 +26,21 @@ h1{font-size:27px;line-height:1.35;font-weight:650;letter-spacing:-.4px}
 h1 span{color:var(--l2)}
 .sub{margin-top:9px;font-size:14.5px;color:var(--tx2);max-width:760px}
 
+/* ---- 流程图组件 ---- */
+.flow{margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.ftitle{font-family:var(--mono);font-size:12px;color:var(--l4);letter-spacing:.08em;margin-bottom:10px}
+.fnode{border:1px solid var(--line2);border-left:3px solid var(--fc,var(--l4));border-radius:8px;
+  background:var(--panel2);padding:8px 12px;margin:0}
+.fnode b{display:block;font-size:13.5px}
+.fnode .fd{font-size:12.5px;color:var(--tx2);line-height:1.55}
+.fnode.start{--fc:var(--l2)} .fnode.end{--fc:var(--lr)} .fnode.dec{--fc:var(--l3)} .fnode.vk{--fc:var(--lv)}
+.farr{text-align:center;color:var(--tx3);font-family:var(--mono);font-size:11px;padding:3px 0;line-height:1.4}
+.farr .lab{color:var(--tx2)}
+.fsplit{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0}
+.fsplit .fcol{border:1px dashed var(--line2);border-radius:8px;padding:9px}
+.fsplit .fcol h5{font-family:var(--mono);font-size:11.5px;color:var(--tx2);margin-bottom:8px;font-weight:600}
+.fnote2{font-size:12px;color:var(--tx3);margin-top:8px;line-height:1.6}
+
 /* 标签栏 */
 .tabs{position:sticky;top:0;z-index:60;display:flex;gap:6px;overflow-x:auto;padding:9px 0;
   background:rgba(11,14,19,.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
@@ -174,7 +189,7 @@ tr:last-child td{border-bottom:none}
   <button class="tab" data-p="p4">L4 RHI 实现</button>
   <button class="tab" data-p="p5">创建链</button>
   <button class="tab" data-p="pdev">设备参数</button>
-  <button class="tab" data-p="p6">墙外</button>
+  <button class="tab" data-p="pflow">流程图</button>\n  <button class="tab" data-p="p6">墙外</button>
   <button class="tab" data-p="p7">排错</button>
 </div>
 
@@ -192,6 +207,7 @@ tr:last-child td{border-bottom:none}
     <div class="trow" data-p="p5"><div class="tnum">06</div><div class="tname">创建链</div><div class="tdesc">L1 填表 → L2 建 device → L3 工厂选子类 → L2 create* → L4 vkCreate*；参数逐层放大，句柄逐层缩回</div></div>
     <div class="trow" data-p="pdev"><div class="tnum">07</div><div class="tname">设备参数</div><div class="tdesc">11 个字段逐个追到底：window 的四样东西分别被谁用；三个 VK 逃生口与所有权规则；两个没人读的字段</div></div>
     <div class="trow" data-p="p6"><div class="tnum">08</div><div class="tname">墙外</div><div class="tdesc">一帧 13 步 API 调用；真正算我们写的只有三样；三个症状九成在这边</div></div>
+    <div class="trow" data-p="pflow"><div class="tnum">08</div><div class="tname">流程图</div><div class="tdesc">一帧全流程 / 命令旅程（GL 翻译 vs VK 录制）/ 多线程拆批 / 拾取两阶段 / 骨骼动画 / 选中效果 / 异步解析 / 资源生命周期</div></div>
     <div class="trow" data-p="p7"><div class="tnum">09</div><div class="tname">排错</div><div class="tdesc">症状对层；五个 RHI_* 开关从粗到细；最后一条最有用的自测</div></div>
   </div>
 
@@ -345,10 +361,9 @@ tr:last-child td{border-bottom:none}
 
   <div class="roster" style="--c:var(--l2)">
     <div class="rc"><div class="rh">包含</div><ul>
-      <li><code>RenderSystem</code>、<code>RenderContext</code>、<code>Scene</code>、<code>TextureMng</code>、<code>FontManager</code></li>
-      <li><code>IRenderPass</code> + Shadow / Normal / Sky / Pick</li>
+      <li><code>RenderSystem</code>、<code>Scene</code>、<code>TextureMng</code>、<code>FontManager</code>（去后端化后 Legacy Pass/RenderContext 已删）</li>
       <li><code>Model</code>/<code>Mesh</code>/<code>MeshPass</code>/<code>AABB</code>/<code>Light</code>/<code>camera</code></li>
-      <li><code>BaseDraw</code>/<code>Line</code>/<code>Sky</code>/<code>Text</code>/<code>ImageRectangle</code></li>
+      <li><code>BaseDraw</code>/<code>Line</code>/<code>Sky</code>/<code>Text</code>（全部只走 RHI）</li>
     </ul></div>
     <div class="rc"><div class="rh">持有</div><ul>
       <li><code>m_ownedDevice</code>：<code>unique_ptr&lt;IRHIDevice&gt;</code>，<b>设备的真主人</b></li>
@@ -359,20 +374,23 @@ tr:last-child td{border-bottom:none}
     <div class="rc"><div class="rh">不包含</div><ul>
       <li>资源实体（只在后端槽位表里）</li>
       <li>app / imgui / GLFW（门禁强制）</li>
-      <li><b>实话</b>：9 个文件仍 include <code>glad</code>（遗留 GL 路径）</li>
+      <li><b>实话</b>：render 层 <code>gl*</code> 直调已清零（业务层去后端化完成）</li>
     </ul></div>
   </div>
 
   <details>
-    <summary>一帧的形状<span class="sm">8 行</span></summary>
+    <summary>一帧的形状<span class="sm">去后端化后</span></summary>
     <div class="body">
-<pre><span class="c">// 形状对，签名以代码为准</span>
+<pre><span class="c">// GL/VK 同一序列，零后端分支</span>
 <span class="k">if</span> (!dev-&gt;beginFrame()) <span class="k">return</span>;      <span class="c">// 没图像 → 整帧跳过</span>
-<span class="k">for</span> (pass : passes) { cl = dev-&gt;createCommandList(); pass-&gt;record(cl); }
-overlayFn(cl);                            <span class="c">// ImGui 录进同一帧</span>
-dev-&gt;endFrame();                          <span class="c">// 提交</span>
+runRenderTargetReadbackTest();            <span class="c">// 验证设施（RT 回读）</span>
+runPickPass();                            <span class="c">// 拾取两阶段（ID 图 + 回读）</span>
+drawRhiSceneContents();                   <span class="c">// 阴影 → 场景 → 选中叠加层</span>
+<span class="c">//   （多线程拆批在场景内：RHI_MT&gt;1 时批 1..N 交线程池）</span>
+cmd-&gt;setSrgbWrite(<span class="k">false</span>); overlayFn(cmd); <span class="c">// ImGui 录进同一 pass</span>
+dev-&gt;endFrame();                          <span class="c">// VK: vkQueueSubmit；GL: 已即时执行</span>
 dev-&gt;present();                           <span class="c">// 呈现</span></pre>
-      <p><b><code>beginFrame()</code> 返回 bool</b>：交换链重建或窗口最小化时没有可画的图，返回 false 让上层跳过录制。<b><code>endFrame()</code> 只提交，<code>present()</code> 单独一步</b>：中间夹着信号量，按最严格的 Vulkan 切。</p>
+      <p><b><code>beginFrame()</code> 返回 bool</b>：交换链重建时整帧跳过。<b>两帧在飞</b>：本帧提交时 GPU 还在画上一帧。</p>
     </div>
   </details>
 
@@ -877,6 +895,116 @@ dev-&gt;present();                           <span class="c">// 呈现</span></p
 </div>
 
 <!-- ============ 排错 ============ -->
+<div class="panel" id="pflow">
+  <div class="pan-head"><span class="pnum">F</span><span class="ptitle">流程图：跟着一件事走一遍</span></div>
+  <p class="lead">8 张图。每张只讲一条线：一帧、一条命令、一次拆批、一次拾取、一段动画、一次选中、一次后台解析、一份资源的生与死。</p>
+
+  <!-- F1 一帧全流程 -->
+  <div class="flow">
+    <div class="ftitle">F1 · 一帧全流程 —— renderFrame()（GL/VK 零分支）</div>
+      <div class="fnode start"><b>宿主调 renderFrame()</b><div class="fd">每帧一次；内部顺序固定，GL/VK 走同一序列</div></div>
+      <div class="farr">↓ <span class='lab'>beginFrame 失败（swapchain 重建中）→ 本帧直接 return</span></div>
+      <div class="fnode "><b>beginFrame()</b><div class="fd">VK：拿交换链图 / 重置命令缓冲 / 检查设备丢失；GL：帧号推进 + 延迟销毁清账</div></div>
+      <div class="farr">↓ <span class='lab'>若拾取有待解码</span></div>
+      <div class="fnode dec"><b>runPickPass()——拾取两阶段</b><div class="fd">阶段0 渲 ID 图（见 F4）；阶段1 回读 1px 解码 → selectedId / selectedInstance / hover</div></div>
+      <div class="farr">↓</div>
+      <div class="fnode vk"><b>drawRhiSceneContents()——场景主体</b><div class="fd">阴影 Pass → 主场景 Pass（清屏 → 剔除/排序 → 不透明 → 天空盒 → 透明 → 选中叠加层），详见 F3</div></div>
+      <div class="farr">↓ <span class='lab'>UI 合成点</span></div>
+      <div class="fnode "><b>setSrgbWrite(false) + m_overlayFn(cmd)</b><div class="fd">ImGui 录进同一个 render pass（GL 关 sRGB 编码保持字节外观；VK 由格式驱动）</div></div>
+      <div class="farr">↓</div>
+      <div class="fnode "><b>endFrame() → present()</b><div class="fd">VK：vkQueueSubmit 全部命令缓冲 + vkQueuePresentKHR；GL：宿主 swapBuffers 回调</div></div>
+      <div class="fnode end"><b>屏幕上出现这一帧</b><div class="fd">两帧在飞：本帧提交时，GPU 可能还在画上一帧</div></div>
+    </div>
+  <!-- F2 命令旅程 -->
+  <div class="flow">
+    <div class="ftitle">F2 · 一条 draw 命令的旅程 —— 点菜（业务）→ 翻译/录制（后端）→ 执行（GPU）</div>
+      <div class="fnode start"><b>Model::draw(cmd, vp)</b><div class="fd">业务层只调 IRHICommandList 抽象方法——GL/VK 只有一份业务代码</div></div>
+      <div class="farr">↓ <span class='lab'>6 条命令</span></div>
+      <div class="fnode "><b>bindPipeline → setUniform(uViewProj) → setDrawUniforms(灯光/材质) → bindTexture → bindVertexBuffer → drawIndexed</b><div class="fd">前 5 条是准备，最后一条才产生像素</div></div>
+      <div class="farr">↓ <span class='lab'>进入后端，分岔</span></div>
+      <div class="fsplit">
+        <div class="fcol"><h5>OpenGL：翻译器（立即执行）</h5>
+          <div class="fnode vk"><b>每个方法当场翻译</b><div class="fd">glUseProgram / glUniform* / glBindTexture / glDrawElements —— 调一次执行一次，没有缓冲</div></div>
+        </div>
+        <div class="fcol"><h5>Vulkan：录制器（先记后交）</h5>
+          <div class="fnode vk"><b>每个方法记进 VkCommandBuffer</b><div class="fd">vkCmdBindPipeline / vkCmdPushConstants / vkCmdBindDescriptorSets / vkCmdDrawIndexed —— 全是记录，不执行</div></div>
+        </div>
+      </div>
+      <div class="farr">↓ <span class='lab'>VK 在 endFrame 时：vkQueueSubmit（整条缓冲一次交给 GPU）</span></div>
+      <div class="fnode end"><b>GPU 执行 → 写出 → present</b><div class="fd">谁消化两端差异？Pass 边界（sRGB / 负高度 viewport / 纯深度 Reversed-Z 全在 GLCommandList 内）</div></div>
+    </div>
+  <!-- F3 多线程录制 -->
+  <div class="flow">
+    <div class="ftitle">F3 · 多线程录制（方案 C）—— RHI_MT&gt;1 且不透明对象 &gt;64 且 VK</div>
+      <div class="fnode start"><b>主线程：阴影 Pass → 附加列表 0（先提交，提交顺序=录制顺序）</b><div class="fd">每条列表私有命令池 + 私有 uniform 环 → 并发录制的前提</div></div>
+      <div class="farr">↓ <span class='lab'>不透明对象按线程数切批</span></div>
+      <div class="fnode dec"><b>批 0 主线程自己录；批 1..N 交线程池</b><div class="fd">每个 worker：beginRenderPass(LOAD) → 一段 draw → endRenderPass</div></div>
+      <div class="farr">↓ <span class='lab'>waitAll（主线程等齐；RHI_MT_STATS 可看各批耗时）</span></div>
+      <div class="fnode "><b>主列表：天空盒 + 透明</b><div class="fd">深度 LOAD 连续，避免全清屏带宽浪费</div></div>
+      <div class="farr">↓ <span class='lab'>按固定顺序提交</span></div>
+      <div class="fnode end"><b>提交：列表0 → 列表1 → ... → 主列表 → present</b><div class="fd">GL 没有此并行（立即执行串行），最终画面一致。<b>性能数据必须关验证层</b>：验证层在每笔 vkCmd 拿 shared_mutex 串行化并行录制（10000 对象实测 MT=0 19.0ms / MT=8 9.2ms）</div></div>
+    </div>
+  <!-- F4 拾取 -->
+  <div class="flow">
+    <div class="ftitle">F4 · 拾取两阶段 —— 点一下屏幕，怎么知道点中了谁</div>
+      <div class="fnode start"><b>点击 / 悬停 → requestPick(x, y)</b><div class="fd">窗口坐标按 InitDesc 比例换算 framebuffer 像素；悬停 3px 位移 + 6 帧冷却节流</div></div>
+      <div class="farr">↓ <span class='lab'>阶段 0（本帧）</span></div>
+      <div class="fnode vk"><b>整个场景用「ID 色」画进离屏 RT</b><div class="fd">pick 管线：rgb = 对象 ID 编码（sRGB 恒等编码），<b>alpha = 实例号+1 / 255</b>（E7：alpha 不做 sRGB 编码，回读精确还原）</div></div>
+      <div class="farr">↓ <span class='lab'>阶段 1（下一帧，上一帧已提交）</span></div>
+      <div class="fnode "><b>readbackTexture 回读 1px（miss 则 21×21 邻域）</b><div class="fd">命中判定 alpha &gt; 0；解码：id = r|g&lt;&lt;8，instance = alpha−1</div></div>
+      <div class="farr">↓</div>
+      <div class="fnode end"><b>settings.selectedId / selectedInstance / hoverId / hoverInstance</b><div class="fd">点击空白 = 取消选中；悬停只改 hover（E7：多实例模型只亮命中那只）</div></div>
+    </div>
+  <!-- F5 骨骼动画 -->
+  <div class="flow">
+    <div class="ftitle">F5 · 骨骼动画（E6）—— 从动画时钟到 GPU 蒙皮</div>
+      <div class="fnode start"><b>RenderSystem::update() → Model::update()</b><div class="fd">每帧先于渲染；旧实现这里是空的（动画不动的根因之一）</div></div>
+      <div class="farr">↓ <span class='lab'>动画时钟</span></div>
+      <div class="fnode "><b>ticks = elapsed秒 × ticksPerSecond，按 duration 取模循环</b><div class="fd">真实时长播放（CesiumMan 2s@1000tps）；关键帧按时间戳插值（pos lerp / rot slerp）</div></div>
+      <div class="farr">↓ <span class='lab'>遍历节点树</span></div>
+      <div class="fnode "><b>updateNode：matCur = 父.matCur × 自己的动画/静态变换；骨骼矩阵 = matCur × inverseBind</b><div class="fd">inverseBind 沿 aiNode 父链自算（assimp 的 mOffsetMatrix 对 Blender FBX 空间不一致）</div></div>
+      <div class="farr">↓ <span class='lab'>绘制期</span></div>
+      <div class="fnode vk"><b>cmd->setBoneData(100 个 mat4)</b><div class="fd">GL：glUniformMatrix4fv 按名整组上传；VK：整块写帧内 uniform 环 → set0/binding1 动态 UBO</div></div>
+      <div class="farr">↓ <span class='lab'>GPU</span></div>
+      <div class="fnode end"><b>vert_model_anim：每顶点 4 骨骼加权混合 → 实例矩阵 → 裁剪</b><div class="fd">影子走 vert_shadow_rhi_anim（先蒙皮再投影光空间），影子跟随动画</div></div>
+    </div>
+  <!-- F6 选中效果 -->
+  <div class="flow">
+    <div class="ftitle">F6 · 选中效果决策 —— 拾取结果怎么变成屏幕上的提示</div>
+      <div class="fnode start"><b>拾取完成</b><div class="fd">selectedId / selectedInstance 已就位</div></div>
+      <div class="farr">↓ <span class='lab'>按 settings.selectionStyle 分岔</span></div>
+      <div class="fsplit">
+        <div class="fcol"><h5>0 混色 / 3 呼吸</h5>
+          <div class="fnode"><b>材质内混色</b><div class="fd">MeshPass 提 uHighlight，片元 mix()；呼吸 = 强度乘 1.2Hz 正弦脉冲。多实例模型分两笔：其余正常 + 效果实例混色</div></div>
+        </div>
+        <div class="fcol"><h5>1 描边 / 2 线框叠加</h5>
+          <div class="fnode vk"><b>场景透明之后录叠加层</b><div class="fd">描边 = inverted hull（法线外扩 + 只画背面，深度只读）；线框 = PolygonMode::Line + 橙色。只画选中实例；动画模型描边自动转线框</div></div>
+        </div>
+      </div>
+      <div class="fnode end"><b>为什么要有多种：PBR 贴图上混色看不见</b><div class="fd">描边/线框不受材质影响，CAD 场景首选</div></div>
+    </div>
+  <!-- F7 异步解析 -->
+  <div class="flow">
+    <div class="ftitle">F7 · 模型异步解析（E5）—— 后台线程 + future 汇合</div>
+      <div class="fnode start"><b>prefetchAsync(path)（两端通用：解析纯 CPU）</b><div class="fd">解析缓存 = map&lt;path, shared_future&gt;；先到先解析、后到等结果</div></div>
+      <div class="farr">↓ <span class='lab'>后台线程</span></div>
+      <div class="fnode "><b>局部 Model 跑解析内核（Assimp + 骨骼 + 动画）→ extractCache</b><div class="fd">GPU 资源一个都不建——构造纯 CPU，后台线程安全</div></div>
+      <div class="farr">↓ <span class='lab'>主线程 LoadFile 汇合</span></div>
+      <div class="fnode "><b>pending.get() 等待/直取 → 浅拷贝共享数据 → 重建 Mesh 对象</b><div class="fd">动画模型不入缓存（matCur 是每实例状态）；静态模型放回 ready future 供复用</div></div>
+      <div class="fnode end"><b>几何/纹理 RHI 资源仍在主线程绘制期惰性建</b><div class="fd">RHI_ASYNC_DEMO=1 可验证：后台 9ms 解析与主循环并行</div></div>
+    </div>
+  <!-- F8 资源生命周期 -->
+  <div class="flow">
+    <div class="ftitle">F8 · 资源生与死 —— 惰性创建 + 延迟销毁</div>
+      <div class="fnode start"><b>创建：对象构造纯 CPU（只分配 ID）</b><div class="fd">构造函数禁止图形调用——无上下文后端模式安全，后台解析线程因此通用</div></div>
+      <div class="farr">↓ <span class='lab'>首次绘制</span></div>
+      <div class="fnode "><b>ensureRHIResources：管线 / VB / IB / 纹理 / 动画资源 按需创建</b><div class="fd">同 MeshData 几何全局共享（合批前置）；同路径纹理共享缓存（shared_mutex 保护）</div></div>
+      <div class="farr">↓ <span class='lab'>使用中</span></div>
+      <div class="fnode dec"><b>destroy 请求</b><div class="fd">句柄立即失效、id 不复用等待——GPU 可能还在用这一帧的数据</div></div>
+      <div class="farr">↓ <span class='lab'>帧末清算</span></div>
+      <div class="fnode end"><b>DeletionQueue 到期批量真删（延迟数帧）</b><div class="fd">句柄带代际校验：销毁后晚用报错而不是静默画错；退出时 VK 内存账目 live=0</div></div>
+    </div>
+
 <div class="panel" id="p7">
   <div class="pan-head"><span class="pnum">09</span><span class="ptitle">排错：症状对层，别瞎猜</span></div>
 
