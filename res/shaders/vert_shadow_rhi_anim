@@ -1,0 +1,26 @@
+#version 330 core
+// E6：骨骼动画阴影顶点着色器（GL 变体）——顶点先按骨骼混合，再投影到光空间。
+// 属性布局与 vert_model_anim 一致（pos0/boneIds3/weights4/实例矩阵5）；
+// 骨骼矩阵数组名沿用 uFinalBonesMatrices（setBoneData 按此名整组上传）。
+layout (location = 0) in vec3 aPos;
+layout (location = 3) in vec4 aBoneIds;
+layout (location = 4) in vec4 aWeights;
+layout (location = 5) in mat4 aInstanceMatrix;
+
+const int MAX_BONES = 100;
+uniform mat4 uLightMat;               // 渲染侧已做 Reversed-Z 修正
+uniform mat4 uFinalBonesMatrices[MAX_BONES];
+
+void main()
+{
+    vec4 skinned = vec4(0.0);
+    bool anyBone = false;
+    for (int i = 0; i < 4; ++i) {
+        int boneIndex = int(aBoneIds[i] + 0.5);
+        if (boneIndex < 0 || boneIndex >= MAX_BONES) continue;
+        anyBone = true;
+        skinned += uFinalBonesMatrices[boneIndex] * vec4(aPos, 1.0) * aWeights[i];
+    }
+    if (!anyBone) skinned = vec4(aPos, 1.0);   // 无骨骼权重：bind pose
+    gl_Position = uLightMat * aInstanceMatrix * skinned;
+}

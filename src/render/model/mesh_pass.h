@@ -57,6 +57,8 @@ public:
     rhi::PipelineHandle m_rhiPipelineAnimBlend;
     rhi::BufferHandle   m_rhiVBAnim;
     rhi::GraphicsPipelineDesc _animPipelineDesc;
+    // E6：动画阴影管线（顶点先蒙皮再投影光空间），影子跟随动画
+    rhi::PipelineHandle m_rhiShadowPipelineAnim;
     rhi::UniformBlockHandle m_rhiUniformBlock;
     // E4：LOD——顶点聚簇简化网格（惰性构建，首次需要时生成）
     rhi::BufferHandle m_rhiVB1;

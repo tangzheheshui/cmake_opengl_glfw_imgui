@@ -7,6 +7,7 @@
 
 #include "mesh_pass.h"
 #include <unordered_map>
+#include <shared_mutex>
 #include <cmath>
 #include <cstdint>
 #include <set>
@@ -415,15 +416,21 @@ bool MeshPass::DrawRHI(rhi::IRHICommandList* cmd, const std::vector<Matrix> &mat
             continue;
         }
         rhi::TextureHandle th;
-        // 合批前置：材质纹理按路径全局共享（同文件模型的纹理只建一次）
+        // 合批前置：材质纹理按路径全局共享（同文件模型的纹理只建一次）。
+        // 多线程录制安全：读走 shared_lock（无锁 find 与他线程 insert 并发是 UB），
+        // 写走 unique_lock + double-check。
         static std::map<std::string, rhi::TextureHandle> s_rhiTexShared;
-        static std::mutex s_texSharedMutex;
-        auto it = s_rhiTexShared.find(tex.filepath);
-        if (it != s_rhiTexShared.end()) {
-            th = it->second;
-        } else {
-            std::lock_guard<std::mutex> lock(s_texSharedMutex);   // 多线程：写路径加锁
-            it = s_rhiTexShared.find(tex.filepath);              // double-check
+        static std::shared_mutex s_texSharedMutex;
+        {
+            std::shared_lock<std::shared_mutex> rlock(s_texSharedMutex);
+            auto it = s_rhiTexShared.find(tex.filepath);
+            if (it != s_rhiTexShared.end()) {
+                th = it->second;
+            }
+        }
+        if (!th.valid()) {
+            std::unique_lock<std::shared_mutex> wlock(s_texSharedMutex);
+            auto it = s_rhiTexShared.find(tex.filepath);   // double-check
             if (it != s_rhiTexShared.end()) {
                 th = it->second;
             } else {
@@ -476,8 +483,8 @@ bool MeshPass::DrawRHI(rhi::IRHICommandList* cmd, const std::vector<Matrix> &mat
                 th = device->createTexture(td);
                 s_rhiTexShared[tex.filepath] = th;
             }
-            }
         }
+    }
         if (th.valid()) {
             cmd->bindTexture(th, slot, tex.name.c_str());
             if (tex.name == "texture_normal0")     hasNormalTex = true;
@@ -643,12 +650,56 @@ bool MeshPass::DrawShadowRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle shad
     }
     device->updateBuffer(m_rhiInstanceVB, matModel.data(), instBytes);
 
+    // E6：动画模型影子跟随——蒙皮顶点进深度图（静态管线/静态 VB 只能出 bind pose）
+    rhi::BufferHandle drawVB = m_rhiVB;
+    if (hasBones() && !ensureAnimResources(device)) {
+        // 蒙皮资源不可用：退回 bind pose（静态 VB），仍可投影
+    } else if (hasBones()) {
+        if (!m_rhiShadowPipelineAnim.valid()) {
+            rhi::GraphicsPipelineDesc sdesc;
+            sdesc.shaders = {
+                { rhi::ShaderStage::Vertex,   "vert_shadow_rhi_anim" },
+                { rhi::ShaderStage::Fragment, "frag_shadow_rhi" },
+            };
+            sdesc.vertexLayout.stride = 16 * sizeof(float);
+            sdesc.vertexLayout.instanceStride = sizeof(Matrix);
+            sdesc.vertexLayout.attributes = {
+                { 0, rhi::VertexFormat::Float3, 0,  false },
+                { 1, rhi::VertexFormat::Float3, 12, false },
+                { 2, rhi::VertexFormat::Float2, 24, false },
+                { 3, rhi::VertexFormat::Float4, 32, false },
+                { 4, rhi::VertexFormat::Float4, 48, false },
+                { 5, rhi::VertexFormat::Float4, 0,  true },
+                { 6, rhi::VertexFormat::Float4, 16, true },
+                { 7, rhi::VertexFormat::Float4, 32, true },
+                { 8, rhi::VertexFormat::Float4, 48, true },
+            };
+            sdesc.primitive = rhi::PrimitiveType::Triangles;
+            sdesc.cull      = rhi::CullMode::Back;
+            sdesc.depth     = { true, true };
+            sdesc.attachment.colorCount  = 0;
+            sdesc.attachment.depthFormat = rhi::Format::Depth32F;
+            m_rhiShadowPipelineAnim = device->createPipeline(sdesc);
+        }
+        if (m_rhiShadowPipelineAnim.valid()) {
+            shadowPipeline = m_rhiShadowPipelineAnim;
+            drawVB = m_rhiVBAnim;
+        }
+    }
+
     cmd->bindPipeline(shadowPipeline);
     // 矩阵已在渲染侧做过 Reversed-Z 修正（与深度比较约定一致）
     glm::mat4 lvp = Matrix::toMatrix(lightVP);
     cmd->setUniform("uLightMat", rhi::UniformValue::fromMat4(glm::value_ptr(lvp)));
 
-    cmd->bindVertexBuffer(m_rhiVB, 0);
+    // E6：动画模型影子跟随——骨骼矩阵与顶点一同上传
+    const bool animShadow = hasBones() && m_rhiShadowPipelineAnim.valid();
+    if (animShadow) {
+        cmd->setBoneData(m_matBone->data(),
+                         static_cast<uint32_t>(m_matBone->size() * sizeof(glm::mat4)));
+    }
+
+    cmd->bindVertexBuffer(drawVB, 0);
     cmd->bindVertexBuffer(m_rhiInstanceVB, 1);
     cmd->bindIndexBuffer(m_rhiIB);
     cmd->drawIndexed(static_cast<uint32_t>(md->indices.size()),

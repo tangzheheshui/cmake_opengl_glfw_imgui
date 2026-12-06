@@ -578,11 +578,11 @@ void Model::updateNode(Node* node, Node* nodeParent) {
     // 层级错乱把蒙皮顶点推出数百单位外）；根节点取自身变换（动画通道覆盖）。
     if (!nodeParent) {
         auto rootAni = m_model_data.animation.findNodeAnim(node->name);
-        node->matCur = rootAni ? rootAni->getMat4(m_anim_ratio) : node->transformation;
+        node->matCur = rootAni ? rootAni->getMat4AtTick(m_animTicks) : node->transformation;
     } else {
         auto nodeAni = m_model_data.animation.findNodeAnim(node->name);
         if (nodeAni) {
-            node->matCur = nodeParent->matCur * nodeAni->getMat4(m_anim_ratio);
+            node->matCur = nodeParent->matCur * nodeAni->getMat4AtTick(m_animTicks);
         } else {
             node->matCur = nodeParent->matCur * node->transformation;
         }
@@ -609,10 +609,14 @@ void Model::update() {
             m_FinalBoneMatrices->resize(100, glm::mat4(1.0));
         }
         
-        clock_t det = (clock() - m_clock);
-        clock_t cur = det % (5 * CLOCKS_PER_SEC);
-        m_anim_ratio = cur / (5.0 * CLOCKS_PER_SEC);
-        ENGINE_LOG_INFO("update ratio, m_anim_ratio = %f, cur = %zu", m_anim_ratio, cur);
+        // E6：真实时间轴——elapsed 秒 × ticksPerSecond，按动画时长取模循环。
+        // （旧实现固定 5 秒循环 × 帧序号取关键帧，播放速度与时长无关）
+        const double tps = m_model_data.animation.ticksPerSecond > 0
+                               ? m_model_data.animation.ticksPerSecond : 25.0;
+        const double elapsed = static_cast<double>(clock() - m_clock) / CLOCKS_PER_SEC;
+        m_animTicks = m_model_data.animation.duration > 0
+                          ? std::fmod(elapsed * tps, m_model_data.animation.duration)
+                          : 0.0;
         updateNode(m_model_data.nodes.front().get(), nullptr);
     }
 }

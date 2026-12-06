@@ -114,7 +114,7 @@ private:
     ModelData m_model_data;
     std::shared_ptr<std::vector<glm::mat4>> m_FinalBoneMatrices;
     clock_t m_clock{};
-    float m_anim_ratio = 0.f;
+    double m_animTicks = 0.0;   // E6：动画时钟（ticks）
     int m_BoneCounter = 0;
     AABB m_aabb;
     int m_nMultiViewport = 0;

@@ -60,29 +60,49 @@ struct KeyScale
 
 struct NodeAnim {
     std::string name;
-    //glm::mat4 localTransform; 计算的结�?
     std::vector<KeyPosition> positions;
     std::vector<KeyRotation> rotations;
-    glm::mat4 getMat4(float ratio) {
-        glm::mat4 translation = getPosition(ratio);
-        glm::mat4 rotation = getRotation(ratio);
-        return translation * rotation;
+
+    // E6 修正：按「动画时间轴刻度」插值（旧实现按 ratio 乘序号取关键帧，
+    // 播放速度与动画时长无关、帧间无插值）。tick = 动画时钟（ticksPerSecond 单位）。
+    glm::mat4 getMat4AtTick(double tick) const {
+        return getPositionAtTick(tick) * getRotationAtTick(tick);
     }
-    
-    glm::mat4 getPosition(float ratio) {
-        if (positions.empty()) return glm::mat4(1.0f);   // E6：空通道防越界
-        int index = ratio * positions.size();
-        index = (index == positions.size()) ? (index-1) : index;
-        ENGINE_LOG_WARN_ONCE("NodeAnim::getPosition index out of range: %d / %zu", index, positions.size());
-        return glm::translate(glm::mat4(1.0f), positions[index].position);
+
+    glm::mat4 getPositionAtTick(double tick) const {
+        if (positions.empty()) return glm::mat4(1.0f);
+        if (tick <= positions.front().timeStamp)
+            return glm::translate(glm::mat4(1.0f), positions.front().position);
+        if (tick >= positions.back().timeStamp)
+            return glm::translate(glm::mat4(1.0f), positions.back().position);
+        for (size_t i = 0; i + 1 < positions.size(); ++i) {
+            if (tick >= positions[i].timeStamp && tick <= positions[i + 1].timeStamp) {
+                const float span = positions[i + 1].timeStamp - positions[i].timeStamp;
+                const float f = (span > 1e-6f)
+                    ? static_cast<float>((tick - positions[i].timeStamp) / span) : 0.0f;
+                return glm::translate(glm::mat4(1.0f),
+                                      glm::mix(positions[i].position, positions[i + 1].position, f));
+            }
+        }
+        return glm::translate(glm::mat4(1.0f), positions.back().position);
     }
-    
-    glm::mat4 getRotation(float ratio) {
-        if (rotations.empty()) return glm::mat4(1.0f);   // E6：空通道防越界
-        int index = ratio * rotations.size();
-        index = (index == rotations.size()) ? (index-1) : index;
-        auto rotation = glm::normalize(rotations[index].qua);
-        return glm::toMat4(rotation);
+
+    glm::mat4 getRotationAtTick(double tick) const {
+        if (rotations.empty()) return glm::mat4(1.0f);
+        if (tick <= rotations.front().timeStamp)
+            return glm::toMat4(glm::normalize(rotations.front().qua));
+        if (tick >= rotations.back().timeStamp)
+            return glm::toMat4(glm::normalize(rotations.back().qua));
+        for (size_t i = 0; i + 1 < rotations.size(); ++i) {
+            if (tick >= rotations[i].timeStamp && tick <= rotations[i + 1].timeStamp) {
+                const float span = rotations[i + 1].timeStamp - rotations[i].timeStamp;
+                const float f = (span > 1e-6f)
+                    ? static_cast<float>((tick - rotations[i].timeStamp) / span) : 0.0f;
+                return glm::toMat4(glm::normalize(
+                    glm::slerp(rotations[i].qua, rotations[i + 1].qua, f)));
+            }
+        }
+        return glm::toMat4(glm::normalize(rotations.back().qua));
     }
 };
 
