@@ -23,8 +23,7 @@ public:
     void SetText(const std::string &str);
 private:
     // ---- D4: SDF 文字 RHI 路径（GL/VK 同一实现；图集 + 动态顶点 + blend 管线）----
-    bool drawRHI(rhi::IRHICommandList* cmd, const Matrix &mtx);
-    void ensureRHIResources(rhi::IRHIDevice* device);
+    void ensureGpuResources(rhi::IRHIDevice* device);
 private:
     std::weak_ptr<FontManager> _fontMng;
     std::string m_str;

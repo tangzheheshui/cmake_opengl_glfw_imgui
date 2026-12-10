@@ -63,17 +63,17 @@ static glm::vec4 highlightValueOf(uint32_t flags) {
     return glm::vec4(0.25f, 0.55f, 1.0f, strength);
 }
 
-bool MeshPass::Draw(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags,
+bool MeshPass::draw(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags,
                     int /*numViewpoit*/, float opacity) {
     // 去后端化：GL/VK 同一 RHI 路径。多视口由逐 tile viewport 重绘实现，
     // 旧着色器的 MULTI_VIEWPORT 标志在 RHI 路径不再需要。
-    return DrawRHI(cmd, matModel, mtx, flags & ~DrawOption::MULTI_VIEWPORT, opacity);
+    return drawImpl(cmd, matModel, mtx, flags & ~DrawOption::MULTI_VIEWPORT, opacity);
 }
 
 // ================= M4.2: RHI 绘制路径 =================
 #include <glm/gtc/type_ptr.hpp>
 
-void MeshPass::ensureRHIResources(rhi::IRHIDevice* device) {
+void MeshPass::ensureGpuResources(rhi::IRHIDevice* device) {
     if (m_rhiBuilt) return;
     // 多线程录制：首次创建走共享缓存，加锁避免 s_geomCache/s_texCache 竞争
     static std::mutex s_rhiResMutex;
@@ -179,7 +179,7 @@ void MeshPass::ensureRHIResources(rhi::IRHIDevice* device) {
 
 // E6 骨骼动画资源的独立惰性构建：第一次 ensure 常发生在阴影/拾取路径
 // （此时骨骼矩阵尚未挂到 MeshPass 上，m_matBone 为空，只建了静态资源），
-// 动画资源必须等 DrawRHI 携带骨骼矩阵时再建，不能挂在 m_rhiBuilt 一次性开关里。
+// 动画资源必须等 drawImpl 携带骨骼矩阵时再建，不能挂在 m_rhiBuilt 一次性开关里。
 bool MeshPass::ensureAnimResources(rhi::IRHIDevice* device) {
     if (m_rhiPipelineAnim.valid() && m_rhiVBAnim.valid()) return true;
     const auto& md = m_mesh_data;
@@ -240,18 +240,18 @@ bool MeshPass::ensureAnimResources(rhi::IRHIDevice* device) {
     return m_rhiPipelineAnim.valid() && m_rhiVBAnim.valid();
 }
 
-bool MeshPass::DrawRHI(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, float opacity) {
+bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, float opacity) {
     auto& rs = RenderSystem::getInstance();
     auto* device = rs.rhiDevice();
     if (!device) return false;
 
     if (flags & (DrawOption::DRAW_SHADOW | DrawOption::DRAW_PICK)) {
-        ENGINE_LOG_WARN_ONCE("[RHI] shadow/pick use dedicated entry points (DrawShadowRHI/DrawPickRHI)");
+        ENGINE_LOG_WARN_ONCE("[RHI] shadow/pick use dedicated entry points (drawShadow/drawPick)");
         return false;
     }
 
     const bool anim = hasBones();
-    ensureRHIResources(device);
+    ensureGpuResources(device);
     if (!m_rhiPipeline.valid() || !m_rhiVB.valid() || !m_rhiIB.valid()) return false;
     if (anim && !ensureAnimResources(device)) {
         ENGINE_LOG_WARN_ONCE("[ANIM] skeletal pipeline unavailable; skip animated mesh");
@@ -649,11 +649,11 @@ static glm::vec4 selectionColorOf() {
     return glm::vec4(1.0f, 0.55f, 0.1f, 1.0f);   // CAD 常见橙
 }
 
-bool MeshPass::DrawSelectionRHI(rhi::IRHICommandList* cmd, const Matrix& viewProj,
+bool MeshPass::drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
                                 const std::vector<Matrix>& matModel, int style) {
     auto* device = RenderSystem::getInstance().rhiDevice();
     if (!device || !cmd) return false;
-    ensureRHIResources(device);
+    ensureGpuResources(device);
     if (!m_rhiVB.valid() || !m_rhiIB.valid()) return false;
 
     const uint32_t instBytes = static_cast<uint32_t>(matModel.size() * sizeof(Matrix));
@@ -761,13 +761,13 @@ bool MeshPass::DrawSelectionRHI(rhi::IRHICommandList* cmd, const Matrix& viewPro
     return true;
 }
 
-bool MeshPass::DrawShadowRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline,
+bool MeshPass::drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline,
                              const Matrix& lightVP, const std::vector<Matrix>& matModel) {
     auto& rs = RenderSystem::getInstance();
     auto* device = rs.rhiDevice();
     if (!device || !cmd || !shadowPipeline.valid()) return false;
 
-    ensureRHIResources(device);
+    ensureGpuResources(device);
     if (!m_rhiVB.valid() || !m_rhiIB.valid()) return false;
     const auto& md = m_mesh_data;
 
@@ -835,18 +835,18 @@ bool MeshPass::DrawShadowRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle shad
     return true;
 }
 
-bool MeshPass::DrawPickRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline,
+bool MeshPass::drawPick(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline,
                            const Matrix& viewProj, const std::vector<Matrix>& matModel,
                            uint16_t pickID) {
     auto& rs = RenderSystem::getInstance();
     auto* device = rs.rhiDevice();
     if (!device || !cmd || !pickPipeline.valid()) return false;
 
-    ensureRHIResources(device);
+    ensureGpuResources(device);
     if (!m_rhiVB.valid() || !m_rhiIB.valid()) return false;
     const auto& md = m_mesh_data;
 
-    // 实例矩阵刷新（与 DrawRHI 相同的容量保护）
+    // 实例矩阵刷新（与 drawImpl 相同的容量保护）
     const uint32_t instBytes = static_cast<uint32_t>(matModel.size() * sizeof(Matrix));
     if (matModel.size() * sizeof(Matrix) > 64 * 4) {
         ENGINE_LOG_WARN_ONCE("[RHI] pick: instance count exceeds buffer capacity");

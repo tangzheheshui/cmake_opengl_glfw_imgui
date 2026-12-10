@@ -9,11 +9,14 @@
 #include "core/threadPool.h"
 #include "RenderSettings.h"
 #include "rhi/RhiTypes.h"
+#include "pass/ScenePass.h"
 
 class TextureMng;
 class Scene;
 class MeshPass;
 class FontManager;
+class BaseDraw;
+class Camera;
 namespace rhi { class IRHIDevice; class IRHICommandList; }
 
 struct Point2D {
@@ -72,7 +75,7 @@ public:
     RenderSettings& settings() { return m_settings; }            // 渲染设置（UI 层可读写）
     rhi::IRHIDevice* rhiDevice() { return m_rhiDevice; }         // 只读借用（可能为空）
     // V3-19：阴影贴图 + 光空间矩阵（MeshPass 主场景着色器采样用）
-    rhi::TextureHandle shadowTexture() const { return m_shadowTex; }
+    rhi::TextureHandle shadowTexture() const { return m_scenePass.shadowTexture(); }
     // E4：LOD 距离判定用——当前场景相机位置（无场景时退回全局相机）
     glm::vec3 activeCameraPos() const;
     Matrix             shadowLightVP() const;
@@ -101,14 +104,11 @@ private:
 	void createSmokeTriangle();     // RHI 冒烟资源初始化
 	void createTexturedQuad();      // M4 贴图四边形资源
 	// 在当前已开启的 render pass 内录制（场景路径复用，不自行 beginFrame）
-	void recordSmokeTriangle(rhi::IRHICommandList* cmd);
-	void recordTexturedQuad(rhi::IRHICommandList* cmd);
-	void drawRhiSceneContents();    // 场景内容（GL/VK 同一套 RHI 序列）
-	void ensureSecondaryLists(int count);   // 惰性创建 secondary 列表（多线程录制）
+	void drawSmokeTriangle(rhi::IRHICommandList* cmd);
+	void drawTexturedQuad(rhi::IRHICommandList* cmd);
+	void drawOverlay(rhi::IRHICommandList* cmd, const rhi::RenderPassDesc& rpLoad);
 	void runAutoTest();                     // RHI_AUTOTEST=1：自动化交互自检（选中→换材质→点空白取消）
 	std::function<void(rhi::IRHICommandList*)> m_overlayFn;
-	std::vector<rhi::IRHICommandList*> m_secondaryLists;   // 多线程录制 secondary 列表（惰性创建）
-	std::unique_ptr<ThreadPool> m_threadPool;              // 持久录制线程池（惰性创建）
 	// B4 验证设施（RHI_RT_TEST=1）：离屏 RT 渲染冒烟三角形 → 回读中心/角落像素。
 	// 两阶段状态机：第 N 帧渲染、第 N+1 帧回读（VK 上一帧已提交完成）
 	void runRenderTargetReadbackTest();
@@ -122,21 +122,10 @@ private:
 	rhi::PipelineHandle m_pickPipeline;
 	rhi::RenderTargetHandle m_pickRT;
 
-	// V3-18：阴影 Pass——纯深度目标（1024²）+ 深度专用管线
-	rhi::PipelineHandle     m_shadowPipeline;
 	// MSAA RT 验证设施（RHI_RT_MSAA=<n>）：同款冒烟管线，采样数为 n
 	rhi::PipelineHandle     m_smokePipelineMsaa;
 	uint32_t                m_rtMsaaSamples = 1;
-	rhi::RenderTargetHandle m_shadowRT;
-	bool                    m_shadowInitTried = false;
-	void ensureShadowResources();
-	void recordSmokeTriangleWith(rhi::IRHICommandList* cmd, rhi::PipelineHandle pipeline);
-	void recordShadowPass(rhi::IRHICommandList* cmd);
-	rhi::TextureHandle m_shadowTex;
-	// V3-20：阴影接收面（两端统一走 RHI，GL 不再用遗留 ImageRectangle）
-	rhi::BufferHandle   m_groundVB;
-	rhi::PipelineHandle m_groundPipeline;
-	void recordGroundRHI(rhi::IRHICommandList* cmd, const Matrix& viewProj);
+	void drawSmokeTriangleWith(rhi::IRHICommandList* cmd, rhi::PipelineHandle pipeline);
 	struct PickRequest {
 		bool  pending = false;   // 已请求、待渲染
 		bool  rendered = false;  // 渲染完成、待回读
@@ -159,6 +148,7 @@ private:
 
     // ---- RHI（C1b 门面）----
     rhi::Backend _backend = rhi::Backend::OpenGL;   // 由 device->backend() 得到
+    ScenePass m_scenePass;   // 主场景 Pass（阴影+地面+不透明+天空+透明+选中）
     RenderSettings m_settings;
     rhi::IRHIDevice* m_rhiDevice = nullptr;   // 借用或自持（见 InitDesc 两种模式）
     std::unique_ptr<rhi::IRHIDevice> m_ownedDevice;   // 模式 2：引擎自建并销毁

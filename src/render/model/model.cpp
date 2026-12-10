@@ -516,9 +516,9 @@ void Model::genMesh() {
 }
 
 // D8 扩展：选中效果叠加层——遍历网格录描边/线框（透明之后画，盖在材质上）
-void Model::drawSelectionRHI(rhi::IRHICommandList* cmd, const Matrix& viewProj, int style) {
+void Model::drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj, int style) {
     for (auto mesh : m_mesh) {
-        mesh->DrawSelectionRHI(cmd, viewProj, m_vec_modelMat, style);
+        mesh->drawSelection(cmd, viewProj, m_vec_modelMat, style);
     }
 }
 
@@ -555,10 +555,10 @@ void Model::getWorldAABB(float& minX, float& minY, float& minZ,
 }
 
 // V3-18：RHI 阴影绘制——所有网格经深度专用管线画进阴影贴图
-bool Model::drawShadowRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline,
+bool Model::drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline,
                           const Matrix& lightVP) {
     for (auto mesh : m_mesh) {
-        if (!mesh->DrawShadowRHI(cmd, shadowPipeline, lightVP, m_vec_modelMat)) {
+        if (!mesh->drawShadow(cmd, shadowPipeline, lightVP, m_vec_modelMat)) {
             return false;
         }
     }
@@ -566,10 +566,10 @@ bool Model::drawShadowRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowP
 }
 
 // D2: RHI 拾取绘制——所有网格经 pick 管线直出本对象 ID 色
-bool Model::drawPickRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline, const Matrix& viewProj) {
+bool Model::drawPick(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline, const Matrix& viewProj) {
     Matrix mtx;
     for (auto mesh : m_mesh) {
-        if (!mesh->DrawPickRHI(cmd, pickPipeline, viewProj, m_vec_modelMat, GetID())) {
+        if (!mesh->drawPick(cmd, pickPipeline, viewProj, m_vec_modelMat, GetID())) {
             return false;
         }
     }
@@ -673,7 +673,7 @@ bool Model::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
         mesh->setBoneMat(m_FinalBoneMatrices);
         if (!needSplit) {
             // 整组一笔（无实例效果 / 效果作用于整组 / 描边线框样式）
-            mesh->Draw(cmd, m_vec_modelMat, mtx,
+            mesh->draw(cmd, m_vec_modelMat, mtx,
                        effFlags ? effFlagsFull : baseFlags, m_nMultiViewport, opacity);
             continue;
         }
@@ -684,10 +684,10 @@ bool Model::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
             if (i != effInstance) others.push_back(m_vec_modelMat[i]);
         }
         if (!others.empty()) {
-            mesh->Draw(cmd, others, mtx, baseFlags, m_nMultiViewport, opacity);
+            mesh->draw(cmd, others, mtx, baseFlags, m_nMultiViewport, opacity);
         }
         std::vector<Matrix> one{m_vec_modelMat[effInstance]};
-        mesh->Draw(cmd, one, mtx, effFlagsFull, m_nMultiViewport, opacity);
+        mesh->draw(cmd, one, mtx, effFlagsFull, m_nMultiViewport, opacity);
     }
     return true;
 }

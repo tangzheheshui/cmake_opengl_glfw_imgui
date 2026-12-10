@@ -39,24 +39,7 @@ const float kIdentityMat4[16] = {
     0, 0, 0, 1,
 };
 
-// 帧性能统计（RHI_FRAME_STATS=1）：细分「剔除+排序」vs「录制」，定位 CPU 瓶颈。
-// 累计 60 帧输出一次平均（多视口下每 tile 各累计一次，取和）。
-struct FrameStats {
-    bool   on = false;
-    double cullMs = 0, recordMs = 0;
-    size_t draws = 0;
-    int    frames = 0;
-    void accum(double cull, double record, size_t n) {
-        if (!on) return;
-        cullMs += cull; recordMs += record; draws += n;
-        if (++frames % 60 == 0) {
-            ENGINE_LOG_INFO("[STATS] cull+sort=%.2fms record=%.2fms draws=%zu",
-                            cullMs / 60.0, recordMs / 60.0, draws / 60);
-            cullMs = recordMs = 0.0; draws = 0;
-        }
-    }
-};
-FrameStats g_stats;
+
 } // namespace
 
 RenderSystem& RenderSystem::getInstance() {
@@ -249,7 +232,12 @@ void RenderSystem::renderFrame() {
     runAutoTest();                  // RHI_AUTOTEST=1：交互自检
     runRenderTargetReadbackTest();
     runPickPass();
-    drawRhiSceneContents();
+    rhi::IRHICommandList* cmd = m_rhiDevice->commandList();
+    rhi::RenderPassDesc rpLoad;
+    rpLoad.clearColor = false;
+    rpLoad.clearDepth = false;
+    m_scenePass.record(cmd, m_rhiDevice, mCurScene.get(), &m_settings);
+    drawOverlay(cmd, rpLoad);
 
     m_rhiDevice->endFrame();
     m_rhiDevice->present();   // GL: 宿主 swapBuffers 回调 / VK: vkQueuePresentKHR
@@ -270,14 +258,7 @@ void RenderSystem::draw() {
     renderFrame();
 }
 
-// 惰性创建附加 primary 列表（多线程录制拆批；GL 退化为返回主列表，不加入）
-void RenderSystem::ensureSecondaryLists(int count) {
-    while (static_cast<int>(m_secondaryLists.size()) < count) {
-        rhi::IRHICommandList* l = m_rhiDevice->createCommandList();
-        if (!l || l == m_rhiDevice->commandList()) break;
-        m_secondaryLists.push_back(l);
-    }
-}
+
 
 // RHI_AUTOTEST=1：自动化交互自检（选中 → 换材质 → 点空白取消选中）
 // 逐帧状态机；requestPick 异步（下一帧回读），帧号留有回读余量。
@@ -315,254 +296,25 @@ void RenderSystem::runAutoTest() {
     }
 }
 
-// Vulkan 场景帧内容（renderFrame 的 VK 分支；调用方已 beginFrame）
-void RenderSystem::drawRhiSceneContents() {
-    if (!m_rhiDevice || !mCurScene) return;
-    auto* cmd = m_rhiDevice->commandList();
-    if (!cmd) return;
 
-    // 阴影深度图（独立 Pass）在拆批分支录制：多线程用附加列表（先提交），
-    // 单线程用主列表。这里先准备 render pass 描述。
-    rhi::RenderPassDesc rpClear;
-    rpClear.clearColor = true;
-    rpClear.clearDepth = true;
-    // B3c：清屏色按作者 sRGB 值给出；sRGB 附件按线性值编码，故先转线性
-    rpClear.clearColorValue[0] = color::srgbToLinear(0.2f);
-    rpClear.clearColorValue[1] = color::srgbToLinear(0.3f);
-    rpClear.clearColorValue[2] = color::srgbToLinear(0.3f);
-    rpClear.clearColorValue[3] = 1.0f;
-    rhi::RenderPassDesc rpLoad;   // 后续批次/overlay：不 clear，保留颜色+深度
-    rpLoad.clearColor = false;
-    rpLoad.clearDepth = false;
-    static bool emptyScene = (std::getenv("RHI_EMPTY") != nullptr);   // 调试开关：仅清屏+UI（VK 面板排查用）
-    static bool once = false;
-    if (!once) { once = true; ENGINE_LOG_ERROR("[SCENE] emptyScene=%d objs=%zu", emptyScene ? 1 : 0, mCurScene->GetObjs().size()); }
-    if (!emptyScene) {
-        if (auto cam = mCurScene->GetActiveCamera()) {
-            auto vp = cam->GetVPMatrix();
 
-            // C2：多视口（RHI_VIEWPORTS=2 左右分屏 / 4 四分屏）。
-            // 同一相机同一场景，逐 tile 切 viewport/scissor 重绘；UI/overlay 在
-            // tile 循环外按全目标绘制。tile 坐标约定 = 目标左上原点（与窗口一致）。
-            static int multiView = [] {
-                if (const char* e = std::getenv("RHI_VIEWPORTS")) {
-                    return std::atoi(e);
-                }
-                return 1;
-            }();
-            const bool multi = multiView > 1;
-            const auto fb = m_rhiDevice->framebufferSize();   // C1b：设备尺寸，不查窗口
-            int fw = static_cast<int>(fb.width), fh = static_cast<int>(fb.height);
+// 多视口（RHI_VIEWPORTS=2 左右 / 4 四分）：逐 tile 切 viewport/scissor 重绘；
 
-            // C2 收尾：多相机视口——tile 0 恒为主相机，tile i>0 依次用
-            // Scene::addViewportCamera 加入的相机；无自定义相机时全部 tile
-            // 用主相机（行为与旧版一致）
-            const auto vpCams = mCurScene->getViewportCameras();
 
-            auto drawSceneContent = [&](const Matrix& tileVP,
-                                        const std::shared_ptr<Camera>& tileCam) {
-                g_stats.on = (std::getenv("RHI_FRAME_STATS") != nullptr);
-                // TEMP-PROBE: 选中状态周期打印（查叠加层不生效，验完即删）
-                {
-                    static int probeFrames = 0;
-                    if (++probeFrames % 30 == 1) {
-                        ENGINE_LOG_INFO("[SELPROBE] frame=%d selectedId=%u style=%d",
-                                        probeFrames, m_settings.selectedId, m_settings.selectionStyle);
-                    }
-                }
-                const auto tCull0 = std::chrono::high_resolution_clock::now();
-                // D3：透明排序 + E3：视锥剔除——按 tile 相机计算（多相机下
-                // 各 tile 的可见集不同，剔除与排序必须逐 tile 做）
-                const auto drawList = mCurScene->getSortedDrawList(tileCam->getPossition(),
-                                                                   tileVP.buffer());
-                const auto tCull1 = std::chrono::high_resolution_clock::now();
-                static bool sortLogged = false;
-                if (!sortLogged && std::getenv("RHI_ALPHA_DEMO")) {
-                    sortLogged = true;
-                    for (size_t i = 0; i < drawList.size(); ++i) {
-                        auto model = std::dynamic_pointer_cast<Model>(drawList[i]);
-                        if (model && model->getAlpha() < 0.999f) {
-                            const glm::vec3 c = model->worldCenter();
-                            ENGINE_LOG_INFO("[SORT] idx=%zu model id=%u alpha=%.2f center=(%.1f,%.1f,%.1f)",
-                                            i, model->GetID(), model->getAlpha(), c.x, c.y, c.z);
-                        }
-                    }
-                }
-                // D3/D4 顺序契约：不透明 → 天空盒 → overlay/透明（视深排序）。
-                // 透明与 overlay 不写深度，天空若在其后绘制会因深度测试覆盖
-                // 它们的输出（透明被覆盖 = 混合结果丢失；overlay 被覆盖 = 全消失）。
-                std::vector<std::shared_ptr<BaseDraw>> opaque, transparent;
-                for (auto& obj : drawList) {
-                    if (Scene::isTransparentDraw(obj) || obj->isOverlayDraw())
-                        transparent.push_back(obj);
-                    else
-                        opaque.push_back(obj);
-                }
 
-                // 多线程拆批（方案 C：多个 primary 各自 begin/endRenderPass，深度 LOAD 连续）
-                static const int mtThreads = [] {
-                    const char* e = std::getenv("RHI_MT");
-                    return e ? std::atoi(e) : 0;
-                }();
-                if (mtThreads > 1 && opaque.size() > 64
-                    && m_rhiDevice->backend() == rhi::Backend::Vulkan && !multi) {
-                    // RHI_MT_STATS=1：分段计时（定位录制并行的瓶颈）
-                    static const bool mtStats = (std::getenv("RHI_MT_STATS") != nullptr);
-                    const auto tMT0 = std::chrono::high_resolution_clock::now();
-                    ensureSecondaryLists(mtThreads + 1);   // +1 = 阴影 pass 列表（先提交）
-                    // 阴影 pass 用第一个附加列表（提交顺序在批 0 之前）
-                    recordShadowPass(m_secondaryLists[0]);
-                    const size_t n = opaque.size();
-                    const size_t perBatch = (n + mtThreads - 1) / mtThreads;
-                    // 批 0（附加列表 1）：begin(clear) + 地面 + 批0 + end
-                    std::vector<double> mtBatchMs(mtThreads + 1, 0.0);   // RHI_MT_STATS
-                    {
-                        rhi::IRHICommandList* list = m_secondaryLists[1];
-                        const auto tb0 = std::chrono::high_resolution_clock::now();
-                        list->beginRenderPass(rpClear);
-                        recordGroundRHI(list, tileVP);
-                        for (size_t i = 0; i < std::min(perBatch, n); ++i)
-                            opaque[i]->draw(list, tileVP);
-                        list->endRenderPass();
-                        mtBatchMs[1] = std::chrono::duration<double, std::milli>(
-                            std::chrono::high_resolution_clock::now() - tb0).count();
-                    }
-                    // 批 1..N-1（附加列表 2..N）：begin(load) + 批 + end（线程池）
-                    if (!m_threadPool || m_threadPool->threadCount() < mtThreads - 1) {
-                        m_threadPool = std::make_unique<ThreadPool>(mtThreads - 1);
-                    }
-                    for (int b = 1; b < mtThreads; ++b) {
-                        const size_t s = b * perBatch;
-                        const size_t e = std::min(s + perBatch, n);
-                        if (s >= e) continue;
-                        rhi::IRHICommandList* list = m_secondaryLists[b + 1];
-                        m_threadPool->submit([&mtBatchMs, b, list, &opaque, s, e, tileVP, &rpLoad]() {
-                            const auto tb = std::chrono::high_resolution_clock::now();
-                            list->beginRenderPass(rpLoad);
-                            for (size_t i = s; i < e; ++i) opaque[i]->draw(list, tileVP);
-                            list->endRenderPass();
-                            mtBatchMs[b + 1] = std::chrono::duration<double, std::milli>(
-                                std::chrono::high_resolution_clock::now() - tb).count();
-                        });
-                    }
-                    m_threadPool->waitAll();
-                    const auto tWait = std::chrono::high_resolution_clock::now();
-                    // 主列表：begin(load) + 天空盒 + 透明 + end
-                    cmd->beginRenderPass(rpLoad);
-                    cmd->pushDebugLabel("RhiScene");
-                    if (m_settings.drawSkyPass) {
-                        if (auto sky = mCurScene->GetSkyBox())
-                            sky->drawRHI(cmd, tileCam->GetViewMatrix(), tileCam->GetProjectMatrix());
-                    }
-                    for (auto& obj : transparent) obj->draw(cmd, tileVP);
-                    // D8 扩展：选中效果叠加层（描边/线框样式；混色样式在 MeshPass 内部）
-                    static bool overlayLogged = false;
-                    if (!overlayLogged && m_settings.selectedId != 0) {
-                        overlayLogged = true;
-                        ENGINE_LOG_INFO("[SEL] selectedId=%u style=%d drawList=%zu",
-                                        m_settings.selectedId, m_settings.selectionStyle, drawList.size());
-                    }
-                    if (m_settings.selectedId != 0 && m_settings.selectionStyle >= 1) {
-                        for (auto& obj : drawList) {
-                            if (obj->GetID() != m_settings.selectedId) continue;
-                            if (auto model = std::dynamic_pointer_cast<Model>(obj)) {
-                                model->drawSelectionRHI(cmd, tileVP, m_settings.selectionStyle);
-                            }
-                            break;
-                        }
-                    }
-                    cmd->endRenderPass();
-                    if (mtStats) {
-                        const auto tEnd = std::chrono::high_resolution_clock::now();
-                        static int mtFrames = 0;
-                        static double acc[5] = {};
-                        acc[0] += std::chrono::duration<double, std::milli>(tWait - tMT0).count();
-                        acc[1] += std::chrono::duration<double, std::milli>(tEnd - tWait).count();
-                        if (++mtFrames % 60 == 0) {
-                            char line[256]; int off = 0;
-                            off += std::snprintf(line + off, sizeof(line) - off,
-                                                 "[MTSTAT] submitWait=%.2fms mainTail=%.2fms batches=[",
-                                                 acc[0] / 60.0, acc[1] / 60.0);
-                            for (int b = 1; b <= mtThreads && off < (int)sizeof(line) - 16; ++b)
-                                off += std::snprintf(line + off, sizeof(line) - off, " %.2f", mtBatchMs[b]);
-                            ENGINE_LOG_INFO("%s ]", line);
-                            acc[0] = acc[1] = 0;
-                        }
-                    }
-                } else {
-                    // 单线程：阴影 + 主列表 begin(clear) + 地面 + 全部 + 天空盒 + 透明 + end
-                    recordShadowPass(cmd);
-                    cmd->beginRenderPass(rpClear);
-                    cmd->pushDebugLabel("RhiScene");
-                    recordGroundRHI(cmd, tileVP);
-                    for (auto& obj : opaque) obj->draw(cmd, tileVP);
-                    if (m_settings.drawSkyPass) {
-                        if (auto sky = mCurScene->GetSkyBox())
-                            sky->drawRHI(cmd, tileCam->GetViewMatrix(), tileCam->GetProjectMatrix());
-                    }
-                    for (auto& obj : transparent) obj->draw(cmd, tileVP);
-                    // D8 扩展：选中效果叠加层（描边/线框样式；混色样式在 MeshPass 内部）
-                    static bool overlayLogged = false;
-                    if (!overlayLogged && m_settings.selectedId != 0) {
-                        overlayLogged = true;
-                        ENGINE_LOG_INFO("[SEL] selectedId=%u style=%d drawList=%zu",
-                                        m_settings.selectedId, m_settings.selectionStyle, drawList.size());
-                    }
-                    if (m_settings.selectedId != 0 && m_settings.selectionStyle >= 1) {
-                        for (auto& obj : drawList) {
-                            if (obj->GetID() != m_settings.selectedId) continue;
-                            if (auto model = std::dynamic_pointer_cast<Model>(obj)) {
-                                model->drawSelectionRHI(cmd, tileVP, m_settings.selectionStyle);
-                            }
-                            break;
-                        }
-                    }
-                    cmd->endRenderPass();
-                }
-                const auto tRec1 = std::chrono::high_resolution_clock::now();
-                g_stats.accum(std::chrono::duration<double, std::milli>(tCull1 - tCull0).count(),
-                              std::chrono::duration<double, std::milli>(tRec1 - tCull1).count(),
-                              drawList.size());
-            };
 
-            if (multi && fw > 0 && fh > 0) {
-                const int cols = (multiView == 2) ? 2 : 2;   // 2=左右分屏，4=2×2
-                const int rows = (multiView == 2) ? 1 : 2;
-                const int tw = fw / cols, th = fh / rows;
-                for (int r = 0; r < rows; ++r) {
-                    for (int c = 0; c < cols; ++c) {
-                        const int tx = c * tw, ty = r * th;
-                        // C2 收尾：每 tile 独立相机（tile 0 = 主相机；纵按相机
-                        // 逻辑宽高比 = tile 尺寸）
-                        std::shared_ptr<Camera> tileCam = cam;
-                        const int idx = r * cols + c;
-                        if (idx > 0 && !vpCams.empty()) {
-                            tileCam = vpCams[(idx - 1) % vpCams.size()];
-                        }
-                        tileCam->setViewport(tw, th);
-                        const Matrix tileVP = tileCam->GetVPMatrix();
-                        // VK：负高度 viewport（B3a），锚点 y = tile 底（tileY + tileH）
-                        cmd->setViewport(static_cast<float>(tx), static_cast<float>(ty + th),
-                                         static_cast<float>(tw), -static_cast<float>(th));
-                        cmd->setScissor(tx, ty, tw, th);
-                        drawSceneContent(tileVP, tileCam);
-                    }
-                }
-                // 恢复全目标（overlay/UI 按 swapchain 全尺寸绘制）
-                cmd->setViewport(0, static_cast<float>(fh), static_cast<float>(fw), -static_cast<float>(fh));
-                cmd->setScissor(0, 0, fw, fh);
-            } else {
-                drawSceneContent(vp, cam);
-            }
-        }
-    }
-    // RHI 验证叠加内容 + UI（独立 render pass，load 保留场景颜色与深度）
+// 多线程拆批（方案 C）：阴影 → 附加列表0（先提交）；不透明 → 附加列表1..N；
+
+
+
+
+// UI/验证叠加（独立 render pass，load 保留场景颜色与深度）
+void RenderSystem::drawOverlay(rhi::IRHICommandList* cmd, const rhi::RenderPassDesc& rpLoad) {
     cmd->beginRenderPass(rpLoad);
-    if (m_settings.rhiSmokeTriangle) recordSmokeTriangle(cmd);
-    if (m_settings.rhiTexQuad)       recordTexturedQuad(cmd);
-    // UI 层叠加（ImGui Vulkan 等）。GL：关 sRGB 写编码，保持 ImGui 字节外观
+    if (m_settings.rhiSmokeTriangle) drawSmokeTriangle(cmd);
+    if (m_settings.rhiTexQuad)       drawTexturedQuad(cmd);
     if (m_overlayFn) {
-        cmd->setSrgbWrite(false);
+        cmd->setSrgbWrite(false);   // GL：关 sRGB 写编码，保持 ImGui 字节外观
         m_overlayFn(cmd);
     }
     cmd->endRenderPass();
@@ -612,7 +364,7 @@ void RenderSystem::runRenderTargetReadbackTest() {
         rp.clearColorValue[2] = 0.20f;
         rp.clearColorValue[3] = 1.0f;
         cmd->beginRenderPass(rp);
-        recordSmokeTriangleWith(cmd, m_rtMsaaSamples > 1 && m_smokePipelineMsaa.valid()
+        drawSmokeTriangleWith(cmd, m_rtMsaaSamples > 1 && m_smokePipelineMsaa.valid()
                                          ? m_smokePipelineMsaa : m_smokePipeline);
         cmd->endRenderPass();
         stage = 1;
@@ -716,108 +468,11 @@ void RenderSystem::ensurePickResources() {
 
 // V3-18：光空间矩阵 → Vulkan 深度约定
 // 与 VkCommandList 的 Reversed-Z 修正同式：z' = 0.5*(w - z)，近平面 → 1、远平面 → 0。
-// 阴影贴图按这个矩阵写入，采样比较时按同一约定（存得越大越近）。
-static Matrix correctedLightVP() {
-    glm::mat4 m = Matrix::toMatrix(Scene::GetLightVPMatrix());
-    for (int c = 0; c < 4; ++c) {
-        float* z = &m[c][2];
-        const float w = m[c][3];
-        *z = 0.5f * (w - *z);
-    }
-    return Matrix::toMatrix(m);
-}
 
-void RenderSystem::ensureShadowResources() {
-    auto* device = m_rhiDevice;
-    if (!device) return;
-    if (m_shadowInitTried) return;   // 建过一次就不再重试（着色器缺失属于构建期问题）
-    m_shadowInitTried = true;
 
-    rhi::GraphicsPipelineDesc sd;
-    sd.shaders = {
-        { rhi::ShaderStage::Vertex,   "vert_shadow_rhi" },
-        { rhi::ShaderStage::Fragment, "frag_shadow_rhi" },
-    };
-    sd.vertexLayout.stride = 8 * sizeof(float);
-    sd.vertexLayout.instanceStride = sizeof(Matrix);
-    sd.vertexLayout.attributes = {
-        { 0, rhi::VertexFormat::Float3, 0,  false },
-        { 1, rhi::VertexFormat::Float3, 12, false },
-        { 2, rhi::VertexFormat::Float2, 24, false },
-        { 3, rhi::VertexFormat::Float4, 0,  true },
-        { 4, rhi::VertexFormat::Float4, 16, true },
-        { 5, rhi::VertexFormat::Float4, 32, true },
-        { 6, rhi::VertexFormat::Float4, 48, true },
-    };
-    sd.primitive = rhi::PrimitiveType::Triangles;
-    sd.cull      = rhi::CullMode::Back;
-    sd.depth     = { true, true };
-    sd.attachment.colorCount  = 0;                 // 纯深度管线
-    sd.attachment.depthFormat = rhi::Format::Depth32F;
-    m_shadowPipeline = device->createPipeline(sd);
 
-    rhi::RenderTargetDesc rtd;
-    rtd.width  = 1024;
-    rtd.height = 1024;
-    rtd.hasColor = false;                          // 纯深度目标
-    rtd.hasDepth = true;
-    rtd.depthFormat = rhi::Format::Depth32F;
-    m_shadowRT = device->createRenderTarget(rtd);
-    if (!m_shadowRT.valid()) {
-        ENGINE_LOG_ERROR("[SHADOW] shadow target create failed");
-    } else {
-        m_shadowTex = device->renderTargetDepthTexture(m_shadowRT);
-        ENGINE_LOG_INFO("[SHADOW] 1024x1024 depth target + depth-only pipeline ready");
-    }
 
-    // V3-20：阴影接收面——20x20 地面（世界 y=0），棋盘格 + PCF
-    {
-        const float half = 20.0f;
-        // 相机在 y=0 水平看，地面必须低于相机才可见（否则与视线共面）
-        const float gy = -2.0f;
-        const float verts[] = {
-            -half, gy, -half,   half, gy, -half,   half, gy,  half,
-            -half, gy, -half,   half, gy,  half,  -half, gy,  half,
-        };
-        rhi::BufferDesc vbd;
-        vbd.size = sizeof(verts);
-        vbd.usage = rhi::BUF_VERTEX;
-        vbd.initialData = verts;
-        m_groundVB = device->createBuffer(vbd);
 
-        rhi::GraphicsPipelineDesc gd;
-        gd.shaders = {
-            { rhi::ShaderStage::Vertex,   "vert_ground_rhi" },
-            { rhi::ShaderStage::Fragment, "frag_ground_rhi" },
-        };
-        gd.vertexLayout.stride = 3 * sizeof(float);
-        gd.vertexLayout.attributes = { { 0, rhi::VertexFormat::Float3, 0, false } };
-        gd.primitive = rhi::PrimitiveType::Triangles;
-        gd.cull      = rhi::CullMode::None;
-        gd.depth     = { true, true };
-        m_groundPipeline = device->createPipeline(gd);
-        if (!m_groundPipeline.valid()) {
-            ENGINE_LOG_ERROR("[SHADOW] ground pipeline create failed");
-        }
-    }
-}
-
-// V3-20：地面绘制（阴影接收面）。放在主场景 Pass 内，先于其它不透明物体。
-void RenderSystem::recordGroundRHI(rhi::IRHICommandList* cmd, const Matrix& viewProj) {
-    if (!m_groundPipeline.valid() || !m_groundVB.valid() || !m_shadowTex.valid()) return;
-    if (!m_settings.drawShadowPass) return;
-
-    cmd->pushDebugLabel("ShadowGround");
-    cmd->bindPipeline(m_groundPipeline);
-    glm::mat4 vp = Matrix::toMatrix(viewProj);
-    cmd->setUniform("uViewProj", rhi::UniformValue::fromMat4(glm::value_ptr(vp)));
-    glm::mat4 lm = Matrix::toMatrix(correctedLightVP());
-    cmd->setUniform("uLightMat", rhi::UniformValue::fromMat4(glm::value_ptr(lm)));
-    cmd->bindTexture(m_shadowTex, 4, "uShadowMap");
-    cmd->bindVertexBuffer(m_groundVB);
-    cmd->draw(6);
-    cmd->popDebugLabel();
-}
 
 // V3-19：主场景绘制用的光空间矩阵（与阴影 Pass 完全一致）
 glm::vec3 RenderSystem::activeCameraPos() const {
@@ -828,36 +483,10 @@ glm::vec3 RenderSystem::activeCameraPos() const {
 }
 
 Matrix RenderSystem::shadowLightVP() const {
-    Matrix m = correctedLightVP();
-    return m;
+    return m_scenePass.shadowLightVP();
 }
 
-void RenderSystem::recordShadowPass(rhi::IRHICommandList* cmd) {
-    if (!m_settings.drawShadowPass || !cmd || !mCurScene) return;
-    ensureShadowResources();
-    if (!m_shadowRT.valid() || !m_shadowPipeline.valid()) return;
 
-    rhi::RenderPassDesc sp;
-    sp.renderTarget = m_shadowRT;
-    sp.clearColor   = false;   // 纯深度目标无颜色附件
-    sp.clearDepth   = true;
-    cmd->beginRenderPass(sp);
-    cmd->pushDebugLabel("Shadow");
-    const Matrix lightVP = correctedLightVP();
-    uint32_t drawn = 0;
-    for (auto& obj : mCurScene->GetObjs()) {
-        if (auto model = std::dynamic_pointer_cast<Model>(obj)) {
-            if (model->drawShadowRHI(cmd, m_shadowPipeline, lightVP)) ++drawn;
-        }
-    }
-    static bool logged = false;
-    if (!logged && drawn > 0) {
-        logged = true;
-        ENGINE_LOG_INFO("[SHADOW] shadow pass recording %u model(s) into 1024x1024 depth map", drawn);
-    }
-    cmd->popDebugLabel();
-    cmd->endRenderPass();
-}
 
 void RenderSystem::requestPick(double x, double y, bool isHover) {
     if (!m_rhiDevice) return;
@@ -922,7 +551,7 @@ void RenderSystem::runPickPass() {
         for (auto& obj : mCurScene->GetObjs()) {
             auto model = std::dynamic_pointer_cast<Model>(obj);
             if (model) {
-                model->drawPickRHI(cmd, m_pickPipeline, mtxVP);
+                model->drawPick(cmd, m_pickPipeline, mtxVP);
             }
         }
         cmd->endRenderPass();
@@ -1124,7 +753,7 @@ void RenderSystem::createTexturedQuad() {
     m_quadUB = m_rhiDevice->createUniformBlock(256);
 }
 
-void RenderSystem::recordTexturedQuad(rhi::IRHICommandList* cmd) {
+void RenderSystem::drawTexturedQuad(rhi::IRHICommandList* cmd) {
     if (!cmd || !m_quadPipeline.valid() || !m_quadVB.valid() || !m_quadIB.valid() || !m_quadTex.valid()) return;
 
     cmd->pushDebugLabel("RHITexQuad");
@@ -1145,11 +774,11 @@ void RenderSystem::recordTexturedQuad(rhi::IRHICommandList* cmd) {
 }
 
 
-void RenderSystem::recordSmokeTriangle(rhi::IRHICommandList* cmd) {
-    recordSmokeTriangleWith(cmd, m_smokePipeline);
+void RenderSystem::drawSmokeTriangle(rhi::IRHICommandList* cmd) {
+    drawSmokeTriangleWith(cmd, m_smokePipeline);
 }
 
-void RenderSystem::recordSmokeTriangleWith(rhi::IRHICommandList* cmd, rhi::PipelineHandle pipeline) {
+void RenderSystem::drawSmokeTriangleWith(rhi::IRHICommandList* cmd, rhi::PipelineHandle pipeline) {
     if (!cmd || !pipeline.valid() || !m_smokeVB.valid()) return;
 
     cmd->pushDebugLabel("RHISmokeTriangle");

@@ -22,7 +22,7 @@ CText::CText(std::weak_ptr<FontManager> fontMng) {
 // ---- D4: SDF 文字 RHI 路径 ----
 // 图集一次构建（FontManager CPU 侧），纹理/管线/VB 惰性建；每字符串变化时
 // 重灌顶点（quad 展开，几何约定与 GL 遗留路径一致：字形顶 = v0 行）。
-void CText::ensureRHIResources(rhi::IRHIDevice* device) {
+void CText::ensureGpuResources(rhi::IRHIDevice* device) {
     if (m_rhiBuilt) return;
     auto font = _fontMng.lock();
     if (!font || !font->getSdfGlyph('A')) {   // 图集惰性构建 + 可用性检查
@@ -94,13 +94,13 @@ void CText::ensureRHIResources(rhi::IRHIDevice* device) {
     }
 }
 
-bool CText::drawRHI(rhi::IRHICommandList* cmd, const Matrix &mtx) {
+bool CText::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
     auto& rs = RenderSystem::getInstance();
     auto* device = rs.rhiDevice();
     auto font = _fontMng.lock();
     if (!device || !font) return false;
 
-    ensureRHIResources(device);
+    ensureGpuResources(device);
     if (!m_rhiBuilt) return false;
 
     // 字符串变化才重建顶点（世界字形展开与 GL 遗留路径逐字段一致）
@@ -156,11 +156,6 @@ bool CText::drawRHI(rhi::IRHICommandList* cmd, const Matrix &mtx) {
     const uint32_t chars = static_cast<uint32_t>(m_str.size());
     cmd->drawIndexed(chars * 6);
     return true;
-}
-
-bool CText::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
-    // 两端同一实现：SDF 图集 RHI 路径
-    return drawRHI(cmd, mtx);
 }
 
 void CText::SetText(const std::string &str) {

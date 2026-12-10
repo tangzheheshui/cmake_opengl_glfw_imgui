@@ -29,8 +29,7 @@ public:
     void setViewportSizeHint(uint32_t w, uint32_t h) { m_rhiViewportHintW = w; m_rhiViewportHintH = h; }
     virtual bool draw(rhi::IRHICommandList* cmd, const Matrix &mtx) override;
 private:
-    bool drawRHI(rhi::IRHICommandList* cmd, const Matrix &mtx);
-    void ensureRHIResources(rhi::IRHIDevice* device);
+    void ensureGpuResources(rhi::IRHIDevice* device);
     // ---- D1: 宽线展开路径 ----
     // 展开顶点：线段端点 A/B + 展开参数 + 像素→NDC 换算，共 12 float = 48B
     struct ExpandVertex {
@@ -39,9 +38,9 @@ private:
         glm::vec4 meta;    // (端别 0=A/1=B, 侧别 ±1, 宽度像素, 保留)
         glm::vec2 screen;  // (2/viewportW, 2/viewportH)
     };
-    void refreshRhiViewport();                    // 问命令列表当前视口像素尺寸
-    void rebuildRhiExpandData();                  // 线段 → 三角形顶点/索引（CPU 展开）
-    void uploadRhiExpandData(rhi::IRHIDevice* device);
+    void refreshViewport();                    // 问命令列表当前视口像素尺寸
+    void rebuildExpandData();                  // 线段 → 三角形顶点/索引（CPU 展开）
+    void uploadExpandData(rhi::IRHIDevice* device);
 private:
     std::vector<glm::vec3> m_points;
     std::vector<unsigned int> m_indices;

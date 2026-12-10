@@ -29,12 +29,7 @@ void Line::setData(const std::vector<glm::vec3> &points, const std::vector<unsig
     m_rhiDirty = true;   // RHI 路径：变化后由展开重建 + 上传
 }
 
-bool Line::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
-    // 去后端化：GL/VK 同一条 RHI 路径（宽线屏幕空间展开）
-    return drawRHI(cmd, mtx);
-}
-
-void Line::refreshRhiViewport() {
+void Line::refreshViewport() {
     auto* device = RenderSystem::getInstance().rhiDevice();
     if (!device) return;
     // 两端统一：问当前命令列表的视口像素尺寸（C2 多视口时即当前 tile）。
@@ -75,7 +70,7 @@ void Line::refreshRhiViewport() {
     }
 }
 
-void Line::rebuildRhiExpandData() {
+void Line::rebuildExpandData() {
     m_rhiVerts.clear();
     m_rhiIndices.clear();
     const glm::vec2 screenScale(
@@ -107,7 +102,7 @@ void Line::rebuildRhiExpandData() {
     }
 }
 
-void Line::uploadRhiExpandData(rhi::IRHIDevice* device) {
+void Line::uploadExpandData(rhi::IRHIDevice* device) {
     const uint32_t vbBytes = static_cast<uint32_t>(m_rhiVerts.size() * sizeof(ExpandVertex));
     const uint32_t ibBytes = static_cast<uint32_t>(m_rhiIndices.size() * sizeof(unsigned int));
     if (!m_rhiVB.valid()) {
@@ -132,24 +127,24 @@ void Line::uploadRhiExpandData(rhi::IRHIDevice* device) {
     }
 }
 
-bool Line::drawRHI(rhi::IRHICommandList* cmd, const Matrix &mtx) {
+bool Line::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
     auto* device = RenderSystem::getInstance().rhiDevice();
     if (!device || m_points.empty() || m_indices.empty()) {
         return false;
     }
 
-    ensureRHIResources(device);
+    ensureGpuResources(device);
 
     // 展开数据重烘条件：数据/宽度变化，或视口尺寸变化（像素→NDC 换算烘在
     // 顶点属性里，随视口刷新；仅比较尺寸，无变化时零额外开销）。
     // 注意顺序：上传在句柄校验之前——首次绘制时 buffer 正是在此惰性创建
-    refreshRhiViewport();
+    refreshViewport();
     const bool needBake = m_rhiDirty
         || m_rhiBakedViewportW != m_rhiViewportW
         || m_rhiBakedViewportH != m_rhiViewportH;
     if (needBake) {
-        rebuildRhiExpandData();
-        uploadRhiExpandData(device);
+        rebuildExpandData();
+        uploadExpandData(device);
         m_rhiBakedViewportW = m_rhiViewportW;
         m_rhiBakedViewportH = m_rhiViewportH;
         m_rhiDirty = false;
@@ -173,7 +168,7 @@ bool Line::drawRHI(rhi::IRHICommandList* cmd, const Matrix &mtx) {
     return true;
 }
 
-void Line::ensureRHIResources(rhi::IRHIDevice* device) {
+void Line::ensureGpuResources(rhi::IRHIDevice* device) {
     // 管线：D1 宽线着色器（vert_line_rhi / frag_line_rhi，GL/VK 各自变体同名）。
     // 展开后为三角形图元；线是细长条带，任何绕序都可能出现 → 关闭裁剪
     if (!m_rhiPipeline.valid()) {

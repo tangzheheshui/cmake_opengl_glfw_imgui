@@ -21,10 +21,10 @@ public:
     ~Sky() {}
     virtual bool draw(rhi::IRHICommandList* cmd, const Matrix &mtx) override;
     // M4.3: RHI 路径（在活跃 render pass 内录制；两后端通用）
-    bool drawRHI(rhi::IRHICommandList* cmd, const Matrix &viewMat, const Matrix &projMat);
+    bool drawSky(rhi::IRHICommandList* cmd, const Matrix &viewMat, const Matrix &projMat);
     void setCubeImage(const std::array<std::string, 6>& imgs);
 private:
-    void ensureRHIResources(class rhi::IRHIDevice* device);
+    void ensureGpuResources(class rhi::IRHIDevice* device);
     std::array<std::string, 6> _arrImage;
 
     rhi::BufferHandle m_rhiVB;

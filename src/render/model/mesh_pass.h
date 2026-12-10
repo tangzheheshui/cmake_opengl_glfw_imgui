@@ -23,23 +23,23 @@ class MeshPass {
 public:
     MeshPass(std::shared_ptr<MeshData> meshData, std::shared_ptr<Material> matData);
     // 绘制入口（GL/VK 同一 RHI 路径）
-    bool Draw(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, int numViewpoit, float opacity = 1.0f);
+    bool draw(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, int numViewpoit, float opacity = 1.0f);
     // D3：opacity < 1 走 blend 管线变体（depthWrite 关 + srcAlpha 混合）
-    bool DrawRHI(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, float opacity = 1.0f);
+    bool drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, float opacity = 1.0f);
     // 选中效果叠加层（D8 扩展）：style 1=描边（inverted hull 轮廓）2=线框叠加。
     // 场景透明之后录制，颜色固定橙（PBR 贴图上依然醒目）。
     // 动画模型自动转线框（线框管线按动画布局另建；蒙皮描边未做）。
-    bool DrawSelectionRHI(rhi::IRHICommandList* cmd, const Matrix& viewProj,
+    bool drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
                           const std::vector<Matrix>& matModel, int style);
     // D2: RHI 拾取绘制（pick 管线 + ID 色直出；调用方管理 RT/pass）
-    bool DrawPickRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline,
+    bool drawPick(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline,
                      const Matrix& viewProj, const std::vector<Matrix>& matModel,
                      uint16_t pickID);
     // V3-18：阴影 Pass 绘制（深度专用管线 + 光空间矩阵）
-    bool DrawShadowRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline,
+    bool drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline,
                        const Matrix& lightVP, const std::vector<Matrix>& matModel);
 protected:
-    void ensureRHIResources(rhi::IRHIDevice* device);   // 惰性创建 RHI 资源
+    void ensureGpuResources(rhi::IRHIDevice* device);   // 惰性创建 RHI 资源
     bool ensureAnimResources(rhi::IRHIDevice* device);  // E6：骨骼资源独立惰性建
 public:
     std::shared_ptr<Material> m_material;

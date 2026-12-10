@@ -71,11 +71,11 @@ public:
     void addMeshData(std::shared_ptr<MeshData> md, std::shared_ptr<Material> mat);
     const AABB& getLocalAABB() const { return m_aabb; }
     // D2: RHI 拾取绘制（pick RT 内调用；调用方管理 pass 与回读）
-    bool drawPickRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline, const Matrix& viewProj);
+    bool drawPick(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline, const Matrix& viewProj);
     // D8 扩展：选中效果叠加层（描边/线框；场景透明之后调用）
-    void drawSelectionRHI(rhi::IRHICommandList* cmd, const Matrix& viewProj, int style);
+    void drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj, int style);
     // V3-18：阴影 Pass（深度专用管线 + 光空间矩阵）
-    bool drawShadowRHI(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline, const Matrix& lightVP);
+    bool drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline, const Matrix& lightVP);
     virtual void update() override;
     virtual void getDebugPoint(std::vector<glm::vec3> &vertices, std::vector<unsigned int> &indices) override;
     virtual bool isClick(const glm::vec3 &worldStart, const glm::vec3 &worldEnd, float &fDeep) override;

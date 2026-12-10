@@ -34,7 +34,7 @@ static const float kSkyVertices[] = {
 };
 
 bool Sky::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
-    (void)cmd; (void)mtx;   // Sky 走 drawRHI（RenderSystem 直接调），draw 仅占位
+    (void)cmd; (void)mtx;   // Sky 走 drawSky（RenderSystem 直接调），draw 仅占位
     return false;
 }
 
@@ -44,7 +44,7 @@ void Sky::setCubeImage(const std::array<std::string, 6> &imgs) {
 
 
 // ================= M4.3: RHI 路径 =================
-void Sky::ensureRHIResources(rhi::IRHIDevice* device) {
+void Sky::ensureGpuResources(rhi::IRHIDevice* device) {
     if (m_rhiBuilt) return;
 
     rhi::GraphicsPipelineDesc desc;
@@ -122,10 +122,10 @@ void Sky::ensureRHIResources(rhi::IRHIDevice* device) {
     m_rhiBuilt = true;
 }
 
-bool Sky::drawRHI(rhi::IRHICommandList* cmd, const Matrix &viewMat, const Matrix &projMat) {
+bool Sky::drawSky(rhi::IRHICommandList* cmd, const Matrix &viewMat, const Matrix &projMat) {
     auto* device = RenderSystem::getInstance().rhiDevice();
     if (!device) return false;
-    ensureRHIResources(device);
+    ensureGpuResources(device);
     if (!m_rhiPipeline.valid() || !m_rhiVB.valid() || !m_rhiCubeTex.valid()) return false;
 
     cmd->bindPipeline(m_rhiPipeline);
