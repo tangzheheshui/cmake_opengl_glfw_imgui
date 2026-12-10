@@ -21,26 +21,6 @@
 #include <chrono>
 #include <thread>
 
-// ---- RHI 冒烟三角形几何（NDC 位置 + 颜色，交错存放）----
-namespace {
-struct SmokeVertex {
-    float pos[3];
-    float col[3];
-};
-const SmokeVertex kSmokeVertices[3] = {
-    {{-0.6f, -0.6f, 0.0f}, {1.0f, 0.2f, 0.2f}},   // 红
-    {{ 0.6f, -0.6f, 0.0f}, {0.2f, 1.0f, 0.2f}},   // 绿
-    {{ 0.0f,  0.6f, 0.0f}, {0.2f, 0.4f, 1.0f}},   // 蓝
-};
-const float kIdentityMat4[16] = {
-    1, 0, 0, 0,
-    0, 1, 0, 0,
-    0, 0, 1, 0,
-    0, 0, 0, 1,
-};
-
-
-} // namespace
 
 RenderSystem& RenderSystem::getInstance() {
 	static RenderSystem instance;
@@ -62,14 +42,7 @@ void RenderSystem::shutdown() {
         m_rhiDevice->waitIdle();
         // V3-0（来自两机合并，origin 963c854）：验证/拾取用的离屏 RT 显式释放；
         // 设备析构另有兜底回收（~VulkanDevice 的 _renderTargets 循环）
-        if (m_pickRT.valid()) {
-            m_rhiDevice->destroyRenderTarget(m_pickRT);
-            m_pickRT = {};
-        }
-        if (m_rtTestTarget.valid()) {
-            m_rhiDevice->destroyRenderTarget(m_rtTestTarget);
-            m_rtTestTarget = {};
-        }
+        m_pickPass.shutdown(m_rhiDevice);
     }
     // 依赖 GL 上下文的对象（字体纹理等）在此释放
     m_fontMng.reset();
@@ -115,92 +88,17 @@ bool RenderSystem::init(const InitDesc& desc, std::string* outError) {
 
     // C1b：设备由宿主创建并传入（DeviceDesc 契约，见 app/main.cpp）；
     // 引擎不读 RHI_BACKEND、不持有窗口
-    createSmokeTriangle();
-    createTexturedQuad();
-    runChurnTest();   // RHI_CHURN=<N> 时执行（验证设施）
+    m_testBench.init(m_rhiDevice);
+    m_pickPass.setSizes(m_frameW, m_frameH, m_windowW, m_windowH);   // RHI_CHURN=<N> 时执行（验证设施）
     return true;
 }
 
-void RenderSystem::createSmokeTriangle() {
-    if (!m_rhiDevice) return;
 
-    rhi::GraphicsPipelineDesc pipeDesc;
-    pipeDesc.shaders = {
-        { rhi::ShaderStage::Vertex,   "vert_rhi_smoke" },
-        { rhi::ShaderStage::Fragment, "frag_rhi_smoke" },
-    };
-    pipeDesc.vertexLayout.stride = sizeof(SmokeVertex);
-    pipeDesc.vertexLayout.attributes = {
-        { 0, rhi::VertexFormat::Float3, offsetof(SmokeVertex, pos) },
-        { 1, rhi::VertexFormat::Float3, offsetof(SmokeVertex, col) },
-    };
-    pipeDesc.primitive   = rhi::PrimitiveType::Triangles;
-    pipeDesc.cull        = rhi::CullMode::None;
-    pipeDesc.depth       = { false, false };    // 测试三角形永远置顶
-    pipeDesc.blend       = { false };
-    m_smokePipeline = m_rhiDevice->createPipeline(pipeDesc);
-
-    // MSAA RT 验证设施：RHI_RT_MSAA=<n> 时再建一条同款 n 采样管线
-    if (const char* e = std::getenv("RHI_RT_MSAA")) {
-        const uint32_t n = static_cast<uint32_t>(std::atoi(e));
-        if (n > 1) {
-            rhi::GraphicsPipelineDesc msaaDesc = pipeDesc;
-            msaaDesc.attachment.samples = n;
-            m_smokePipelineMsaa = m_rhiDevice->createPipeline(msaaDesc);
-            m_rtMsaaSamples = m_smokePipelineMsaa.valid() ? n : 1;
-            ENGINE_LOG_INFO("[RTTEST] MSAA pipeline samples=%u (%s)",
-                            n, m_smokePipelineMsaa.valid() ? "ok" : "failed");
-        }
-    }
-
-    // B3c：顶点色是作者指定的 sRGB 值；sRGB 交换链写回时编码，故先转线性
-    SmokeVertex smokeVerts[3];
-    for (int i = 0; i < 3; ++i) {
-        smokeVerts[i] = kSmokeVertices[i];
-        color::srgbToLinear(smokeVerts[i].col, 3);
-    }
-    rhi::BufferDesc vbDesc;
-    vbDesc.size = sizeof(smokeVerts);
-    vbDesc.usage = rhi::BUF_VERTEX;
-    vbDesc.initialData = smokeVerts;
-    m_smokeVB = m_rhiDevice->createBuffer(vbDesc);
-
-    // 索引 0,1,2：走 drawIndexed（M3 Vulkan 验证用）
-    static const unsigned int kSmokeIndices[3] = {0, 1, 2};
-    rhi::BufferDesc ibDesc;
-    ibDesc.size = sizeof(kSmokeIndices);
-    ibDesc.usage = rhi::BUF_INDEX;
-    ibDesc.initialData = kSmokeIndices;
-    m_smokeIB = m_rhiDevice->createBuffer(ibDesc);
-}
 
 // ---- V3-0 验证设施：RHI_CHURN=<N> 纹理创建/销毁压测 ----
 // 每轮 beginFrame → 创建 8 张 64x64 纹理 → 逐帧 destroy → endFrame；
 // 结束后等 GPU 空闲，验证：销毁队列正确清空、（VK）验证层 0 error、
-// 退出时分配器 live=0（退出日志）。
-void RenderSystem::runChurnTest() {
-    const char* e = std::getenv("RHI_CHURN");
-    if (!e) return;
-    const int rounds = std::max(1, std::atoi(e));
-    if (!m_rhiDevice) return;
-    std::vector<unsigned char> px(64 * 64 * 4, 128);
-    for (int i = 0; i < rounds; ++i) {
-        if (!m_rhiDevice->beginFrame()) break;
-        std::vector<rhi::TextureHandle> texs;
-        for (int k = 0; k < 8; ++k) {
-            rhi::TextureDesc td;
-            td.width = 64; td.height = 64;
-            td.usage = rhi::TEX_SAMPLED;
-            td.initialData = px.data();
-            texs.push_back(m_rhiDevice->createTexture(td));
-        }
-        for (auto& t : texs) m_rhiDevice->destroyTexture(t);
-        m_rhiDevice->endFrame();
-        m_rhiDevice->present();   // C1a present 拆分后：acquire 的图像必须归还
-    }
-    m_rhiDevice->waitIdle();
-    ENGINE_LOG_INFO("[CHURN] %d rounds x 8 textures created+destroyed", rounds);
-}
+
 
 void RenderSystem::update() {
     // E6：骨骼动画——每帧推进动画状态（骨骼矩阵在 Model::update 里算好，
@@ -229,10 +127,10 @@ void RenderSystem::renderFrame() {
     if (!m_rhiDevice->beginFrame()) return;
 
     // B4/D2 验证设施：渲染在帧内录制，回读推迟到下一帧（上一帧已提交）
-    runAutoTest();                  // RHI_AUTOTEST=1：交互自检
-    runRenderTargetReadbackTest();
-    runPickPass();
     rhi::IRHICommandList* cmd = m_rhiDevice->commandList();
+    runAutoTest();                  // RHI_AUTOTEST=1：交互自检
+    m_testBench.runFrame(cmd, m_rhiDevice);
+    m_pickPass.run(cmd, m_rhiDevice, mCurScene.get(), &m_settings);
     rhi::RenderPassDesc rpLoad;
     rpLoad.clearColor = false;
     rpLoad.clearDepth = false;
@@ -267,7 +165,7 @@ void RenderSystem::runAutoTest() {
     static int frame = 0;
     if (!enabled) return;
     if (++frame == 40) {
-        requestPick(m_windowW / 2.0, m_windowH * 0.45);   // 点默认鸭子（屏幕中间）
+        m_pickPass.requestPick(m_windowW / 2.0, m_windowH * 0.45);   // 点默认鸭子（屏幕中间）
         ENGINE_LOG_INFO("[AUTOTEST] 点击鸭子");
     } else if (frame == 44) {
         ENGINE_LOG_INFO("[AUTOTEST] 选中结果 selectedId=%u", m_settings.selectedId);
@@ -289,7 +187,7 @@ void RenderSystem::runAutoTest() {
             }
         }
     } else if (frame == 50) {
-        requestPick(m_windowW * 0.97, m_windowH * 0.05);   // 点空白（右上角天空）
+        m_pickPass.requestPick(m_windowW * 0.97, m_windowH * 0.05);   // 点空白（右上角天空）
         ENGINE_LOG_INFO("[AUTOTEST] 点击空白");
     } else if (frame == 54) {
         ENGINE_LOG_INFO("[AUTOTEST] 取消选中结果 selectedId=%u（应=0）", m_settings.selectedId);
@@ -311,8 +209,7 @@ void RenderSystem::runAutoTest() {
 // UI/验证叠加（独立 render pass，load 保留场景颜色与深度）
 void RenderSystem::drawOverlay(rhi::IRHICommandList* cmd, const rhi::RenderPassDesc& rpLoad) {
     cmd->beginRenderPass(rpLoad);
-    if (m_settings.rhiSmokeTriangle) drawSmokeTriangle(cmd);
-    if (m_settings.rhiTexQuad)       drawTexturedQuad(cmd);
+    m_testBench.recordOverlay(cmd, m_settings);
     if (m_overlayFn) {
         cmd->setSrgbWrite(false);   // GL：关 sRGB 写编码，保持 ImGui 字节外观
         m_overlayFn(cmd);
@@ -327,92 +224,7 @@ void RenderSystem::drawOverlay(rhi::IRHICommandList* cmd, const rhi::RenderPassD
 // RT 颜色格式 = BGRA8_SRGB（与管线烘焙格式兼容，见 stage 0 注释），
 // 双端存储/回读字节均为 sRGB 编码 + BGRA 序：
 //   中心 ≈ <B>,<G>,<R>,255 = 213,141,122（顶点色线性插值后 sRGB 编码，60% 高处）
-//   角落 ≈ 124,89,63,255（clear linear 0.05/0.1/0.2 编码）
-void RenderSystem::runRenderTargetReadbackTest() {
-    static bool enabled = (std::getenv("RHI_RT_TEST") != nullptr);
-    static int stage = 0;
-    if (!enabled || !m_rhiDevice) return;
-    auto* cmd = m_rhiDevice->commandList();
-    if (!cmd) return;
 
-    if (stage == 0) {
-        // sRGB 写编码由 GLCommandList 在 Pass 边界处理（VK 由附件格式驱动）
-        rhi::RenderTargetDesc rtd;
-        rtd.width  = 128;
-        rtd.height = 128;
-        // VK dynamic rendering 契约：管线创建时烘焙附件格式（PipelineRenderingCreateInfo
-        // = swapchain 格式），RT 颜色/深度格式必须与管线兼容 → 用交换链同款格式。
-        // （跨格式 RT 需要"管线格式集"，属 D5 显示模式阶段的管线变体工作）
-        rtd.colorFormat = rhi::Format::BGRA8_SRGB;
-        rtd.depthFormat = rhi::Format::Depth32F;
-        rtd.samples     = m_rtMsaaSamples;   // RHI_RT_MSAA 时 >1
-        // 深度附件必须存在：冒烟管线开深度测试，Vulkan 要求 rendering
-        // 提供兼容的深度附件（无深度附件 + 深度测试管线 = MoltenVK abort）
-        rtd.hasDepth    = true;
-        m_rtTestTarget = m_rhiDevice->createRenderTarget(rtd);
-        if (!m_rtTestTarget.valid()) {
-            ENGINE_LOG_ERROR("[RTTEST] createRenderTarget failed");
-            stage = 2;
-            return;
-        }
-        rhi::RenderPassDesc rp;
-        rp.renderTarget = m_rtTestTarget;
-        rp.clearColor   = true;
-        rp.clearDepth   = true;
-        rp.clearColorValue[0] = 0.05f;   // 线性值直接写入 UNORM（RT 无 sRGB 编码）
-        rp.clearColorValue[1] = 0.10f;
-        rp.clearColorValue[2] = 0.20f;
-        rp.clearColorValue[3] = 1.0f;
-        cmd->beginRenderPass(rp);
-        drawSmokeTriangleWith(cmd, m_rtMsaaSamples > 1 && m_smokePipelineMsaa.valid()
-                                         ? m_smokePipelineMsaa : m_smokePipeline);
-        cmd->endRenderPass();
-        stage = 1;
-        return;
-    }
-    if (stage != 1) return;
-    stage = 2;
-
-    std::vector<unsigned char> px(128 * 128 * 4);
-    const rhi::TextureHandle colorTex = m_rhiDevice->renderTargetColorTexture(m_rtTestTarget);
-    const bool ok = m_rhiDevice->readbackTexture(colorTex, px.data(), px.size());
-    if (!ok) {
-        ENGINE_LOG_ERROR("[RTTEST] readbackTexture failed");
-    } else {
-        // 冒烟三角形质心 NDC(0,-0.2) → 60% 高处。行序契约差异（B4 已知）：
-        // VK 图像 row 0 = 画面顶部；GL 附件回读 row 0 = 画面底部（GL y-up 纹理
-        // 约定）→ 同一画面点在两端落在镜像行上，取样行按后端镜像取。
-        const size_t cx  = 128 / 2;
-        const size_t cy  = 128 * 3 / 5;
-        const size_t row = (m_rhiDevice->backend() == rhi::Backend::Vulkan) ? (127 - cy) : cy;
-        const size_t off    = (row * 128 + cx) * 4;
-        const size_t corner = 0;
-        ENGINE_LOG_INFO("[RTTEST] center bytes = %d,%d,%d,%d (BGRA, expect ~213,141,122,255)",
-                        px[off], px[off+1], px[off+2], px[off+3]);
-        ENGINE_LOG_INFO("[RTTEST] corner bytes = %d,%d,%d,%d (BGRA, expect ~124,89,63,255)",
-                        px[corner], px[corner+1], px[corner+2], px[corner+3]);
-        // PPM 导出（目视检查；与 RHI_DUMP 同目录约定）
-        std::error_code ec;
-        auto tmpDir = std::filesystem::temp_directory_path(ec);
-        if (ec) tmpDir = ".";
-        const char* tag = (m_rhiDevice->backend() == rhi::Backend::Vulkan) ? "vk" : "gl";
-        FILE* fp = engine::fs::openWrite(tmpDir / (std::string("frame_rt_") + tag + ".ppm"));
-        if (fp) {
-            std::fprintf(fp, "P6\n128 128\n255\n");
-            for (int y = 0; y < 128; ++y) {
-                for (int x = 0; x < 128; ++x) {
-                    const size_t i = (static_cast<size_t>(y) * 128 + x) * 4;
-                    std::fwrite(&px[i], 1, 3, fp);
-                }
-            }
-            std::fclose(fp);
-            ENGINE_LOG_INFO("[RTTEST] frame written: frame_rt_%s.ppm", tag);
-        }
-    }
-    m_rhiDevice->destroyRenderTarget(m_rtTestTarget);
-    m_rtTestTarget = rhi::RenderTargetHandle{};
-    ENGINE_LOG_INFO("[RTTEST] done");
-}
 
 // ---- D2: RHI 拾取（ID 渲染 + 回读）----
 // pick RT = BGRA8_SRGB（与管线烘焙格式兼容，同 B4 约束）；ID 经 push constant
@@ -420,51 +232,7 @@ void RenderSystem::runRenderTargetReadbackTest() {
 // alpha 通道不编码。requestPick 记录点击点：第 N 帧（runPickPass stage 0）渲染
 // ID 图，第 N+1 帧（stage 1）回读 1px 解码对象 ID。
 // 行序约定（B4 已知差异）：VK row0 = 画面顶（鼠标 y 直接可用）；
-// GL 附件回读 row0 = 画面底 → y 镜像。
-void RenderSystem::ensurePickResources() {
-    if (m_pickPipeline.valid() && m_pickRT.valid()) return;
-    auto* device = m_rhiDevice;
-    if (!device) return;
 
-    rhi::GraphicsPipelineDesc pd;
-    pd.shaders = {
-        { rhi::ShaderStage::Vertex,   "vert_pick_rhi" },
-        { rhi::ShaderStage::Fragment, "frag_pick_rhi" },
-    };
-    // 顶点布局与模型绘制管线一致（复用同一套 VB/IB/实例缓冲）
-    pd.vertexLayout.stride = 8 * sizeof(float);          // pos3+normal3+uv2
-    pd.vertexLayout.instanceStride = sizeof(Matrix);     // 实例矩阵 mat4
-    pd.vertexLayout.attributes = {
-        { 0, rhi::VertexFormat::Float3, 0,  false },
-        { 1, rhi::VertexFormat::Float3, 12, false },
-        { 2, rhi::VertexFormat::Float2, 24, false },
-        { 3, rhi::VertexFormat::Float4, 0,  true },
-        { 4, rhi::VertexFormat::Float4, 16, true },
-        { 5, rhi::VertexFormat::Float4, 32, true },
-        { 6, rhi::VertexFormat::Float4, 48, true },
-    };
-    pd.primitive = rhi::PrimitiveType::Triangles;
-    pd.cull      = rhi::CullMode::Back;
-    pd.depth     = { true, true };
-    m_pickPipeline = device->createPipeline(pd);
-
-    // RT 尺寸取设备帧缓冲尺寸（拾取点为 framebuffer 像素坐标）
-    const auto fb = device->framebufferSize();
-    int fbW = static_cast<int>(fb.width);
-    int fbH = static_cast<int>(fb.height);
-    if (fbW <= 0 || fbH <= 0) return;
-
-    rhi::RenderTargetDesc rtd;
-    rtd.width  = static_cast<uint32_t>(fbW);
-    rtd.height = static_cast<uint32_t>(fbH);
-    rtd.colorFormat = rhi::Format::BGRA8_SRGB;   // 与管线烘焙格式兼容（B4 契约）
-    rtd.depthFormat = rhi::Format::Depth32F;
-    rtd.hasDepth    = true;
-    m_pickRT = device->createRenderTarget(rtd);
-    if (m_pickRT.valid()) {
-        ENGINE_LOG_INFO("[PICK] pick RT %dx%d + pipeline ready", fbW, fbH);
-    }
-}
 
 // V3-18：光空间矩阵 → Vulkan 深度约定
 // 与 VkCommandList 的 Reversed-Z 修正同式：z' = 0.5*(w - z)，近平面 → 1、远平面 → 0。
@@ -488,311 +256,18 @@ Matrix RenderSystem::shadowLightVP() const {
 
 
 
-void RenderSystem::requestPick(double x, double y, bool isHover) {
-    if (!m_rhiDevice) return;
-    // 窗口逻辑坐标 → framebuffer 像素坐标（Retina 下两者不同；比例来自
-    // InitDesc 的 windowWidth/windowHeight，C1b 起引擎不查询窗口系统）
-    if (m_windowW <= 0 || m_windowH <= 0) return;
-    const double sx = static_cast<double>(m_frameW) / m_windowW;
-    const double sy = static_cast<double>(m_frameH) / m_windowH;
-    m_pickReq.pending  = true;
-    m_pickReq.rendered = false;
-    m_pickReq.isHover  = isHover;
-    m_pickReq.x = static_cast<uint32_t>(x * sx);
-    m_pickReq.y = static_cast<uint32_t>(y * sy);
-}
-
-void RenderSystem::runPickPass() {
-    static bool selfTest = (std::getenv("RHI_PICK_TEST") != nullptr);
-    static int  selfTestFrame = 0;
-    if (!m_rhiDevice) return;
-    auto* cmd = m_rhiDevice->commandList();
-    if (!cmd) return;
-
-    // RHI_PICK_TEST：第 40 帧自动在屏幕中心拾取一次（场景稳定后）。
-    // requestPick 入参 = 窗口逻辑坐标（内部按 InitDesc 比例换算 framebuffer 像素）
-    if (selfTest && !m_pickReq.pending && !m_pickReq.rendered && ++selfTestFrame == 40) {
-        requestPick(m_windowW / 2.0, m_windowH * 0.55);   // 鸭子群中心附近
-    }
-    // D8 悬停拾取（节流）：光标移动 ≥ 3px、冷却 ≥ 6 帧、无待处理拾取时请求
-    if (m_settings.hoverEnabled && !m_pickReq.pending && !m_pickReq.rendered
-        && m_hoverLastX > -1e8 && --m_hoverCooldown <= 0) {
-        static double s_lastHoverX = -1e9, s_lastHoverY = -1e9;
-        const double dx = m_hoverLastX - s_lastHoverX;
-        const double dy = m_hoverLastY - s_lastHoverY;
-        if (dx * dx + dy * dy > 9.0) {
-            s_lastHoverX = m_hoverLastX;
-            s_lastHoverY = m_hoverLastY;
-            m_hoverCooldown = 6;
-            requestPick(m_hoverLastX, m_hoverLastY, /*isHover=*/true);
-        }
-    }
-    if (!m_pickReq.pending && !m_pickReq.rendered) return;
-
-    const Matrix mtxVP = mCurScene->GetActiveCamera()
-        ? mCurScene->GetActiveCamera()->GetVPMatrix() : Matrix();
-
-    if (m_pickReq.pending) {
-        // ---- stage 0: 渲染 ID 图 ----
-        ensurePickResources();
-        if (!m_pickPipeline.valid() || !m_pickRT.valid()) {
-            m_pickReq.pending = false;
-            return;
-        }
-        rhi::RenderPassDesc rp;
-        rp.renderTarget = m_pickRT;
-        rp.clearColor   = true;
-        rp.clearDepth   = true;
-        rp.clearColorValue[0] = 0.0f;   // 清屏 = 无命中（a=0 与对象 a=1 区分）
-        rp.clearColorValue[1] = 0.0f;
-        rp.clearColorValue[2] = 0.0f;
-        rp.clearColorValue[3] = 0.0f;
-        cmd->beginRenderPass(rp);
-        for (auto& obj : mCurScene->GetObjs()) {
-            auto model = std::dynamic_pointer_cast<Model>(obj);
-            if (model) {
-                model->drawPick(cmd, m_pickPipeline, mtxVP);
-            }
-        }
-        cmd->endRenderPass();
-        m_pickReq.pending  = false;
-        m_pickReq.rendered = true;   // VK：下一帧（本帧命令已提交）再回读
-        return;
-    }
-
-    // ---- stage 1: 回读 + 解码 ----
-    if (!m_pickReq.rendered) return;
-    m_pickReq.rendered = false;
-
-    // RHI_PICK_TEST：全图扫描验证 渲染→回读→解码 全链路（收集命中 ID + 位置）
-    if (selfTest) {
-        auto colorTex = m_rhiDevice->renderTargetColorTexture(m_pickRT);
-        const auto fb = m_rhiDevice->framebufferSize();
-        const int fbW = static_cast<int>(fb.width), fbH = static_cast<int>(fb.height);
-        std::vector<unsigned char> img(static_cast<size_t>(fbW) * fbH * 4);
-        rhi::ReadbackDesc rbFull;
-        if (!m_rhiDevice->readbackTexture(colorTex, img.data(), img.size(), rbFull)) {
-            ENGINE_LOG_ERROR("[PICK] full readback failed");
-            return;
-        }
-        std::map<uint16_t, size_t> idCount;
-        size_t firstHit = SIZE_MAX;
-        for (size_t i = 0; i < img.size(); i += 4) {
-            if (img[i + 3] > 0) {
-                // 回读字节序 = BGRA（双端一致，B4 已验证）：R=img[i+2] G=img[i+1]
-                const uint16_t id = static_cast<uint16_t>(img[i + 2] | (img[i + 1] << 8));
-                idCount[id]++;
-                if (firstHit == SIZE_MAX) firstHit = i / 4;
-            }
-        }
-        ENGINE_LOG_INFO("[PICK][selftest] distinct IDs=%zu, first hit pixel index=%zu",
-                        idCount.size(), firstHit == SIZE_MAX ? SIZE_MAX : firstHit);
-        for (const auto& kv : idCount) {
-            ENGINE_LOG_INFO("[PICK][selftest] id=%u pixels=%zu", kv.first, kv.second);
-        }
-        // D8 门禁：自测自动选中命中集合中最小 ID 的对象，高亮帧可经
-        // RHI_DUMP 目视；点击空白不改变选中
-        if (!idCount.empty()) {
-            m_settings.selectedId = idCount.begin()->first;
-            ENGINE_LOG_INFO("[HIGHLIGHT] auto-selected id=%u (strength=%.2f)",
-                            m_settings.selectedId, m_settings.highlightStrength);
-        }
-        // 调试导出：ID 图原样落盘（PPM）
-        {
-            std::error_code ec;
-            auto tmpDir = std::filesystem::temp_directory_path(ec);
-            if (ec) tmpDir = ".";
-            FILE* fp = engine::fs::openWrite(tmpDir / "pick_debug.ppm");
-            if (fp) {
-                std::fprintf(fp, "P6\n%d %d\n255\n", fbW, fbH);
-                for (size_t i = 0; i < img.size(); i += 4) {
-                    std::fwrite(&img[i], 1, 3, fp);
-                }
-                std::fclose(fp);
-                ENGINE_LOG_INFO("[PICK][selftest] pick_debug.ppm written");
-            }
-        }
-        return;   // 自测已按全图扫描选中；落到下方单点解码会把自测的选中清掉
-    }
-
-    auto colorTex = m_rhiDevice->renderTargetColorTexture(m_pickRT);
-    const auto fb = m_rhiDevice->framebufferSize();
-    const int fbH = static_cast<int>(fb.height);
-    const int fbW = static_cast<int>(fb.width);
-
-    // 回读单点（行序镜像：VK row0 = 画面顶/鼠标原点，GL row0 = 画面底）
-    auto readAt = [&](int x, int y, unsigned char out[4]) -> bool {
-        rhi::ReadbackDesc r;
-        r.x = static_cast<uint32_t>(x);
-        r.y = (m_rhiDevice->backend() == rhi::Backend::Vulkan)
-                  ? static_cast<uint32_t>(y)
-                  : (fbH > 0 ? static_cast<uint32_t>(fbH - 1 - y) : static_cast<uint32_t>(y));
-        r.width = 1; r.height = 1;
-        return m_rhiDevice->readbackTexture(colorTex, out, 4, r);
-    };
-
-    unsigned char px[4] = {0, 0, 0, 0};
-    bool hit = readAt(static_cast<int>(m_pickReq.x), static_cast<int>(m_pickReq.y), px) && px[3] > 0;
-    // E7：alpha = 实例号+1（1/255..255/255），清屏 alpha=0 = 未命中
-    // 容错：中心没命中时，一次回读 21x21 邻域找最近命中（鸭子形状不规则，点边缘/间隙也能选中）
-    if (!hit) {
-        const int R = 10;
-        const int cx = static_cast<int>(m_pickReq.x), cy = static_cast<int>(m_pickReq.y);
-        const int x0 = std::max(0, cx - R), y0 = std::max(0, cy - R);
-        const int x1 = std::min(fbW - 1, cx + R), y1 = std::min(fbH - 1, cy + R);
-        const int rw = x1 - x0 + 1, rh = y1 - y0 + 1;
-        std::vector<unsigned char> region(static_cast<size_t>(rw) * rh * 4);
-        rhi::ReadbackDesc rr;
-        rr.x = static_cast<uint32_t>(x0);
-        rr.y = (m_rhiDevice->backend() == rhi::Backend::Vulkan)
-                   ? static_cast<uint32_t>(y0)
-                   : static_cast<uint32_t>(fbH - 1 - y1);
-        rr.width = static_cast<uint32_t>(rw);
-        rr.height = static_cast<uint32_t>(rh);
-        if (m_rhiDevice->readbackTexture(colorTex, region.data(), region.size(), rr)) {
-            int best = 1 << 30;
-            for (int ry = 0; ry < rh; ++ry) {
-                for (int rx = 0; rx < rw; ++rx) {
-                    const unsigned char* q = &region[(static_cast<size_t>(ry) * rw + rx) * 4];
-                    if (q[3] == 0) continue;
-                    const int dx = (x0 + rx) - cx;
-                    const int dy = (y0 + ry) - cy;
-                    const int d = dx * dx + dy * dy;
-                    if (d < best) { best = d; px[0]=q[0]; px[1]=q[1]; px[2]=q[2]; px[3]=q[3]; hit = true; }
-                }
-            }
-        }
-    }
-    if (!hit) {
-        if (!m_pickReq.isHover) {
-            ENGINE_LOG_INFO("[PICK] no hit at (%u,%u)", m_pickReq.x, m_pickReq.y);
-            m_settings.lastPickResult = 0;   // 诊断：未命中
-            m_settings.selectedId = 0;       // 点击空白 → 取消选中（清除高亮）
-            m_settings.selectedInstance = -1;
-        }
-        if (m_pickReq.isHover) {
-            m_settings.hoverId = 0;   // 悬停落空 → 清除提示
-            m_settings.hoverInstance = -1;
-        }
-        return;
-    }
-    // BGRA 序：R=px[2]（ID 低字节） G=px[1]（ID 高字节）
-    const uint16_t hitId = static_cast<uint16_t>(px[2] | (px[1] << 8));
-    if (m_pickReq.isHover) {
-        m_settings.hoverId = hitId;              // 悬停命中 → 提示色（不改变选中）
-        m_settings.hoverInstance = static_cast<int16_t>(px[3] - 1);   // E7：实例号
-        return;
-    }
-    // 解析对象：遍历场景 Model，匹配 GetID()；命中即选中（D8 高亮）
-    for (auto& obj : mCurScene->GetObjs()) {
-        auto model = std::dynamic_pointer_cast<Model>(obj);
-        if (model && model->GetID() == hitId) {
-            ENGINE_LOG_INFO("[PICK] HIT id=%u (Model) -> selected", hitId);
-            m_settings.selectedId = hitId;          // D8：选中高亮
-            m_settings.selectedInstance = static_cast<int16_t>(px[3] - 1);   // E7：实例号
-            m_settings.lastPickResult = static_cast<int>(hitId);   // 诊断：命中
-            return;
-        }
-    }
-    ENGINE_LOG_INFO("[PICK] HIT id=%u (unknown object)", hitId);
-}
-
-void RenderSystem::createTexturedQuad() {
-    if (!m_rhiDevice) return;
-
-    rhi::GraphicsPipelineDesc pipeDesc;
-    pipeDesc.shaders = {
-        { rhi::ShaderStage::Vertex,   "vert_rhi_quad" },
-        { rhi::ShaderStage::Fragment, "frag_rhi_quad" },
-    };
-    // pos(3) + uv(2)，stride 20 字节
-    struct QuadVertex { float pos[3]; float uv[2]; };
-    pipeDesc.vertexLayout.stride = sizeof(QuadVertex);
-    pipeDesc.vertexLayout.attributes = {
-        { 0, rhi::VertexFormat::Float3, offsetof(QuadVertex, pos) },
-        { 1, rhi::VertexFormat::Float2, offsetof(QuadVertex, uv) },
-    };
-    pipeDesc.primitive = rhi::PrimitiveType::Triangles;
-    pipeDesc.cull      = rhi::CullMode::None;
-    pipeDesc.depth     = { false, false };
-    pipeDesc.blend     = { false };
-    m_quadPipeline = m_rhiDevice->createPipeline(pipeDesc);
-
-    static const QuadVertex kQuadVerts[4] = {
-        {{-0.5f, -0.5f, 0.0f}, {0.0f, 0.0f}},
-        {{ 0.5f, -0.5f, 0.0f}, {1.0f, 0.0f}},
-        {{ 0.5f,  0.5f, 0.0f}, {1.0f, 1.0f}},
-        {{-0.5f,  0.5f, 0.0f}, {0.0f, 1.0f}},
-    };
-    static const unsigned int kQuadIndices[6] = {0, 1, 2, 0, 2, 3};
-
-    rhi::BufferDesc vbDesc;
-    vbDesc.size = sizeof(kQuadVerts);
-    vbDesc.usage = rhi::BUF_VERTEX;
-    vbDesc.initialData = kQuadVerts;
-    m_quadVB = m_rhiDevice->createBuffer(vbDesc);
-
-    rhi::BufferDesc ibDesc;
-    ibDesc.size = sizeof(kQuadIndices);
-    ibDesc.usage = rhi::BUF_INDEX;
-    ibDesc.initialData = kQuadIndices;
-    m_quadIB = m_rhiDevice->createBuffer(ibDesc);
-
-    // 1x1 紫色纹理：采样路径验证用（回读中心像素应精确等于此颜色）
-    uint8_t purple[4] = {180, 60, 220, 255};
-    rhi::TextureDesc texDesc;
-    texDesc.width = 1; texDesc.height = 1;
-    texDesc.usage = rhi::TEX_SAMPLED;
-    // B3c：紫色是颜色值；sRGB 解码 + sRGB 交换链编码 → 回读仍为原字节
-    texDesc.format = rhi::Format::RGBA8_SRGB;
-    texDesc.initialData = purple;
-    m_quadTex = m_rhiDevice->createTexture(texDesc);
-
-    // 四边形专属 uniform 块：VK 后端 bindTexture 会写入“当前块”的描述符集，
-    // 若沿用上一个模型的块会污染其纹理槽（描述符写入不按命令顺序生效）
-    m_quadUB = m_rhiDevice->createUniformBlock(256);
-}
-
-void RenderSystem::drawTexturedQuad(rhi::IRHICommandList* cmd) {
-    if (!cmd || !m_quadPipeline.valid() || !m_quadVB.valid() || !m_quadIB.valid() || !m_quadTex.valid()) return;
-
-    cmd->pushDebugLabel("RHITexQuad");
-    cmd->bindPipeline(m_quadPipeline);
-    cmd->setUniform("uMatrixMVP", rhi::UniformValue::fromMat4(kIdentityMat4));
-    cmd->setUniform("uTex", rhi::UniformValue::fromInt(0));
-    // 切到四边形专属 uniform 块后再绑纹理：bindTexture 写入"当前块"的
-    // 描述符集（VK），沿用模型块会污染模型纹理槽。GL 按名直传，
-    // 不存在的 uniform 被驱动忽略，两端同一调用。
-    if (!m_quadUB.valid()) return;
-    static const unsigned char zeroBlock[256] = {};
-    cmd->setDrawUniforms(m_quadUB, zeroBlock, sizeof(zeroBlock));
-    cmd->bindTexture(m_quadTex, 0, "uTex");
-    cmd->bindVertexBuffer(m_quadVB);
-    cmd->bindIndexBuffer(m_quadIB);
-    cmd->drawIndexed(6);
-    cmd->popDebugLabel();
-}
 
 
-void RenderSystem::drawSmokeTriangle(rhi::IRHICommandList* cmd) {
-    drawSmokeTriangleWith(cmd, m_smokePipeline);
-}
 
-void RenderSystem::drawSmokeTriangleWith(rhi::IRHICommandList* cmd, rhi::PipelineHandle pipeline) {
-    if (!cmd || !pipeline.valid() || !m_smokeVB.valid()) return;
 
-    cmd->pushDebugLabel("RHISmokeTriangle");
-    cmd->bindPipeline(pipeline);
-    cmd->setUniform("uMatrixMVP", rhi::UniformValue::fromMat4(kIdentityMat4));
-    cmd->bindVertexBuffer(m_smokeVB);
-    if (m_smokeIB.valid()) {
-        cmd->bindIndexBuffer(m_smokeIB);
-        cmd->drawIndexed(3);
-    } else {
-        cmd->draw(3);
-    }
-    cmd->popDebugLabel();
-}
+
+
+
+
+
+
+
+
 
 void RenderSystem::preloadTextures(const std::string& dirPath) {
     // A4: dirPath 按 UTF-8 解释（Windows 宽字符目录遍历）
@@ -842,7 +317,7 @@ void RenderSystem::onMouseLeftUp(double x, double y) {
     ENGINE_LOG_INFO("[CLICK] release dur=%.1fms dist=%.1fpx at(%.0f,%.0f)", duration, distance, x, y);
     if (duration < 300 && distance < 20) {  // 300ms内 & 移动 < 20 像素（放宽，点小模型手抖也能选中）
         ENGINE_LOG_INFO("Click detected at (%.1f, %.1f)", x, y);
-        requestPick(x, y);   // D2: RHI 拾取（两端同一 ID 图路径）
+        m_pickPass.requestPick(x, y);   // D2: RHI 拾取（两端同一 ID 图路径）
     }
 }
 
@@ -857,8 +332,7 @@ void RenderSystem::onMouseMiddleDown(double x, double y) {
 
 void RenderSystem::onMouseMove(double x, double y) {
     // D8 悬停：光标移动 ≥ 3px 记为悬停候选（每帧节流判断；拖拽中不悬停拾取）
-    m_hoverLastX = x;
-    m_hoverLastY = y;
+    m_pickPass.setHover(x, y);
     if (!mMouseState.isMouseLeftPressed) {
         return;
     }

@@ -10,6 +10,8 @@
 #include "RenderSettings.h"
 #include "rhi/RhiTypes.h"
 #include "pass/ScenePass.h"
+#include "pass/PickPass.h"
+#include "pass/RhiTestBench.h"
 
 class TextureMng;
 class Scene;
@@ -101,46 +103,11 @@ private:
 	RenderSystem();
 	~RenderSystem();
 private:
-	void createSmokeTriangle();     // RHI 冒烟资源初始化
-	void createTexturedQuad();      // M4 贴图四边形资源
 	// 在当前已开启的 render pass 内录制（场景路径复用，不自行 beginFrame）
-	void drawSmokeTriangle(rhi::IRHICommandList* cmd);
-	void drawTexturedQuad(rhi::IRHICommandList* cmd);
 	void drawOverlay(rhi::IRHICommandList* cmd, const rhi::RenderPassDesc& rpLoad);
 	void runAutoTest();                     // RHI_AUTOTEST=1：自动化交互自检（选中→换材质→点空白取消）
 	std::function<void(rhi::IRHICommandList*)> m_overlayFn;
-	// B4 验证设施（RHI_RT_TEST=1）：离屏 RT 渲染冒烟三角形 → 回读中心/角落像素。
-	// 两阶段状态机：第 N 帧渲染、第 N+1 帧回读（VK 上一帧已提交完成）
-	void runRenderTargetReadbackTest();
-	rhi::RenderTargetHandle m_rtTestTarget;
-
-	// D2: RHI 拾取（ID 渲染 + 回读）。requestPick 记录点击点，第 N 帧渲染 ID 图、
-	// 第 N+1 帧回读 1px 解码对象 ID。RHI_PICK_TEST=1 启动后自动在屏幕中心拾取一次。
-	void ensurePickResources();
-	void requestPick(double x, double y, bool isHover = false);
-	void runPickPass();
-	rhi::PipelineHandle m_pickPipeline;
-	rhi::RenderTargetHandle m_pickRT;
-
-	// MSAA RT 验证设施（RHI_RT_MSAA=<n>）：同款冒烟管线，采样数为 n
-	rhi::PipelineHandle     m_smokePipelineMsaa;
-	uint32_t                m_rtMsaaSamples = 1;
-	void drawSmokeTriangleWith(rhi::IRHICommandList* cmd, rhi::PipelineHandle pipeline);
-	struct PickRequest {
-		bool  pending = false;   // 已请求、待渲染
-		bool  rendered = false;  // 渲染完成、待回读
-		bool  isHover = false;   // 悬停拾取（命中写 hoverId 而非 selectedId）
-		uint32_t x = 0, y = 0;   // 回读点（RT 像素坐标）
-	};
-	PickRequest m_pickReq;
-	// 悬停拾取节流（D8 扩展）：光标移动 ≥ 阈值且间隔 ≥ 帧数才请求，
-	// 避免每次 mousemove 都渲染整幅 ID 图
-	double   m_hoverLastX = -1e9, m_hoverLastY = -1e9;
-	int      m_hoverCooldown = 0;
 	void loadTexture(const std::filesystem::path& dirPath);
-	// V3-0 验证设施（RHI_CHURN=<N>）：N 轮创建/销毁纹理，压测延迟销毁队列
-	// 与内存分配器账目（VK 配合验证层观察 0 error / 退出 live=0）
-	void runChurnTest();
     std::shared_ptr<TextureMng> m_texMng;
     std::shared_ptr<FontManager> m_fontMng;
 	std::shared_ptr<Scene> mCurScene;
@@ -148,22 +115,13 @@ private:
 
     // ---- RHI（C1b 门面）----
     rhi::Backend _backend = rhi::Backend::OpenGL;   // 由 device->backend() 得到
-    ScenePass m_scenePass;   // 主场景 Pass（阴影+地面+不透明+天空+透明+选中）
+    ScenePass m_scenePass;       // 主场景（阴影+地面+不透明+天空+透明+选中）
+    PickPass m_pickPass;         // 拾取（ID 图渲染 + 回读）
+    RhiTestBench m_testBench;    // RHI 验证设施（冒烟/四边形/churn/RT 回读）
     RenderSettings m_settings;
     rhi::IRHIDevice* m_rhiDevice = nullptr;   // 借用或自持（见 InitDesc 两种模式）
     std::unique_ptr<rhi::IRHIDevice> m_ownedDevice;   // 模式 2：引擎自建并销毁
     // 窗口→帧缓冲坐标换算（拾取；InitDesc 提供逻辑尺寸）
     uint32_t m_frameW = 0, m_frameH = 0;
     uint32_t m_windowW = 0, m_windowH = 0;
-    // 冒烟三角形资源（验证 RHI 链路，业务无关）
-    rhi::BufferHandle m_smokeVB;
-    rhi::BufferHandle m_smokeIB;
-    rhi::PipelineHandle m_smokePipeline;
-    // 贴图四边形（M4 纹理链路验证）
-    rhi::BufferHandle m_quadVB;
-    rhi::BufferHandle m_quadIB;
-    rhi::TextureHandle m_quadTex;
-    rhi::PipelineHandle m_quadPipeline;
-    // 四边形专属 uniform 块：避免 bindTexture 污染上一个模型对象的描述符集
-    rhi::UniformBlockHandle m_quadUB;
-}; 
+};
