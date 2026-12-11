@@ -14,7 +14,7 @@
 #include <glm/glm.hpp>
 #include "model_data.h"
 #include "../BaseDraw.h"
-#include <time.h>
+#include <chrono>
 #include "math/matrix.h"
 #include "aabb.h"
 #include "image.h"
@@ -115,7 +115,7 @@ private:
     std::vector<std::shared_ptr<Mesh>> m_mesh;
     ModelData m_model_data;
     std::shared_ptr<std::vector<glm::mat4>> m_FinalBoneMatrices;
-    clock_t m_clock{};
+    std::chrono::steady_clock::time_point m_animStart{};   // E6：动画起始时刻（wall clock）
     double m_animTicks = 0.0;   // E6：动画时钟（ticks）
     int m_BoneCounter = 0;
     AABB m_aabb;

@@ -118,7 +118,7 @@ void Model::LoadFile(const std::string &path) {
         auto mat = std::make_shared<Material>(*m_model_data.materials[md->index_material]);
         m_mesh.push_back(std::make_shared<Mesh>(md, mat));
     }
-    m_clock = clock();
+    m_animStart = std::chrono::steady_clock::now();
 }
 
 // E5：后台预解析（两端通用——去后端化后构造/解析全程纯 CPU，GPU 资源
@@ -620,7 +620,8 @@ void Model::update() {
         // （旧实现固定 5 秒循环 × 帧序号取关键帧，播放速度与时长无关）
         const double tps = m_model_data.animation.ticksPerSecond > 0
                                ? m_model_data.animation.ticksPerSecond : 25.0;
-        const double elapsed = static_cast<double>(clock() - m_clock) / CLOCKS_PER_SEC;
+        const double elapsed = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - m_animStart).count();
         m_animTicks = m_model_data.animation.duration > 0
                           ? std::fmod(elapsed * tps, m_model_data.animation.duration)
                           : 0.0;
