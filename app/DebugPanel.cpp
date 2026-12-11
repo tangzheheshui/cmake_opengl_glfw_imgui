@@ -93,10 +93,6 @@ void DebugPanel::draw(RenderSettings& settings, const rhi::IRHIDevice* device) {
         ImGui::Separator();
         ImGui::MenuItem("空场景", nullptr, &settings.emptyScene);
         ImGui::MenuItem("透明排序调试", nullptr, &settings.alphaDemo);
-        ImGui::MenuItem("拾取自检", nullptr, &settings.pickTest);
-        ImGui::MenuItem("自动交互自检", nullptr, &settings.autoTest);
-        ImGui::Separator();
-        ImGui::MenuItem("离屏 RT 回读验证", nullptr, &settings.rtTest);
         ImGui::EndMenu();
     }
 

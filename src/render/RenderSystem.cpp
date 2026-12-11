@@ -76,7 +76,7 @@ bool RenderSystem::init(const InitDesc& desc, std::string* outError) {
 
     // C1b：设备由宿主创建并传入（DeviceDesc 契约，见 app/main.cpp）；
     // 引擎不读 RHI_BACKEND、不持有窗口
-    m_testBench.init(m_rhiDevice, m_settings);
+    m_scenePass.setShadowPass(&m_shadowPass);
     m_pickPass.setSizes(m_frameW, m_frameH, m_windowW, m_windowH);   // RHI_CHURN=<N> 时执行（验证设施）
     return true;
 }
@@ -109,8 +109,6 @@ void RenderSystem::renderFrame() {
 
     // B4/D2 验证设施：渲染在帧内录制，回读推迟到下一帧（上一帧已提交）
     rhi::IRHICommandList* cmd = m_rhiDevice->commandList();
-    m_testBench.runAutoTest(mCurScene.get(), &m_settings, &m_pickPass, m_windowW, m_windowH);                  // RHI_AUTOTEST=1：交互自检
-    m_testBench.runFrame(cmd, m_rhiDevice, m_settings);
     m_pickPass.record(cmd, m_rhiDevice, mCurScene.get(), &m_settings);
     rhi::RenderPassDesc rpLoad;
     rpLoad.clearColor = false;
@@ -143,7 +141,6 @@ void RenderSystem::draw() {
 // UI/验证叠加（独立 render pass，load 保留场景颜色与深度）
 void RenderSystem::drawOverlay(rhi::IRHICommandList* cmd, const rhi::RenderPassDesc& rpLoad) {
     cmd->beginRenderPass(rpLoad);
-    m_testBench.recordOverlay(cmd, m_settings);
     if (m_overlayFn) {
         cmd->setSrgbWrite(false);   // GL：关 sRGB 写编码，保持 ImGui 字节外观
         m_overlayFn(cmd);
@@ -159,7 +156,7 @@ glm::vec3 RenderSystem::activeCameraPos() const {
 }
 
 Matrix RenderSystem::shadowLightVP() const {
-    return m_scenePass.shadowLightVP();
+    return m_shadowPass.shadowLightVP();
 }
 
 void RenderSystem::preloadTextures(const std::string& dirPath) {

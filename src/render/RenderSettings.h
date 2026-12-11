@@ -15,8 +15,6 @@ struct RenderSettings {
     std::string assetRoot;
 
     // ---- RHI ----
-    bool rhiSmokeTriangle = false;  // RHI 冒烟测试三角形（验证抽象层链路）
-    bool rhiTexQuad = false;        // RHI 贴图四边形（M4：验证纹理采样 + 描述符链路）
     // 去后端化：模型/线/文字只有一条 RHI 路径，legacy 切换开关已删
 
     // ---- 帧级 Pass 开关 ----
@@ -68,13 +66,8 @@ struct RenderSettings {
     bool     cullStats     = false; // 剔除统计（原 RHI_CULL_STATS）
     bool     mtStats       = false; // 多线程计时（原 RHI_MT_STATS）
     bool     emptyScene    = false; // 空场景调试（原 RHI_EMPTY）
-    bool     alphaDemo     = false; // 透明排序调试（原 RHI_ALPHA_DEMO）
     bool     pickTest      = false; // 拾取自检（原 RHI_PICK_TEST）
-    bool     autoTest      = false; // 自动交互自检（原 RHI_AUTOTEST）
-    // 验证设施（启动期一次性，原 RHI_RT_TEST / RHI_RT_MSAA / RHI_CHURN）
-    bool     rtTest        = false;
-    uint32_t rtMsaaSamples = 1;
-    uint32_t churnRounds   = 0;
+    bool     alphaDemo     = false; // 透明排序调试（原 RHI_ALPHA_DEMO）
 
     // ---- 全局 ----
     bool vsync          = true;

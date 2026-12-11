@@ -10,8 +10,8 @@
 #include "RenderSettings.h"
 #include "rhi/RhiTypes.h"
 #include "pass/ScenePass.h"
+#include "pass/ShadowPass.h"
 #include "pass/PickPass.h"
-#include "pass/RhiTestBench.h"
 
 class TextureMng;
 class Scene;
@@ -77,7 +77,7 @@ public:
     RenderSettings& settings() { return m_settings; }            // 渲染设置（UI 层可读写）
     rhi::IRHIDevice* rhiDevice() { return m_rhiDevice; }         // 只读借用（可能为空）
     // V3-19：阴影贴图 + 光空间矩阵（MeshPass 主场景着色器采样用）
-    rhi::TextureHandle shadowTexture() const { return m_scenePass.shadowTexture(); }
+    rhi::TextureHandle shadowTexture() const { return m_shadowPass.shadowTexture(); }
     // E4：LOD 距离判定用——当前场景相机位置（无场景时退回全局相机）
     glm::vec3 activeCameraPos() const;
     Matrix             shadowLightVP() const;
@@ -114,9 +114,9 @@ private:
 
     // ---- RHI（C1b 门面）----
     rhi::Backend _backend = rhi::Backend::OpenGL;   // 由 device->backend() 得到
+    ShadowPass m_shadowPass;     // 阴影（深度图）
     ScenePass m_scenePass;       // 主场景（阴影+地面+不透明+天空+透明+选中）
     PickPass m_pickPass;         // 拾取（ID 图渲染 + 回读）
-    RhiTestBench m_testBench;    // RHI 验证设施（冒烟/四边形/churn/RT 回读）
     RenderSettings m_settings;
     rhi::IRHIDevice* m_rhiDevice = nullptr;   // 借用或自持（见 InitDesc 两种模式）
     std::unique_ptr<rhi::IRHIDevice> m_ownedDevice;   // 模式 2：引擎自建并销毁
