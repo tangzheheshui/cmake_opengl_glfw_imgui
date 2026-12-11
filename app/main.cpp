@@ -104,6 +104,9 @@ int main(int argc, char** argv) {
 
     RenderSystem::InitDesc initDesc;
     initDesc.deviceDesc   = host.deviceDesc();   // 引擎自建设备（app 不再持有）
+    if (const char* df = argValue(argc, argv, "dump-frame")) {
+        initDesc.deviceDesc.dumpFrame = std::atoi(df);
+    }
     initDesc.assetRoot    = proPath;
     initDesc.frameWidth   = static_cast<uint32_t>(fbW);
     initDesc.frameHeight  = static_cast<uint32_t>(fbH);

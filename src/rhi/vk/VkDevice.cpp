@@ -244,13 +244,8 @@ void VulkanDevice::endFrame() {
     // 必须在 present 之前执行：此时图像仍处于 acquired 状态，布局转换合法。
     // 单帧调试路径，允许同步 vkQueueWaitIdle。
     static int frameCount = 0;
-    static bool probeEnabled = (nullptr != nullptr);
-    // 目标帧可调（RHI_DUMP_FRAME，默认 30）；骨骼动画验证用大帧号取不同姿态
-    static const int probeFrameTarget = [] {
-        const char* e = nullptr;
-        return e ? std::atoi(e) : 30;
-    }();
-    if (probeEnabled && ++frameCount == probeFrameTarget) {
+    const int dumpFrame = _desc.dumpFrame;   // --dump-frame=N：第 N 帧回读整帧 PPM
+    if (dumpFrame > 0 && ++frameCount == dumpFrame) {
         vkQueueWaitIdle(_queue);   // 主提交完成；图像处于 PRESENT_SRC，仍 acquired
         VkBuffer readback;
         VkMemAlloc readbackMem;   // E1：子分配 + 页持久映射
@@ -318,7 +313,7 @@ void VulkanDevice::endFrame() {
         ENGINE_LOG_INFO("[VKPROBE] center bytes = %d,%d,%d,%d (format=%d)",
                     px[off], px[off+1], px[off+2], px[off+3], (int)_swapchain.format());
         std::fflush(stdout);
-        if (nullptr) {   // 正式调试设施：导出整帧 PPM（跨平台临时目录）
+        {   // 导出整帧 PPM（跨平台临时目录）
             std::error_code ec;
             auto tmpDir = std::filesystem::temp_directory_path(ec);
             if (ec) tmpDir = ".";

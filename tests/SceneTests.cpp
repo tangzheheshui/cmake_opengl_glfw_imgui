@@ -123,14 +123,14 @@ void build(int argc, char** argv, const std::string& rootPath) {
     auto& settings = RenderSystem::getInstance().settings();
     const auto texPath = engine::fs::pathFromUtf8(rootPath) / "res" / "textures";
 
-    // 骨骼动画（--anim-demo）：加载 cesiumman.glb
+    // 骨骼动画（--anim-demo）：加载 cesiumman.glb（人形机器人）
     if (argValue(argc, argv, "anim-demo")) {
         auto m = std::make_shared<Model>();
         m->LoadFile(engine::fs::utf8FromPath(
             engine::fs::pathFromUtf8(rootPath) / "res" / "model" / "cesiumman.glb"));
         m->setCount(1);
-        m->setPosition(0, {3.0f, 0.0f, -3.0f});
-        m->setScale(0, 1.0f);
+        m->setPosition(0, {4.0f, 0.0f, 0.0f});   // 移到右侧，离鸭子群远一点
+        m->setScale(0, 4.0f);                    // 放大到 ~8 单位高，明显是个"人"
         pScene->AddObj(m);
         ENGINE_LOG_INFO("[ANIM] 角色已显示 (--anim-demo)");
     }
