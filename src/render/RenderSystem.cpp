@@ -115,7 +115,7 @@ void RenderSystem::renderFrame() {
     rhi::IRHICommandList* cmd = m_rhiDevice->commandList();
     runAutoTest();                  // RHI_AUTOTEST=1：交互自检
     m_testBench.runFrame(cmd, m_rhiDevice);
-    m_pickPass.run(cmd, m_rhiDevice, mCurScene.get(), &m_settings);
+    m_pickPass.record(cmd, m_rhiDevice, mCurScene.get(), &m_settings);
     rhi::RenderPassDesc rpLoad;
     rpLoad.clearColor = false;
     rpLoad.clearDepth = false;

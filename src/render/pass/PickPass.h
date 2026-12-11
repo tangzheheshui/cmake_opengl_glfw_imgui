@@ -6,12 +6,13 @@
 #pragma once
 
 #include "rhi/RhiTypes.h"
+#include "Pass.h"
 
 class Scene;
 struct RenderSettings;
 namespace rhi { class IRHIDevice; class IRHICommandList; }
 
-class PickPass {
+class PickPass : public Pass {
 public:
     // 窗口→帧缓冲坐标换算尺寸（InitDesc 提供，init 时调用一次）
     void setSizes(uint32_t frameW, uint32_t frameH, uint32_t windowW, uint32_t windowH);
@@ -20,7 +21,7 @@ public:
     // 悬停光标位置（节流判断用，onMouseMove 转发）
     void setHover(double x, double y) { m_hoverLastX = x; m_hoverLastY = y; }
     // 每帧：第 N 帧渲染 ID 图、第 N+1 帧回读解码对象 ID
-    void run(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, Scene* scene, RenderSettings* settings);
+    void record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, Scene* scene, RenderSettings* settings) override;
     // 释放拾取 RT（shutdown 时调用，设备销毁前）
     void shutdown(rhi::IRHIDevice* device);
 

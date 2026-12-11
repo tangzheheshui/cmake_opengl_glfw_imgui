@@ -9,6 +9,7 @@
 #include <vector>
 #include "rhi/RhiTypes.h"
 #include "core/threadPool.h"
+#include "Pass.h"
 
 class Scene;
 class Camera;
@@ -17,12 +18,12 @@ class Matrix;
 struct RenderSettings;
 namespace rhi { class IRHIDevice; class IRHICommandList; }
 
-class ScenePass {
+class ScenePass : public Pass {
 public:
     // 录制一帧主场景（含阴影子 pass）。调用前 device 已 beginFrame；
     // 本类只录制命令，不提交、不 present。
     void record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
-                Scene* scene, RenderSettings* settings);
+                Scene* scene, RenderSettings* settings) override;
 
     // 阴影贴图（主场景着色器 PCF 采样用；拾取/地面也经此取）
     rhi::TextureHandle shadowTexture() const { return m_shadowTex; }
