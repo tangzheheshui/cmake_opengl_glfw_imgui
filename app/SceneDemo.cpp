@@ -112,8 +112,8 @@ void SceneDemo::setAnimatedDemo(bool visible) {
         g_animMan->LoadFile(engine::fs::utf8FromPath(
             engine::fs::pathFromUtf8(g_animRootPath) / "res" / "model" / "cesiumman.glb"));
         g_animMan->setCount(1);
-        g_animMan->setPosition(0, {3.0f, 0.0f, -3.0f});
-        g_animMan->setScale(0, 1.0f);
+        g_animMan->setPosition(0, {4.0f, 0.0f, 0.0f});
+        g_animMan->setScale(0, 4.0f);
         scene->AddObj(g_animMan);
         ENGINE_LOG_INFO("[ANIM] 角色已显示 (cesiumman.glb; CC-BY, Analytical Graphics)");
     } else if (!visible && g_animMan) {
