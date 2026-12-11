@@ -1,10 +1,6 @@
 #include "log/LogMacros.h"
 #include "RenderSystem.h"
-#include "rhi/RHIFactory.h"
 #include "render/scene.h"
-#include "render/Light.h"
-#include <glm/gtc/type_ptr.hpp>
-#include "object/Sky.h"
 #include "model/model.h"
 #include "image.h"
 #include "camera/camera.h"
@@ -13,14 +9,10 @@
 #include "rhi/RHIFactory.h"
 #include "rhi/IRHIDevice.h"
 #include "rhi/IRHICommandList.h"
-#include "color/ColorSpace.h"
 #include "fs/FilePathUtil.h"
 #include <cstdlib>
 #include <algorithm>
-#include <cstring>
 #include <chrono>
-#include <thread>
-
 
 RenderSystem& RenderSystem::getInstance() {
 	static RenderSystem instance;
@@ -93,13 +85,6 @@ bool RenderSystem::init(const InitDesc& desc, std::string* outError) {
     return true;
 }
 
-
-
-// ---- V3-0 验证设施：RHI_CHURN=<N> 纹理创建/销毁压测 ----
-// 每轮 beginFrame → 创建 8 张 64x64 纹理 → 逐帧 destroy → endFrame；
-// 结束后等 GPU 空闲，验证：销毁队列正确清空、（VK）验证层 0 error、
-
-
 void RenderSystem::update() {
     // E6：骨骼动画——每帧推进动画状态（骨骼矩阵在 Model::update 里算好，
     // 绘制期经 cmd->setBoneData 上传）。空实现曾是动画不动的根因之一。
@@ -156,8 +141,6 @@ void RenderSystem::draw() {
     renderFrame();
 }
 
-
-
 // RHI_AUTOTEST=1：自动化交互自检（选中 → 换材质 → 点空白取消选中）
 // 逐帧状态机；requestPick 异步（下一帧回读），帧号留有回读余量。
 void RenderSystem::runAutoTest() {
@@ -194,18 +177,6 @@ void RenderSystem::runAutoTest() {
     }
 }
 
-
-
-// 多视口（RHI_VIEWPORTS=2 左右 / 4 四分）：逐 tile 切 viewport/scissor 重绘；
-
-
-
-
-// 多线程拆批（方案 C）：阴影 → 附加列表0（先提交）；不透明 → 附加列表1..N；
-
-
-
-
 // UI/验证叠加（独立 render pass，load 保留场景颜色与深度）
 void RenderSystem::drawOverlay(rhi::IRHICommandList* cmd, const rhi::RenderPassDesc& rpLoad) {
     cmd->beginRenderPass(rpLoad);
@@ -217,32 +188,6 @@ void RenderSystem::drawOverlay(rhi::IRHICommandList* cmd, const rhi::RenderPassD
     cmd->endRenderPass();
 }
 
-// ---- B4 验证设施（RHI_RT_TEST=1）：离屏 RT 渲染 → 同步回读 ----
-// 两阶段状态机：阶段 0 在帧内渲染冒烟三角形到 128x128 RT；
-// 阶段 1（下一帧，VK 上一帧命令已提交完成）readbackTexture 回读，
-// 打印中心/角落像素并与 GL 后端交叉比对。
-// RT 颜色格式 = BGRA8_SRGB（与管线烘焙格式兼容，见 stage 0 注释），
-// 双端存储/回读字节均为 sRGB 编码 + BGRA 序：
-//   中心 ≈ <B>,<G>,<R>,255 = 213,141,122（顶点色线性插值后 sRGB 编码，60% 高处）
-
-
-// ---- D2: RHI 拾取（ID 渲染 + 回读）----
-// pick RT = BGRA8_SRGB（与管线烘焙格式兼容，同 B4 约束）；ID 经 push constant
-// uPickColor 直出，sRGB 编码往返在 8bit 精度下可逆（byte→linear→byte 恒等），
-// alpha 通道不编码。requestPick 记录点击点：第 N 帧（runPickPass stage 0）渲染
-// ID 图，第 N+1 帧（stage 1）回读 1px 解码对象 ID。
-// 行序约定（B4 已知差异）：VK row0 = 画面顶（鼠标 y 直接可用）；
-
-
-// V3-18：光空间矩阵 → Vulkan 深度约定
-// 与 VkCommandList 的 Reversed-Z 修正同式：z' = 0.5*(w - z)，近平面 → 1、远平面 → 0。
-
-
-
-
-
-
-// V3-19：主场景绘制用的光空间矩阵（与阴影 Pass 完全一致）
 glm::vec3 RenderSystem::activeCameraPos() const {
     if (mCurScene) {
         if (auto cam = mCurScene->GetActiveCamera()) return cam->getPossition();
@@ -253,21 +198,6 @@ glm::vec3 RenderSystem::activeCameraPos() const {
 Matrix RenderSystem::shadowLightVP() const {
     return m_scenePass.shadowLightVP();
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 void RenderSystem::preloadTextures(const std::string& dirPath) {
     // A4: dirPath 按 UTF-8 解释（Windows 宽字符目录遍历）
