@@ -63,6 +63,7 @@ endif()
 add_subdirectory(src)
 
 # ---- app 层 ----
+add_subdirectory(tests)
 add_subdirectory(app)
 
 # ---- L1：分层检查（docs/ARCHITECTURE_INTERFACES.md §4.5）----

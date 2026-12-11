@@ -32,6 +32,7 @@ target_include_directories(my_app
 target_link_libraries(my_app
     PRIVATE
         engine    # 引擎库（PUBLIC 传递 glad/glfw/glm）
+        scene_tests   # 测试/压测场景（tests/）
         imgui     # ImGui 核心 + OpenGL backend（仅 app 层链接）
         glfw      # main.cpp 直接创建/操作窗口
 )

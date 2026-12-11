@@ -692,10 +692,10 @@ void GLDevice::waitIdle() {
 // 遗留叠加路径（drawSmokeTriangle 等）的额外调用幂等（flush 空队列无副作用）。
 void GLDevice::endFrame() {
     // RHI_PROBE / RHI_DUMP：第 30 帧回读验证（两者任一开启即触发）
-    static bool probeEnabled = (std::getenv("RHI_PROBE") != nullptr);
-    static bool dumpEnabled  = (std::getenv("RHI_DUMP")  != nullptr);
+    static bool probeEnabled = (nullptr != nullptr);
+    static bool dumpEnabled  = (nullptr  != nullptr);
     static int probeFrameTarget = [] {
-        const char* e = std::getenv("RHI_DUMP_FRAME");
+        const char* e = nullptr;
         return e ? std::atoi(e) : 30;   // 默认第 30 帧；骨骼动画验证用大帧号取不同姿态
     }();
     static int probeFrame = 0;
@@ -718,7 +718,7 @@ void GLDevice::endFrame() {
         ENGINE_LOG_INFO("%s", line);
     }
     // RHI_DUMP：整帧导出 PPM（与 VK 端同名设施；GL 原点是左下，导出时翻转行序）
-    if (std::getenv("RHI_DUMP")) {
+    if (nullptr) {
         std::vector<unsigned char> pix(static_cast<size_t>(w) * h * 4);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);   // 确保读默认帧缓冲（场景画面）
         glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pix.data());

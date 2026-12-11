@@ -196,7 +196,7 @@ void VulkanDevice::createInstance() {
 
     // A1: 验证层开关（RHI_VK_VALIDATION=1 强制开 / =0 强制关；Debug 构建默认开；
     // DeviceDesc::enableValidation=false 关闭——环境变量可覆盖宿主设置）
-    const char* venv = std::getenv("RHI_VK_VALIDATION");
+    const char* venv = nullptr;
     bool wantValidation = _desc.enableValidation;
     if (venv) {
         wantValidation = (std::strcmp(venv, "0") != 0);

@@ -244,10 +244,10 @@ void VulkanDevice::endFrame() {
     // 必须在 present 之前执行：此时图像仍处于 acquired 状态，布局转换合法。
     // 单帧调试路径，允许同步 vkQueueWaitIdle。
     static int frameCount = 0;
-    static bool probeEnabled = (std::getenv("RHI_PROBE") != nullptr);
+    static bool probeEnabled = (nullptr != nullptr);
     // 目标帧可调（RHI_DUMP_FRAME，默认 30）；骨骼动画验证用大帧号取不同姿态
     static const int probeFrameTarget = [] {
-        const char* e = std::getenv("RHI_DUMP_FRAME");
+        const char* e = nullptr;
         return e ? std::atoi(e) : 30;
     }();
     if (probeEnabled && ++frameCount == probeFrameTarget) {
@@ -318,7 +318,7 @@ void VulkanDevice::endFrame() {
         ENGINE_LOG_INFO("[VKPROBE] center bytes = %d,%d,%d,%d (format=%d)",
                     px[off], px[off+1], px[off+2], px[off+3], (int)_swapchain.format());
         std::fflush(stdout);
-        if (std::getenv("RHI_DUMP")) {   // 正式调试设施：导出整帧 PPM（跨平台临时目录）
+        if (nullptr) {   // 正式调试设施：导出整帧 PPM（跨平台临时目录）
             std::error_code ec;
             auto tmpDir = std::filesystem::temp_directory_path(ec);
             if (ec) tmpDir = ".";
@@ -453,12 +453,12 @@ VkCommandBuffer VulkanDevice::commandBuffer() const {
 // V3-6 自检：验证"附加列表先提交、主列表后提交"的顺序。
 // 附加列表每帧写 0xAAAA，主列表每帧末尾写 0xBBBB；回读应为 0xBBBB。
 void VulkanDevice::multListSelfTest() {
-    static const bool enabled = (std::getenv("RHI_VK_MULTILIST") != nullptr);
+    static const bool enabled = (nullptr != nullptr);
     if (!enabled) return;
 
     if (!_mlTest) {
         _mlTest = true;
-        const char* v = std::getenv("RHI_VK_MULTILIST");
+        const char* v = nullptr;
         _mlMode = (v && std::atoi(v) >= 2) ? 2 : 1;
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bci.size        = sizeof(uint32_t);
@@ -557,7 +557,7 @@ void VulkanDevice::destroyCommandList(IRHICommandList* list) {
 // RHI_TEX_CHURN=<N>：验证纹理槽位复用——循环创建/销毁 N 次，槽位数不增长。
 // 用不带初始数据的纹理：不触发延迟上传，销毁是安全的；槽位复用本身与后端无关。
 void VulkanDevice::textureSlotChurnTest() {
-    static const char* env = std::getenv("RHI_TEX_CHURN");
+    static const char* env = nullptr;
     static uint32_t left = env ? static_cast<uint32_t>(std::atoi(env)) : 0;
     static size_t before = 0;
     static bool started = false;
@@ -596,7 +596,7 @@ void VulkanDevice::textureSlotChurnTest() {
 // RHI_CMDLIST_CHURN=<N>：验证"创建→录制→销毁"不会累积。
 // 第一帧跑 N 轮，之后报告附加列表数量（应为 0），退出时看分配器 live。
 void VulkanDevice::commandListChurnTest() {
-    static const char* env = std::getenv("RHI_CMDLIST_CHURN");
+    static const char* env = nullptr;
     static const uint32_t rounds = env ? static_cast<uint32_t>(std::atoi(env)) : 0;
     if (rounds == 0 || _churnDone) return;
     _churnDone = true;

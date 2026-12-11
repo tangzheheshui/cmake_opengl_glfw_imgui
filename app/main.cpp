@@ -23,6 +23,7 @@
 #include "app/GlfwHost.h"
 #include "app/DebugPanel.h"
 #include "app/SceneDemo.h"
+#include "tests/SceneTests.h"
 #include "FontManager.h"
 #include "rhi/IRHIDevice.h"
 #include "fs/FilePathUtil.h"
@@ -32,9 +33,24 @@
 #define ENGINE_HAS_VULKAN 0
 #endif
 
-int main() {
+
+namespace {
+// 从 argv 取 --name=value（无 = 时返回 "1"）；没找到返回 nullptr
+const char* argValue(int argc, char** argv, const char* name) {
+    const std::string key = std::string("--") + name;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strncmp(argv[i], key.c_str(), key.size()) == 0) {
+            const char* eq = std::strchr(argv[i], '=');
+            return eq ? eq + 1 : "1";
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+int main(int argc, char** argv) {
     // RHI_DEBUG_LOG=1：stdout 无缓冲 + SIGABRT/SIGSEGV backtrace（崩溃定位手段）
-    if (std::getenv("RHI_DEBUG_LOG")) {
+    if (argValue(argc, argv, "debug-log")) {
         std::setvbuf(stdout, nullptr, _IONBF, 0);
         engine::debug::installCrashBacktrace();
     }
@@ -42,7 +58,7 @@ int main() {
     // ---- 后端选择（宿主职责；引擎不读环境变量）----
     // 后端选择优先级：环境变量 RHI_BACKEND > backend.cfg（界面写入）> 默认 OpenGL
     bool useVulkan = false;
-    const char* envBackend = std::getenv("RHI_BACKEND");
+    const char* envBackend = argValue(argc, argv, "backend");
     if (envBackend) {
         useVulkan = (std::strcmp(envBackend, "vulkan") == 0
                      || std::strcmp(envBackend, "VULKAN") == 0);
@@ -108,7 +124,7 @@ int main() {
         // D4：两端都加载字体 face（SDF 图集需要）；GL 另建 legacy 字形纹理
         renderSys.GetFontMng()->LoadFont(engine::fs::utf8FromPath(
             engine::fs::pathFromUtf8(proPath) / "res" / "font" / "arial.ttf"), 48);
-        if (const char* clip = std::getenv("RHI_CLIP")) {   // D7 剖切（法线 (1,0,0)）
+        if (const char* clip = argValue(argc, argv, "clip")) {   // D7 剖切（法线 (1,0,0)）
             renderSys.settings().clipPlaneEnabled = true;
             renderSys.settings().clipPlaneDistance = static_cast<float>(std::atof(clip));
         }
@@ -123,13 +139,14 @@ int main() {
 
     // ---- 场景组装（app 层示例内容）----
     SceneDemo::buildScene(proPath, useVulkan);
+    SceneTests::build(argc, argv, proPath);   // 测试/压测场景（--stress 等）
 
     // ---- 主循环：UI 帧 → renderFrame（内部 overlay 合成 + present）→ 事件 ----
     long exitAfterFrames = -1;
-    if (const char* e = std::getenv("RHI_EXIT_AFTER")) exitAfterFrames = std::atol(e);
+    if (const char* e = argValue(argc, argv, "exit-after")) exitAfterFrames = std::atol(e);
     // RHI_RESIZE_AT=<帧>：指定帧改变窗口尺寸（swapchain 重建回归）
     long resizeAtFrame = -1;
-    if (const char* e = std::getenv("RHI_RESIZE_AT")) resizeAtFrame = std::atol(e);
+    if (const char* e = argValue(argc, argv, "resize-at")) resizeAtFrame = std::atol(e);
     long frameIndex = 0;
 
     auto& renderSys = RenderSystem::getInstance();

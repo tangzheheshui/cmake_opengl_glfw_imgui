@@ -144,10 +144,4 @@ void DebugPanel::draw(RenderSettings& settings, const rhi::IRHIDevice* device) {
     }
 
     ImGui::EndMainMenuBar();
-
-    // 调试设施：前台红色方块（ImGui 绘制链路验证，RHI_REDTEST=1 启用）
-    if (std::getenv("RHI_REDTEST")) {
-        ImGui::GetForegroundDrawList()->AddRectFilled(
-            ImVec2(200, 200), ImVec2(900, 900), IM_COL32(255, 0, 0, 255));
-    }
 }
