@@ -415,10 +415,10 @@ runChurnTest();                               // RHI_CHURN 压测</pre></div></d
       <div class="sr"><pre>if (!m_rhiDevice-&gt;beginFrame()) return;</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">renderFrame · 2</div><div class="st">拾取两阶段</div><div class="sd">悬停节流后请求；解码 selectedId / selectedInstance（E7）</div></div>
       <div class="sr"><pre>runRenderTargetReadbackTest();
-runPickPass();            // 阶段0 渲 ID 图 → 阶段1 回读解码</pre></div></div>
+PickPass.run();            // 阶段0 渲 ID 图 → 阶段1 回读解码</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">renderFrame · 3</div><div class="st">场景编排</div><div class="sd">见下方「一帧内」与 F1/F3 流程图</div></div>
-      <div class="sr"><pre>drawRhiSceneContents();
-//  内部：recordShadowPass → beginRenderPass(rpClear)
+      <div class="sr"><pre>ScenePass.record();
+//  内部：drawShadowPass → beginRenderPass(rpClear)
 //  → 多线程拆批(RHI_MT) 或 单线程 → 天空盒 → 透明 → 选中叠加层
 //  → setSrgbWrite(false) + overlayFn(cmd) → endRenderPass</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">renderFrame · 4</div><div class="st">提交 + 呈现</div><div class="sd">VK：vkQueueSubmit 全部列表；GL：宿主 swapBuffers</div></div>
@@ -957,9 +957,9 @@ endRenderPass  ：MSAA blit resolve → restoreState → 采样槽位解绑
       <div class="farr">↓ <span class='lab'>beginFrame 失败（swapchain 重建中）→ 本帧直接 return</span></div>
       <div class="fnode "><b>beginFrame()</b><div class="fd">VK：拿交换链图 / 重置命令缓冲 / 检查设备丢失；GL：帧号推进 + 延迟销毁清账</div></div>
       <div class="farr">↓ <span class='lab'>若拾取有待解码</span></div>
-      <div class="fnode dec"><b>runPickPass()——拾取两阶段</b><div class="fd">阶段0 渲 ID 图（见 F4）；阶段1 回读 1px 解码 → selectedId / selectedInstance / hover</div></div>
+      <div class="fnode dec"><b>PickPass.run()——拾取两阶段</b><div class="fd">阶段0 渲 ID 图（见 F4）；阶段1 回读 1px 解码 → selectedId / selectedInstance / hover</div></div>
       <div class="farr">↓</div>
-      <div class="fnode vk"><b>drawRhiSceneContents()——场景主体</b><div class="fd">阴影 Pass → 主场景 Pass（清屏 → 剔除/排序 → 不透明 → 天空盒 → 透明 → 选中叠加层），详见 F3</div></div>
+      <div class="fnode vk"><b>ScenePass.record()——场景主体</b><div class="fd">阴影 Pass → 主场景 Pass（清屏 → 剔除/排序 → 不透明 → 天空盒 → 透明 → 选中叠加层），详见 F3</div></div>
       <div class="farr">↓ <span class='lab'>UI 合成点</span></div>
       <div class="fnode "><b>setSrgbWrite(false) + m_overlayFn(cmd)</b><div class="fd">ImGui 录进同一个 render pass（GL 关 sRGB 编码保持字节外观；VK 由格式驱动）</div></div>
       <div class="farr">↓</div>
