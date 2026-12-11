@@ -173,6 +173,7 @@ void Model::loadFileInternal(const std::string &path) {
     processMaterial(scene);
     processNode(scene->mRootNode, scene, nullptr);
     processAnimation(scene);
+
 }
 
 void Model::processTexture(const aiScene* scene) {
