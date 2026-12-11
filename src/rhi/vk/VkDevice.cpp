@@ -174,9 +174,6 @@ bool VulkanDevice::beginFrame() {
         if (_commandList) _commandList->beginFrameSlot(_frames.index());
         for (auto& l : _extraLists) l->beginFrameSlot(_frames.index());
         for (auto& l : _secondaryLists) l->beginFrameSlot(_frames.index());
-        multListSelfTest();
-        commandListChurnTest();
-        textureSlotChurnTest();
     }
     return _frameActive;
 }
@@ -187,8 +184,6 @@ void VulkanDevice::endFrame() {
 
     // B1：dynamic rendering 无 renderpass finalLayout，present 前手动转回 PRESENT_SRC。
     // 仅在本帧真正渲染过（布局已被转到 COLOR_ATTACHMENT）时需要；空帧已是 PRESENT。
-    // V3-14：并发录制的工作线程必须在结束命令缓冲/提交之前 join
-    if (_mlWorker.joinable()) _mlWorker.join();
 
     // V3-6：提交顺序 = 用过的附加列表（按创建顺序）→ 主列表。
     // 主列表最后执行，负责最终呈现屏障（UI 叠加也录在它上面）。
@@ -199,9 +194,6 @@ void VulkanDevice::endFrame() {
     }
     VkCommandBuffer cb = _commandList ? _commandList->commandBuffer() : VK_NULL_HANDLE;
     if (cb == VK_NULL_HANDLE) return;
-    if (_mlTest && _mlBuf) {
-        vkCmdFillBuffer(cb, _mlBuf, 0, sizeof(uint32_t), 0xBBBBBBBBu);
-    }
     // secondary 已在录制线程 endRenderPass 里 end 命令缓冲（execute 前必须 end）
     recordPresentBarrier(cb);
     VK_CHECK(vkEndCommandBuffer(cb));
@@ -240,7 +232,7 @@ void VulkanDevice::endFrame() {
     _frameSubmitted = true;   // C1b：present() 消费该标志
     _frames.advance();        // 下一帧换槽位（本帧 GPU 未完成前不覆盖它）
 
-    // ---- RHI_PROBE=1：第 30 帧回读中心像素（M3 验证用，之后可移除）----
+    // ---- --dump-frame=N：第 N 帧回读整帧 PPM（渲染链路验证）----
     // 必须在 present 之前执行：此时图像仍处于 acquired 状态，布局转换合法。
     // 单帧调试路径，允许同步 vkQueueWaitIdle。
     static int frameCount = 0;
@@ -445,57 +437,6 @@ VkCommandBuffer VulkanDevice::commandBuffer() const {
 
 // V3-6：附加命令列表。一帧内先于主列表提交，语义与"按顺序录在同一列表上"一致。
 // 列表对象由设备持有（一次创建、逐帧复用），不适合每帧新建。
-// V3-6 自检：验证"附加列表先提交、主列表后提交"的顺序。
-// 附加列表每帧写 0xAAAA，主列表每帧末尾写 0xBBBB；回读应为 0xBBBB。
-void VulkanDevice::multListSelfTest() {
-    static const bool enabled = (nullptr != nullptr);
-    if (!enabled) return;
-
-    if (!_mlTest) {
-        _mlTest = true;
-        const char* v = nullptr;
-        _mlMode = (v && std::atoi(v) >= 2) ? 2 : 1;
-        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bci.size        = sizeof(uint32_t);
-        bci.usage       = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        VK_CHECK(vkCreateBuffer(_device, &bci, nullptr, &_mlBuf));
-        VkMemoryRequirements req;
-        vkGetBufferMemoryRequirements(_device, _mlBuf, &req);
-        _mlMem = _memAlloc.alloc(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
-                                      | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        VK_CHECK(vkBindBufferMemory(_device, _mlBuf, _mlMem.memory, _mlMem.offset));
-        _mlMapped = _mlMem.mapped;
-        _mlList = static_cast<VkCommandList*>(createCommandList());
-        // 新列表加入 _extraLists 时本帧的 beginFrameSlot 循环已经跑过，这里补一次
-        if (_mlList) _mlList->beginFrameSlot(_frames.index());
-        ENGINE_LOG_INFO("[VK][multilist] self-test enabled (mode=%d: %s)",
-                        _mlMode, _mlMode == 2 ? "worker thread" : "main thread");
-    }
-
-    if (_mlList) {
-        if (_mlMode == 2) {
-            // 真并发：工作线程往附加列表里录命令，主线程同时录场景。
-            // 两条列表各持自己的 uniform 环与命令缓冲，只有共享设备的只读表。
-            _mlWorker = std::thread([this] {
-                vkCmdFillBuffer(_mlList->commandBuffer(), _mlBuf, 0,
-                                sizeof(uint32_t), 0xAAAAAAAAu);
-                _mlList->markUsed();
-            });
-        } else {
-            vkCmdFillBuffer(_mlList->commandBuffer(), _mlBuf, 0, sizeof(uint32_t), 0xAAAAAAAAu);
-            _mlList->markUsed();
-        }
-    }
-
-    // 读第 20 帧的值：此时前几帧的提交早已完成（帧在飞 2 + 延迟销毁滞后）
-    if (++_mlFrames == 20 && _mlMapped) {
-        const uint32_t v = *static_cast<const uint32_t*>(_mlMapped);
-        ENGINE_LOG_INFO("[VK][multilist] buffer=0x%08X (%s)", v,
-                        v == 0xBBBBBBBBu ? "order ok" : "ORDER WRONG");
-    }
-}
-
 IRHICommandList* VulkanDevice::createCommandList() {
     auto list = std::make_unique<VkCommandList>(this, false);
     if (!list->initCommandBuffers(_frames.slotCount())) {
@@ -549,84 +490,6 @@ void VulkanDevice::destroyCommandList(IRHICommandList* list) {
     ENGINE_LOG_WARN_ONCE("[VK] destroyCommandList: unknown list (ignored)");
 }
 
-// RHI_TEX_CHURN=<N>：验证纹理槽位复用——循环创建/销毁 N 次，槽位数不增长。
-// 用不带初始数据的纹理：不触发延迟上传，销毁是安全的；槽位复用本身与后端无关。
-void VulkanDevice::textureSlotChurnTest() {
-    static const char* env = nullptr;
-    static uint32_t left = env ? static_cast<uint32_t>(std::atoi(env)) : 0;
-    static size_t before = 0;
-    static bool started = false;
-    if (left == 0) return;
-    if (!started) {
-        if (_frameCount < 5) return;   // 等场景把自带纹理建完再取基线
-        // 预热一次：让空闲链表里先有一个可复用槽，基线才稳定
-        TextureDesc wd;
-        wd.width = 1; wd.height = 1; wd.usage = TEX_SAMPLED;
-        TextureHandle warm = createTexture(wd);
-        if (warm.valid()) destroyTexture(warm);
-        started = true;
-        before = _textures.size();
-    }
-
-    // 每帧 100 个：销毁走延迟队列，必须跨帧 flush，否则一帧内堆到设备
-    // 采样器上限（maxSamplerAllocationCount，常见 4000）之前就报错。
-    const uint32_t batch = left < 100 ? left : 100;
-    for (uint32_t i = 0; i < batch; ++i) {
-        TextureDesc d;
-        d.width  = 1;
-        d.height = 1;
-        d.usage  = TEX_SAMPLED;   // 无 initialData：不触发上传
-        TextureHandle h = createTexture(d);
-        if (!h.valid()) break;
-        destroyTexture(h);
-    }
-    left -= batch;
-    if (left == 0) {
-        ENGINE_LOG_INFO("[VK][churn] texture slots: before=%zu after=%zu (slots stable=%s)",
-                        before, _textures.size(),
-                        _textures.size() == before ? "yes" : "NO");
-    }
-}
-
-// RHI_CMDLIST_CHURN=<N>：验证"创建→录制→销毁"不会累积。
-// 第一帧跑 N 轮，之后报告附加列表数量（应为 0），退出时看分配器 live。
-void VulkanDevice::commandListChurnTest() {
-    static const char* env = nullptr;
-    static const uint32_t rounds = env ? static_cast<uint32_t>(std::atoi(env)) : 0;
-    if (rounds == 0 || _churnDone) return;
-    _churnDone = true;
-
-    // 压测用的落点缓冲（避免 fill 到未初始化的句柄）
-    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bci.size        = sizeof(uint32_t);
-    bci.usage       = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    VkBuffer scratch = VK_NULL_HANDLE;
-    VkMemAlloc mem;
-    if (vkCreateBuffer(_device, &bci, nullptr, &scratch) != VK_SUCCESS) return;
-    VkMemoryRequirements req;
-    vkGetBufferMemoryRequirements(_device, scratch, &req);
-    mem = _memAlloc.alloc(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
-                              | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    VK_CHECK(vkBindBufferMemory(_device, scratch, mem.memory, mem.offset));
-
-    for (uint32_t i = 0; i < rounds; ++i) {
-        IRHICommandList* l = createCommandList();
-        if (!l || l == commandList()) break;   // 后退路径：拿不到独立列表
-        auto* vkl = static_cast<VkCommandList*>(l);
-        vkl->beginFrameSlot(_frames.index());
-        vkCmdFillBuffer(vkl->commandBuffer(), scratch, 0, sizeof(uint32_t), i);
-        destroyCommandList(l);
-    }
-    ENGINE_LOG_INFO("[VK][churn] command list rounds=%u, live extra lists=%zu",
-                    rounds, _extraLists.size());
-
-    // 落点缓冲本身不急着销毁：走延迟队列，避免和压测里未提交的命令抢生命周期
-    _delQueue.push(_frameCount + detail::DeletionQueue::kLagFrames, [this, scratch, mem] {
-        vkDestroyBuffer(_device, scratch, nullptr);
-        _memAlloc.free(mem);
-    });
-}
 
 // V3-3：管线创建/缓存交给 VkPipelines；设备只保留句柄表
 PipelineHandle VulkanDevice::createPipeline(const GraphicsPipelineDesc& desc) {

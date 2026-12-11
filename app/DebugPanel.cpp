@@ -28,7 +28,7 @@ void DebugPanel::draw(RenderSettings& settings, const rhi::IRHIDevice* device) {
 
     // ---- 渲染 ----
     if (ImGui::BeginMenu("渲染")) {
-        // 开发验证设施走环境变量（RHI_SMOKE / RHI_TEXQUAD），面板不再展示
+        // 开发验证设施走 --xxx 命令行参数，面板不再展示
         static bool animDemo = false;
         if (ImGui::MenuItem("骨骼动画角色", nullptr, &animDemo)) {
             SceneDemo::setAnimatedDemo(animDemo);   // E6：UI 开关加载/隐藏 cesiumman

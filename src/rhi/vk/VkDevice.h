@@ -273,20 +273,6 @@ private:
     std::vector<std::unique_ptr<VkCommandList>> _extraLists;   // V3-6 附加列表
     std::vector<std::unique_ptr<VkCommandList>> _secondaryLists;   // 多线程录制 secondary 列表
 
-    // V3-6 自检（RHI_VK_MULTILIST=1）：附加列表写 0xAAAA、主列表写 0xBBBB，
-    // 回读应为 0xBBBB（证明"附加列表先、主列表后"的提交顺序生效）
-    bool           _mlTest   = false;
-    VkBuffer       _mlBuf    = VK_NULL_HANDLE;
-    VkMemAlloc     _mlMem;
-    void*          _mlMapped = nullptr;
-    VkCommandList* _mlList   = nullptr;
-    uint32_t       _mlFrames = 0;
-    int            _mlMode   = 0;   // 1=单线程录制  2=工作线程并发录制
-    std::thread    _mlWorker;
-    bool           _churnDone = false;
-    void multListSelfTest();
-    void commandListChurnTest();   // RHI_CMDLIST_CHURN=<N>：创建/录制/销毁压测
-    void textureSlotChurnTest();    // RHI_TEX_CHURN=<N>：纹理创建/销毁，验证槽位复用
     std::string _adapterName;
 };
 

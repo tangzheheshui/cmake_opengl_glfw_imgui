@@ -24,7 +24,7 @@
 
 namespace {
 
-// 帧性能统计（RHI_FRAME_STATS=1）：细分「剔除+排序」vs「录制」，定位 CPU 瓶颈。
+// 帧性能统计（settings.frameStats）：细分「剔除+排序」vs「录制」，定位 CPU 瓶颈。
 struct FrameStats {
     bool   on = false;
     double cullMs = 0, recordMs = 0;
@@ -72,7 +72,7 @@ void ScenePass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
     }
 }
 
-// ---- 多视口：RHI_VIEWPORTS=2 左右 / 4 四分，逐 tile 重绘 ----
+// ---- 多视口：settings.viewportCount 2 左右 / 4 四分，逐 tile 重绘 ----
 void ScenePass::drawSceneViews(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, Scene* scene,
                                RenderSettings* settings, const std::shared_ptr<Camera>& cam,
                                const rhi::RenderPassDesc& rpClear, const rhi::RenderPassDesc& rpLoad) {

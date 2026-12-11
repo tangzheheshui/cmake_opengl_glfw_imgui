@@ -46,13 +46,8 @@ void VkPipelines::init(VkDevice device, const VkCaps* caps, std::string shaderRo
 }
 
 void VkPipelines::loadCache() {
-    const char* env = nullptr;
-    if (env && std::strcmp(env, "0") == 0) {
-        ENGINE_LOG_INFO("[VK] pipeline cache disabled (RHI_VK_PIPELINE_CACHE=0)");
-        return;
-    }
-    _cachePath = (env && *env) ? std::string(env)
-                                       : _shaderRoot + "pipeline_cache.bin";
+    // 管线缓存固定写到 shaders_vk/pipeline_cache.bin
+    _cachePath = _shaderRoot + "pipeline_cache.bin";
 
     std::vector<char> initial;
     {

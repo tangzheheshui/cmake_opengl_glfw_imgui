@@ -3,7 +3,7 @@
 //
 //  约定：引擎接口中的路径 std::string 一律按 UTF-8 解释
 //  （RenderSystem::init / preloadTextures / Model::LoadFile /
-//   FontManager::LoadFont / RHI shaderRootPath / RHI_VK_PIPELINE_CACHE）。
+//   FontManager::LoadFont / shaderRootPath / pipeline_cache.bin）。
 //
 //  Windows 的 char 串是 ANSI 代码页（中文系统为 936），std::filesystem::path
 //  构造、CRT fopen 都按 ACP 解释——中文安装路径只要编码链路有一处不一致

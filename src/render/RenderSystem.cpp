@@ -75,7 +75,7 @@ bool RenderSystem::init(const InitDesc& desc, std::string* outError) {
     mCurScene->init();
 
     // C1b：设备由宿主创建并传入（DeviceDesc 契约，见 app/main.cpp）；
-    // 引擎不读 RHI_BACKEND、不持有窗口
+    // 引擎不读后端选择、不持有窗口
     m_scenePass.setShadowPass(&m_shadowPass);
     m_pickPass.setSizes(m_frameW, m_frameH, m_windowW, m_windowH);   // RHI_CHURN=<N> 时执行（验证设施）
     return true;
@@ -119,7 +119,7 @@ void RenderSystem::renderFrame() {
     m_rhiDevice->endFrame();
     m_rhiDevice->present();   // GL: 宿主 swapBuffers 回调 / VK: vkQueuePresentKHR
 
-    // E3：剔除统计（每 120 帧一次，低频观测；RHI_CULL_STATS=1 才输出）
+    // E3：剔除统计（每 120 帧一次，低频观测；settings.cullStats 才输出）
     {
         static int s_cullLogFrame = 0;
         if (mCurScene && m_settings.cullStats && ++s_cullLogFrame % 120 == 0) {

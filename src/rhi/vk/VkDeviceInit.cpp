@@ -110,12 +110,6 @@ VulkanDevice::~VulkanDevice() {
     _delQueue.flushAll();
     destroySwapchainObjects();
     _frames.shutdown();
-    if (_mlWorker.joinable()) _mlWorker.join();
-    if (_mlBuf) {
-        vkDestroyBuffer(_device, _mlBuf, nullptr);
-        _memAlloc.free(_mlMem);
-        _mlBuf = VK_NULL_HANDLE;
-    }
     _extraLists.clear();       // 附加列表释放自己的命令缓冲
     _commandList.reset();
     if (_commandPool)       vkDestroyCommandPool(_device, _commandPool, nullptr);
@@ -194,18 +188,13 @@ void VulkanDevice::createInstance() {
     app.pApplicationName = "my_app";
     app.apiVersion       = VK_API_VERSION_1_0;   // 最低版本请求，规避 loader/MVK 版本协商问题
 
-    // A1: 验证层开关（RHI_VK_VALIDATION=1 强制开 / =0 强制关；Debug 构建默认开；
-    // DeviceDesc::enableValidation=false 关闭——环境变量可覆盖宿主设置）
-    const char* venv = nullptr;
+    // A1: 验证层开关：Debug 构建默认开启，DeviceDesc::enableValidation 可显式关闭
     bool wantValidation = _desc.enableValidation;
-    if (venv) {
-        wantValidation = (std::strcmp(venv, "0") != 0);
-    }
 #ifndef NDEBUG
-    else if (!_desc.enableValidation) {
+    if (!_desc.enableValidation) {
         wantValidation = false;   // 宿主显式关闭
     } else {
-        wantValidation = true;   // Debug 构建默认开启
+        wantValidation = true;    // Debug 构建默认开启
     }
 #endif
     _validationEnabled = false;

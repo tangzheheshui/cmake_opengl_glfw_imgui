@@ -59,15 +59,15 @@ struct RenderSettings {
     uint16_t hoverId           = 0;
     float    hoverStrength     = 0.18f;
 
-    // ---- 渲染开关（面板控制，替代环境变量）----
-    uint32_t viewportCount = 1;    // 多视口 1/2/4（原 RHI_VIEWPORTS）
-    int      mtThreads     = 0;    // 多线程录制线程数（原 RHI_MT；0=关）
-    bool     frameStats    = false; // 帧统计（原 RHI_FRAME_STATS）
-    bool     cullStats     = false; // 剔除统计（原 RHI_CULL_STATS）
-    bool     mtStats       = false; // 多线程计时（原 RHI_MT_STATS）
-    bool     emptyScene    = false; // 空场景调试（原 RHI_EMPTY）
-    bool     pickTest      = false; // 拾取自检（原 RHI_PICK_TEST）
-    bool     alphaDemo     = false; // 透明排序调试（原 RHI_ALPHA_DEMO）
+    // ---- 渲染开关（面板控制）----
+    uint32_t viewportCount = 1;    // 多视口 1/2/4
+    int      mtThreads     = 0;    // 多线程录制线程数（0=关）
+    bool     frameStats    = false; // 帧统计开关
+    bool     cullStats     = false; // 剔除统计
+    bool     mtStats       = false; // 多线程计时开关
+    bool     emptyScene    = false; // 空场景调试
+    bool     pickTest      = false; // 拾取自检
+    bool     alphaDemo     = false; // 透明排序调试
 
     // ---- 全局 ----
     bool vsync          = true;

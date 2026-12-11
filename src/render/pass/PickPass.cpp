@@ -86,7 +86,7 @@ void PickPass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
     static int  selfTestFrame = 0;
     if (!device || !cmd) return;
 
-    // RHI_PICK_TEST：第 40 帧自动在屏幕中心拾取一次（场景稳定后）
+    // settings.pickTest：第 40 帧自动在屏幕中心拾取一次（场景稳定后）
     if (selfTest && !m_pickReq.pending && !m_pickReq.rendered && ++selfTestFrame == 40) {
         requestPick(m_windowW / 2.0, m_windowH * 0.55);   // 鸭子群中心附近
     }
@@ -140,7 +140,7 @@ void PickPass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
     if (!m_pickReq.rendered) return;
     m_pickReq.rendered = false;
 
-    // RHI_PICK_TEST：全图扫描验证 渲染→回读→解码 全链路
+    // settings.pickTest：全图扫描验证 渲染→回读→解码 全链路
     if (selfTest) {
         auto colorTex = device->renderTargetColorTexture(m_pickRT);
         const auto fb = device->framebufferSize();

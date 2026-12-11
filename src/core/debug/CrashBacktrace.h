@@ -3,7 +3,7 @@
 //
 //  背景：MoltenVK 内部 MVKAssert 静默 abort（无日志）时，崩溃报告的符号化
 //  经常缺失中间帧；进程内 backtrace 是最快的定位手段。
-//  用法：RHI_DEBUG_LOG=1 时 app 在启动时安装（RHI_DEBUG_LOG 同时关闭 stdout
+//  用法：--debug-log 时 app 在启动时安装（--debug-log 同时关闭 stdout
 //  缓冲，保证 abort 前的日志不丢）。
 //
 #ifndef ENGINE_DEBUG_CRASH_BACKTRACE_H

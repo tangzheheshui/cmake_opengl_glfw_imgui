@@ -85,7 +85,7 @@ bool VkSwapchain::create(VkPhysicalDevice pd, VkDevice device, VkSurfaceKHR surf
     sci.imageColorSpace  = _colorSpace;
     sci.imageExtent      = _extent;
     sci.imageArrayLayers = 1;
-    // TRANSFER_SRC 供 RHI_PROBE 回读验证
+    // TRANSFER_SRC 供 --dump-frame 回读验证
     sci.imageUsage       = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     sci.preTransform     = caps.currentTransform;

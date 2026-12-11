@@ -49,19 +49,19 @@ const char* argValue(int argc, char** argv, const char* name) {
 } // namespace
 
 int main(int argc, char** argv) {
-    // RHI_DEBUG_LOG=1：stdout 无缓冲 + SIGABRT/SIGSEGV backtrace（崩溃定位手段）
+    // --debug-log：stdout 无缓冲 + SIGABRT/SIGSEGV backtrace（崩溃定位手段）
     if (argValue(argc, argv, "debug-log")) {
         std::setvbuf(stdout, nullptr, _IONBF, 0);
         engine::debug::installCrashBacktrace();
     }
 
-    // ---- 后端选择（宿主职责；引擎不读环境变量）----
-    // 后端选择优先级：环境变量 RHI_BACKEND > backend.cfg（界面写入）> 默认 OpenGL
+    // ---- 后端选择（宿主职责）----
+    // 优先级：命令行 --backend > backend.cfg（界面写入）> 默认 OpenGL
     bool useVulkan = false;
-    const char* envBackend = argValue(argc, argv, "backend");
-    if (envBackend) {
-        useVulkan = (std::strcmp(envBackend, "vulkan") == 0
-                     || std::strcmp(envBackend, "VULKAN") == 0);
+    const char* backendArg = argValue(argc, argv, "backend");
+    if (backendArg) {
+        useVulkan = (std::strcmp(backendArg, "vulkan") == 0
+                     || std::strcmp(backendArg, "VULKAN") == 0);
     } else {
         std::ifstream cfg("backend.cfg");
         std::string pref;
@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
     }
 #if !ENGINE_HAS_VULKAN
     if (useVulkan) {
-        std::printf("[UI] RHI_BACKEND=vulkan but this build has no Vulkan support; "
+        std::printf("[UI] --backend=vulkan but this build has no Vulkan support; "
                     "falling back to OpenGL\n");
         useVulkan = false;
     }
@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
     // ---- 主循环：UI 帧 → renderFrame（内部 overlay 合成 + present）→ 事件 ----
     long exitAfterFrames = -1;
     if (const char* e = argValue(argc, argv, "exit-after")) exitAfterFrames = std::atol(e);
-    // RHI_RESIZE_AT=<帧>：指定帧改变窗口尺寸（swapchain 重建回归）
+    // --resize-at=<帧>：指定帧改变窗口尺寸（swapchain 重建回归）
     long resizeAtFrame = -1;
     if (const char* e = argValue(argc, argv, "resize-at")) resizeAtFrame = std::atol(e);
     long frameIndex = 0;
