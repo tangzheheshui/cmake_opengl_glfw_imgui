@@ -124,6 +124,9 @@ void build(int argc, char** argv, const std::string& rootPath) {
     const auto texPath = engine::fs::pathFromUtf8(rootPath) / "res" / "textures";
 
     // 骨骼动画（--anim-demo）：加载 cesiumman.glb（人形机器人）
+    if (argValue(argc, argv, "anim-static")) {
+        RenderSystem::getInstance().settings().animationEnabled = false;   // 静态 bind pose 调试
+    }
     if (argValue(argc, argv, "anim-demo")) {
         auto m = std::make_shared<Model>();
         m->LoadFile(engine::fs::utf8FromPath(

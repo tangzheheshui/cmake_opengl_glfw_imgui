@@ -33,6 +33,7 @@ void DebugPanel::draw(RenderSettings& settings, const rhi::IRHIDevice* device) {
         if (ImGui::MenuItem("骨骼动画角色", nullptr, &animDemo)) {
             SceneDemo::setAnimatedDemo(animDemo);   // E6：UI 开关加载/隐藏 cesiumman
         }
+        ImGui::MenuItem("播放动画", nullptr, &settings.animationEnabled);   // 关=静态 bind pose
         ImGui::Separator();
         ImGui::MenuItem("阴影 Pass", nullptr, &settings.drawShadowPass);
         ImGui::MenuItem("天空盒 Pass", nullptr, &settings.drawSkyPass);

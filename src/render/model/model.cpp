@@ -224,13 +224,7 @@ void Model::processAnimation(const aiScene* scene) {
                 key.qua = AssimpGLMHelpers::GetGLMQuat(channel->mRotationKeys[indexPos].mValue);
                 nodeAni.rotations.push_back(key);
             }
-            for (int indexScale = 0; indexScale < channel->mNumScalingKeys; indexScale++) {
-                KeyScale key;
-                key.timeStamp = channel->mScalingKeys[indexScale].mTime;
-                key.scale = AssimpGLMHelpers::GetGLMVec(channel->mScalingKeys[indexScale].mValue);
-                nodeAni.scales.push_back(key);
-            }
-            
+
             animation.nodeAnims.push_back(nodeAni);
         }
         // 目前只取一个动�?
@@ -616,6 +610,7 @@ void Model::updateNode(Node* node, Node* nodeParent) {
 }
 
 void Model::update() {
+    if (!RenderSystem::getInstance().settings().animationEnabled) return;   // 静态模型调试
     if (!m_model_data.mapBoneInfo.empty()) {
         if (!m_FinalBoneMatrices) {
             m_FinalBoneMatrices = std::make_shared<std::vector<glm::mat4>>();
