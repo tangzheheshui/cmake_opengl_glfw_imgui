@@ -107,11 +107,12 @@ private:
     void processAnimation(const aiScene* scene);
     std::vector<Texture> loadMaterialTextures(aiMaterial *mat, aiTextureType type, std::string typeName);
     void genMesh();
-    void updateNode(Node* node, Node* nodeParent);
+    void updateNode(Node* node, Node* nodeParent, bool useAnim);
 private:
     std::vector<Matrix> m_vec_modelMat;
     std::map<std::string, Texture> m_map_tempTexture;
     std::filesystem::path m_filepath;
+    std::string m_srcFile;   // 模型文件完整路径（UTF-8），内嵌纹理缓存 key 用
     std::vector<std::shared_ptr<Mesh>> m_mesh;
     ModelData m_model_data;
     std::shared_ptr<std::vector<glm::mat4>> m_FinalBoneMatrices;

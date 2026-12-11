@@ -20,6 +20,7 @@
 #include <mutex>
 #include <thread>
 #include "core/math/math.h"
+#include "stb_image.h"   // 解码内嵌压缩纹理（实现见 image.cpp 的 STB_IMAGE_IMPLEMENTATION）
 
 // 合批前置：同文件模型解析缓存——Assimp 解析（CPU 最重的一段）每路径一次；
 // 命中后 MeshData/材质/节点全部浅共享（shared_ptr），Mesh/MeshPass 对象仍
@@ -158,6 +159,7 @@ void Model::prefetchAsync(const std::string &path) {
 void Model::loadFileInternal(const std::string &path) {
     // 材质纹理的相对路径基于模型文件目录（纯路径运算，后台线程安全）
     m_filepath = engine::fs::pathFromUtf8(path).parent_path();
+    m_srcFile = path;   // 完整路径（内嵌纹理全局缓存 key 的唯一前缀）
     Assimp::Importer importer;
     importer.SetIOHandler(new engine::Utf8IOSystem());
     const aiScene* scene = importer.ReadFile(path, aiProcess_Triangulate | aiProcess_FlipUVs);
@@ -185,13 +187,41 @@ void Model::processTexture(const aiScene* scene) {
         if (!texture) {
             continue;
         }
-        //image_data.name = texture->mFilename.C_Str();
-        auto name = std::string("*") + std::to_string(i);
-        //std::cout << "model data, image name = " << name << std::endl;
-        unsigned char* buf = (unsigned char*)texture->pcData;
-        auto pData = std::make_shared<std::vector<unsigned char>>();
-        pData->assign(buf, buf + texture->mWidth);
-        m_model_data.map_image[name] = pData;
+        const auto name = std::string("*") + std::to_string(i);
+        Texture tex;
+        tex.name = name;
+
+        if (texture->mHeight == 0) {
+            // glTF/glb 内嵌纹理通常是压缩字节：mWidth=字节数，achFormatHint=jpg/png。
+            // 之前只存了原始压缩字节且宽高=0，RHI 上传被跳过，模型就复用别的纹理单元
+            // （cesiumman 贴成鸭子的图）。这里解码成 RGBA8 并补全 width/height/format。
+            const unsigned char* buf = reinterpret_cast<const unsigned char*>(texture->pcData);
+            int w = 0, h = 0, ch = 0;
+            unsigned char* decoded = stbi_load_from_memory(
+                buf, static_cast<int>(texture->mWidth), &w, &h, &ch, 4);
+            if (decoded) {
+                tex.width = w;
+                tex.height = h;
+                tex.format = 4;   // 强制 RGBA8
+                auto pData = std::make_shared<std::vector<unsigned char>>();
+                pData->assign(decoded, decoded + static_cast<size_t>(w) * h * 4);
+                tex.data = std::move(pData);
+                stbi_image_free(decoded);
+            } else {
+                ENGINE_LOG_WARN("[Model] 内嵌纹理解码失败 %s (%s)", name.c_str(),
+                                texture->achFormatHint);
+            }
+        } else {
+            // 未压缩内嵌像素（罕见）：mWidth/mHeight 是像素尺寸
+            tex.width = static_cast<int>(texture->mWidth);
+            tex.height = static_cast<int>(texture->mHeight);
+            tex.format = 4;
+            const unsigned char* buf = reinterpret_cast<const unsigned char*>(texture->pcData);
+            auto pData = std::make_shared<std::vector<unsigned char>>();
+            pData->assign(buf, buf + static_cast<size_t>(tex.width) * tex.height * 4);
+            tex.data = std::move(pData);
+        }
+        m_model_data.map_image[name] = tex;
     }
 }
 
@@ -323,7 +353,8 @@ void Model::processBoneWeightForVertices(aiMesh *mesh, std::shared_ptr<MeshData>
     if (!mesh) {
         return;
     }
-    
+    (void)scene;   // offset 直接用 mOffsetMatrix，不再沿 aiNode 父链自算
+
     meshData->boneIDs.resize(meshData->positions.size(), glm::vec4(-1));
     meshData->weights.resize(meshData->positions.size());
     
@@ -335,34 +366,13 @@ void Model::processBoneWeightForVertices(aiMesh *mesh, std::shared_ptr<MeshData>
         {
             BoneInfo newBoneInfo;
             newBoneInfo.index = m_BoneCounter;
-            // E6：offset = inverse(骨骼 bind 全局变换)——沿 aiBone::mNode 父链自算，
-            // assimp 对部分 FBX（Blender 导出）给的 mOffsetMatrix 与节点链空间不一致；
-            // 拿不到节点时退回 mOffsetMatrix
-            glm::mat4 offset;
+            // offset = 文件的 inverse bind（bone->mOffsetMatrix）。这是蒙皮的标准
+            // 逆绑定矩阵：glTF 里它相对 mesh 节点定义，内含 Z-up→Y-up 的轴置换
+            // （cesiumman 的 Z_UP/Armature 两个根节点旋转 = P，烘焙在逆绑定里）。
+            // 之前沿 aiNode 父链自算 inverse(world) 会丢掉这个 P，导致蒙皮后
+            // 模型躺倒、动画完全变形。直接用 mOffsetMatrix 才对。
             aiBone* bone = mesh->mBones[boneIndex];
-            aiNode* boneNode = nullptr;
-            if (scene && scene->mRootNode) {
-                // E6：按名字在 aiNode 树里找骨骼节点（assimp FBX 不填 aiBone::mNode）
-                struct Finder {
-                    static aiNode* find(aiNode* n, const std::string& name) {
-                        if (name == n->mName.C_Str()) return n;
-                        for (unsigned i = 0; i < n->mNumChildren; ++i) {
-                            if (aiNode* r = find(n->mChildren[i], name)) return r;
-                        }
-                        return nullptr;
-                    }
-                };
-                boneNode = Finder::find(scene->mRootNode, boneName);
-            }
-            if (boneNode) {
-                aiMatrix4x4 g = boneNode->mTransformation;
-                for (aiNode* p = boneNode->mParent; p; p = p->mParent) {
-                    g = p->mTransformation * g;
-                }
-                offset = AssimpGLMHelpers::ConvertMatrixToGLMFormat(g.Inverse());
-            } else {
-                offset = AssimpGLMHelpers::ConvertMatrixToGLMFormat(bone->mOffsetMatrix);
-            }
+            glm::mat4 offset = AssimpGLMHelpers::ConvertMatrixToGLMFormat(bone->mOffsetMatrix);
             newBoneInfo.offset = offset;
             m_model_data.mapBoneInfo[boneName] = newBoneInfo;
             boneID = m_BoneCounter;
@@ -494,9 +504,15 @@ std::vector<Texture> Model::loadMaterialTextures(aiMaterial *mat, aiTextureType 
         
         //std::cout << "model materail tex name = " << filename << ", typeName = " << texture.name << std::endl;
         auto iter = m_model_data.map_image.find(filename);
-        if (iter != m_model_data.map_image.end()) { 
-            // 从内存中获取
-            texture.data = iter->second;
+        if (iter != m_model_data.map_image.end()) {
+            // 从内存中获取（已解码的 RGBA + 尺寸）
+            texture.data   = iter->second.data;
+            texture.width  = iter->second.width;
+            texture.height = iter->second.height;
+            texture.format = iter->second.format;
+            // 全局纹理缓存按 filepath 共享；内嵌纹理没有真实路径，
+            // 用「模型文件路径::embedded::*序号」当唯一 key，避免不同模型的内嵌纹理撞车
+            texture.filepath = m_srcFile + "::embedded::" + filename;
         }
         else {
             size_t pos = filename.find_last_of('\\');
@@ -577,47 +593,48 @@ bool Model::drawPick(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline
     return true;
 }
 
-void Model::updateNode(Node* node, Node* nodeParent) {
+void Model::updateNode(Node* node, Node* nodeParent, bool useAnim) {
     if (!node) {
         return;
     }
-    
+
     // E6 修复：子节点合成「自己的」局部变换（旧实现取 nodeParent->transformation，
     // 层级错乱把蒙皮顶点推出数百单位外）；根节点取自身变换（动画通道覆盖）。
+    // useAnim=false（静态 bind pose）时忽略动画通道，全部用节点 rest 变换，
+    // 保证 Z_UP 根节点的旋转等层级变换仍被烘焙进骨骼矩阵（否则模型会躺倒）。
+    const NodeAnim* nodeAni = useAnim ? m_model_data.animation.findNodeAnim(node->name) : nullptr;
     if (!nodeParent) {
-        auto rootAni = m_model_data.animation.findNodeAnim(node->name);
-        node->matCur = rootAni ? rootAni->getMat4AtTick(m_animTicks) : node->transformation;
+        node->matCur = nodeAni ? nodeAni->getMat4AtTick(m_animTicks) : node->transformation;
     } else {
-        auto nodeAni = m_model_data.animation.findNodeAnim(node->name);
-        if (nodeAni) {
-            node->matCur = nodeParent->matCur * nodeAni->getMat4AtTick(m_animTicks);
-        } else {
-            node->matCur = nodeParent->matCur * node->transformation;
-        }
+        node->matCur = nodeParent->matCur
+                     * (nodeAni ? nodeAni->getMat4AtTick(m_animTicks) : node->transformation);
     }
-    
+
     auto iter = m_model_data.mapBoneInfo.find(node->name);
     if (iter != m_model_data.mapBoneInfo.end()) {
         int indexBone = iter->second.index;
         glm::mat4 offset = iter->second.offset;
         m_FinalBoneMatrices->at(indexBone) = node->matCur * offset;
     }
-    
+
     // printf("checkNode, nodeName = %s\n", node->name.c_str());
-    
+
     for (int i = 0; i < node->child.size(); i++) {
-        updateNode(node->child.at(i).get(), node);
+        updateNode(node->child.at(i).get(), node, useAnim);
     }
 }
 
 void Model::update() {
-    if (!RenderSystem::getInstance().settings().animationEnabled) return;   // 静态模型调试
-    if (!m_model_data.mapBoneInfo.empty()) {
-        if (!m_FinalBoneMatrices) {
-            m_FinalBoneMatrices = std::make_shared<std::vector<glm::mat4>>();
-            m_FinalBoneMatrices->resize(100, glm::mat4(1.0));
-        }
-        
+    if (m_model_data.mapBoneInfo.empty()) {
+        return;
+    }
+    if (!m_FinalBoneMatrices) {
+        m_FinalBoneMatrices = std::make_shared<std::vector<glm::mat4>>();
+        m_FinalBoneMatrices->resize(100, glm::mat4(1.0));
+    }
+
+    const bool useAnim = RenderSystem::getInstance().settings().animationEnabled;
+    if (useAnim) {
         // E6：真实时间轴——elapsed 秒 × ticksPerSecond，按动画时长取模循环。
         // （旧实现固定 5 秒循环 × 帧序号取关键帧，播放速度与时长无关）
         const double tps = m_model_data.animation.ticksPerSecond > 0
@@ -627,7 +644,13 @@ void Model::update() {
         m_animTicks = m_model_data.animation.duration > 0
                           ? std::fmod(elapsed * tps, m_model_data.animation.duration)
                           : 0.0;
-        updateNode(m_model_data.nodes.front().get(), nullptr);
+    } else {
+        m_animTicks = 0.0;   // 静态 bind pose
+    }
+    updateNode(m_model_data.nodes.front().get(), nullptr, useAnim);
+    // 骨骼矩阵算完立刻挂到各 MeshPass，让本帧阴影/拾取（先于主绘制）也能用到
+    for (auto& mesh : m_mesh) {
+        mesh->setBoneMat(m_FinalBoneMatrices);
     }
 }
 

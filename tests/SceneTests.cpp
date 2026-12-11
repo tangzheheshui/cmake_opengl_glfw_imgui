@@ -127,6 +127,9 @@ void build(int argc, char** argv, const std::string& rootPath) {
     if (argValue(argc, argv, "anim-static")) {
         RenderSystem::getInstance().settings().animationEnabled = false;   // 静态 bind pose 调试
     }
+    if (argValue(argc, argv, "anim")) {
+        RenderSystem::getInstance().settings().animationEnabled = true;    // --anim：播放动画
+    }
     if (argValue(argc, argv, "anim-demo")) {
         auto m = std::make_shared<Model>();
         m->LoadFile(engine::fs::utf8FromPath(

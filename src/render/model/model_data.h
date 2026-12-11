@@ -146,7 +146,7 @@ struct BoneInfo {
 
 struct ModelData {
     std::vector<std::shared_ptr<MeshData>> meshs; // 必须�?
-    std::map<std::string, ImageBuffer> map_image;
+    std::map<std::string, Texture> map_image;   // 内嵌纹理：key=*序号，值=已解码 RGBA+尺寸
     std::vector<std::shared_ptr<Material>> materials;
     std::vector<std::shared_ptr<Node>> nodes; // 第一个就是根节点
     Animation animation;
