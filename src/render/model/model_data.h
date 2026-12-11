@@ -62,11 +62,12 @@ struct NodeAnim {
     std::string name;
     std::vector<KeyPosition> positions;
     std::vector<KeyRotation> rotations;
+    std::vector<KeyScale> scales;
 
     // E6 修正：按「动画时间轴刻度」插值（旧实现按 ratio 乘序号取关键帧，
     // 播放速度与动画时长无关、帧间无插值）。tick = 动画时钟（ticksPerSecond 单位）。
     glm::mat4 getMat4AtTick(double tick) const {
-        return getPositionAtTick(tick) * getRotationAtTick(tick);
+        return getPositionAtTick(tick) * getRotationAtTick(tick) * getScaleAtTick(tick);
     }
 
     glm::mat4 getPositionAtTick(double tick) const {
@@ -103,6 +104,24 @@ struct NodeAnim {
             }
         }
         return glm::toMat4(glm::normalize(rotations.back().qua));
+    }
+
+    glm::mat4 getScaleAtTick(double tick) const {
+        if (scales.empty()) return glm::mat4(1.0f);
+        if (tick <= scales.front().timeStamp)
+            return glm::scale(glm::mat4(1.0f), scales.front().scale);
+        if (tick >= scales.back().timeStamp)
+            return glm::scale(glm::mat4(1.0f), scales.back().scale);
+        for (size_t i = 0; i + 1 < scales.size(); ++i) {
+            if (tick >= scales[i].timeStamp && tick <= scales[i + 1].timeStamp) {
+                const float span = scales[i + 1].timeStamp - scales[i].timeStamp;
+                const float f = (span > 1e-6f)
+                    ? static_cast<float>((tick - scales[i].timeStamp) / span) : 0.0f;
+                return glm::scale(glm::mat4(1.0f),
+                                  glm::mix(scales[i].scale, scales[i + 1].scale, f));
+            }
+        }
+        return glm::scale(glm::mat4(1.0f), scales.back().scale);
     }
 };
 

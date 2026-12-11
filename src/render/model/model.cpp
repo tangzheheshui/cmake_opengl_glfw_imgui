@@ -224,6 +224,12 @@ void Model::processAnimation(const aiScene* scene) {
                 key.qua = AssimpGLMHelpers::GetGLMQuat(channel->mRotationKeys[indexPos].mValue);
                 nodeAni.rotations.push_back(key);
             }
+            for (int indexScale = 0; indexScale < channel->mNumScalingKeys; indexScale++) {
+                KeyScale key;
+                key.timeStamp = channel->mScalingKeys[indexScale].mTime;
+                key.scale = AssimpGLMHelpers::GetGLMVec(channel->mScalingKeys[indexScale].mValue);
+                nodeAni.scales.push_back(key);
+            }
             
             animation.nodeAnims.push_back(nodeAni);
         }
