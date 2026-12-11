@@ -71,7 +71,7 @@ struct RenderSettings {
 
     // ---- 全局 ----
     bool vsync          = true;
-    bool animationEnabled = true;   // 骨骼动画播放开关（关=静态 bind pose 调试）
+    bool animationEnabled = false;  // 骨骼动画播放开关（关=静态 bind pose）
     // 注：UI 相关状态（如 ImGui Demo 窗口开关）不属于引擎设置，由 app 层面板自持
 
     // TODO 下一阶段接入（业务层）：

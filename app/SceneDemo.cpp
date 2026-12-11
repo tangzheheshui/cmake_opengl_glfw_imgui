@@ -102,6 +102,9 @@ void buildScene(const std::string& rootPath, bool useVulkan) {
     auto objText = std::make_shared<CText>(std::weak_ptr<FontManager>(fontMng));
     objText->SetText("test");
     pScene->AddObj(objText);
+
+    // 默认加载骨骼动画角色（cesiumman），静态 bind pose 显示（animationEnabled=false）
+    setAnimatedDemo(true);
 }
 
 void SceneDemo::setAnimatedDemo(bool visible) {
