@@ -36,6 +36,17 @@ void DebugPanel::draw(RenderSettings& settings, const rhi::IRHIDevice* device) {
         ImGui::Separator();
         ImGui::MenuItem("阴影 Pass", nullptr, &settings.drawShadowPass);
         ImGui::MenuItem("天空盒 Pass", nullptr, &settings.drawSkyPass);
+        ImGui::Separator();
+        {
+            int vp = (settings.viewportCount == 4) ? 2 : (settings.viewportCount == 2 ? 1 : 0);
+            if (ImGui::Combo("多视口", &vp, "单视图\0左右 2 分屏\0四分屏\0")) {
+                settings.viewportCount = (vp == 2) ? 4 : (vp == 1 ? 2 : 1);
+            }
+            int mt = settings.mtThreads;
+            ImGui::SliderInt("多线程录制线程", &mt, 0, 8);
+            settings.mtThreads = mt;
+            ImGui::TextDisabled("多线程需不透明对象 >64 且 Vulkan 后端");
+        }
         ImGui::EndMenu();
     }
 
@@ -70,6 +81,21 @@ void DebugPanel::draw(RenderSettings& settings, const rhi::IRHIDevice* device) {
             if (ImGui::MenuItem("取消选中")) settings.selectedId = 0;
         }
         ImGui::MenuItem("悬停提示", nullptr, &settings.hoverEnabled);
+        ImGui::EndMenu();
+    }
+
+    // ---- 调试 / 验证 ----
+    if (ImGui::BeginMenu("调试")) {
+        ImGui::MenuItem("帧统计", nullptr, &settings.frameStats);
+        ImGui::MenuItem("剔除统计", nullptr, &settings.cullStats);
+        ImGui::MenuItem("多线程计时", nullptr, &settings.mtStats);
+        ImGui::Separator();
+        ImGui::MenuItem("空场景", nullptr, &settings.emptyScene);
+        ImGui::MenuItem("透明排序调试", nullptr, &settings.alphaDemo);
+        ImGui::MenuItem("拾取自检", nullptr, &settings.pickTest);
+        ImGui::MenuItem("自动交互自检", nullptr, &settings.autoTest);
+        ImGui::Separator();
+        ImGui::MenuItem("离屏 RT 回读验证", nullptr, &settings.rtTest);
         ImGui::EndMenu();
     }
 

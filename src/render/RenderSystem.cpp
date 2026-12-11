@@ -67,10 +67,6 @@ bool RenderSystem::init(const InitDesc& desc, std::string* outError) {
                     _backend == rhi::Backend::Vulkan ? "Vulkan" : "OpenGL",
                     m_ownedDevice ? "device: engine-owned" : "device: borrowed from host");
 
-    // E4：LOD 演示开关（默认关，不影响既有画面）
-    if (const char* e = std::getenv("RHI_LOD")) {
-        m_settings.lodEnabled = (std::atoi(e) != 0);
-    }
 
     // ������ɫ��
     // A4: rootPath 约定为 UTF-8；Windows 上 path(std::string) 按 ACP 解释会错，
@@ -80,7 +76,7 @@ bool RenderSystem::init(const InitDesc& desc, std::string* outError) {
 
     // C1b：设备由宿主创建并传入（DeviceDesc 契约，见 app/main.cpp）；
     // 引擎不读 RHI_BACKEND、不持有窗口
-    m_testBench.init(m_rhiDevice);
+    m_testBench.init(m_rhiDevice, m_settings);
     m_pickPass.setSizes(m_frameW, m_frameH, m_windowW, m_windowH);   // RHI_CHURN=<N> 时执行（验证设施）
     return true;
 }
@@ -114,7 +110,7 @@ void RenderSystem::renderFrame() {
     // B4/D2 验证设施：渲染在帧内录制，回读推迟到下一帧（上一帧已提交）
     rhi::IRHICommandList* cmd = m_rhiDevice->commandList();
     runAutoTest();                  // RHI_AUTOTEST=1：交互自检
-    m_testBench.runFrame(cmd, m_rhiDevice);
+    m_testBench.runFrame(cmd, m_rhiDevice, m_settings);
     m_pickPass.record(cmd, m_rhiDevice, mCurScene.get(), &m_settings);
     rhi::RenderPassDesc rpLoad;
     rpLoad.clearColor = false;
@@ -128,7 +124,7 @@ void RenderSystem::renderFrame() {
     // E3：剔除统计（每 120 帧一次，低频观测；RHI_CULL_STATS=1 才输出）
     {
         static int s_cullLogFrame = 0;
-        if (mCurScene && std::getenv("RHI_CULL_STATS") && ++s_cullLogFrame % 120 == 0) {
+        if (mCurScene && m_settings.cullStats && ++s_cullLogFrame % 120 == 0) {
             ENGINE_LOG_INFO("[CULL] culled=%u (frustumCull=%d)",
                             mCurScene->lastCulledCount(),
                             m_settings.frustumCull ? 1 : 0);
@@ -144,7 +140,7 @@ void RenderSystem::draw() {
 // RHI_AUTOTEST=1：自动化交互自检（选中 → 换材质 → 点空白取消选中）
 // 逐帧状态机；requestPick 异步（下一帧回读），帧号留有回读余量。
 void RenderSystem::runAutoTest() {
-    static bool enabled = (std::getenv("RHI_AUTOTEST") != nullptr);
+    const bool enabled = m_settings.autoTest;
     static int frame = 0;
     if (!enabled) return;
     if (++frame == 40) {

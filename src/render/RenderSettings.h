@@ -61,6 +61,21 @@ struct RenderSettings {
     uint16_t hoverId           = 0;
     float    hoverStrength     = 0.18f;
 
+    // ---- 渲染开关（面板控制，替代环境变量）----
+    uint32_t viewportCount = 1;    // 多视口 1/2/4（原 RHI_VIEWPORTS）
+    int      mtThreads     = 0;    // 多线程录制线程数（原 RHI_MT；0=关）
+    bool     frameStats    = false; // 帧统计（原 RHI_FRAME_STATS）
+    bool     cullStats     = false; // 剔除统计（原 RHI_CULL_STATS）
+    bool     mtStats       = false; // 多线程计时（原 RHI_MT_STATS）
+    bool     emptyScene    = false; // 空场景调试（原 RHI_EMPTY）
+    bool     alphaDemo     = false; // 透明排序调试（原 RHI_ALPHA_DEMO）
+    bool     pickTest      = false; // 拾取自检（原 RHI_PICK_TEST）
+    bool     autoTest      = false; // 自动交互自检（原 RHI_AUTOTEST）
+    // 验证设施（启动期一次性，原 RHI_RT_TEST / RHI_RT_MSAA / RHI_CHURN）
+    bool     rtTest        = false;
+    uint32_t rtMsaaSamples = 1;
+    uint32_t churnRounds   = 0;
+
     // ---- 全局 ----
     bool vsync          = true;
     // 注：UI 相关状态（如 ImGui Demo 窗口开关）不属于引擎设置，由 app 层面板自持

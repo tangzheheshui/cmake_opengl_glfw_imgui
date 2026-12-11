@@ -77,7 +77,7 @@ void ScenePass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
     rpLoad.clearColor = false;
     rpLoad.clearDepth = false;
 
-    static bool emptyScene = (std::getenv("RHI_EMPTY") != nullptr);   // 调试开关：仅清屏+UI
+    const bool emptyScene = settings->emptyScene;   // 调试开关：仅清屏+UI
     static bool once = false;
     if (!once) { once = true; ENGINE_LOG_ERROR("[SCENE] emptyScene=%d objs=%zu", emptyScene ? 1 : 0, scene->GetObjs().size()); }
 
@@ -92,10 +92,7 @@ void ScenePass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
 void ScenePass::drawSceneViews(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, Scene* scene,
                                RenderSettings* settings, const std::shared_ptr<Camera>& cam,
                                const rhi::RenderPassDesc& rpClear, const rhi::RenderPassDesc& rpLoad) {
-    static int multiView = [] {
-        const char* e = std::getenv("RHI_VIEWPORTS");
-        return e ? std::atoi(e) : 1;
-    }();
+    const uint32_t multiView = settings->viewportCount;
     const auto fb = device->framebufferSize();
     const int fw = static_cast<int>(fb.width), fh = static_cast<int>(fb.height);
 
@@ -134,7 +131,7 @@ void ScenePass::drawSceneTile(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device
                               RenderSettings* settings, const std::shared_ptr<Camera>& tileCam,
                               const Matrix& tileVP, const rhi::RenderPassDesc& rpClear,
                               const rhi::RenderPassDesc& rpLoad, bool allowMt) {
-    g_stats.on = (std::getenv("RHI_FRAME_STATS") != nullptr);
+    g_stats.on = settings->frameStats;
     const auto tCull0 = std::chrono::high_resolution_clock::now();
 
     // D3：透明排序 + E3：视锥剔除——按 tile 相机计算（各 tile 可见集不同）
@@ -150,10 +147,7 @@ void ScenePass::drawSceneTile(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device
             opaque.push_back(obj);
     }
 
-    static const int mtThreads = [] {
-        const char* e = std::getenv("RHI_MT");
-        return e ? std::atoi(e) : 0;
-    }();
+    const int mtThreads = settings->mtThreads;
     if (mtThreads > 1 && opaque.size() > 64 && allowMt
         && device->backend() == rhi::Backend::Vulkan) {
         drawSceneMultiThreaded(cmd, device, scene, settings, tileCam, tileVP, opaque, transparent, drawList, rpClear, rpLoad);
@@ -180,11 +174,8 @@ void ScenePass::drawSceneMultiThreaded(rhi::IRHICommandList* cmd, rhi::IRHIDevic
                                        const std::vector<std::shared_ptr<BaseDraw>>& transparent,
                                        const std::vector<std::shared_ptr<BaseDraw>>& drawList,
                                        const rhi::RenderPassDesc& rpClear, const rhi::RenderPassDesc& rpLoad) {
-    static const bool mtStats = (std::getenv("RHI_MT_STATS") != nullptr);
-    static const int mtThreads = [] {
-        const char* e = std::getenv("RHI_MT");
-        return e ? std::atoi(e) : 0;
-    }();
+    const bool mtStats = settings->mtStats;
+    const int mtThreads = settings->mtThreads;
     const auto tMT0 = std::chrono::high_resolution_clock::now();
     ensureSecondaryLists(device, mtThreads + 1);   // +1 = 阴影 pass 列表
     drawShadowPass(m_secondaryLists[0], device, scene, *settings);

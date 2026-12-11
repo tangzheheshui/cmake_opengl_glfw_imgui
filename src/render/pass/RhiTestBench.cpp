@@ -34,15 +34,15 @@ const float kIdentityMat4[16] = {
 
 } // namespace
 
-void RhiTestBench::init(rhi::IRHIDevice* device) {
+void RhiTestBench::init(rhi::IRHIDevice* device, const RenderSettings& settings) {
     if (!device) return;
-    createSmokeTriangle(device);
+    createSmokeTriangle(device, settings);
     createTexturedQuad(device);
-    runChurnTest(device);   // RHI_CHURN=<N> 时执行
+    runChurnTest(device, settings);
 }
 
-void RhiTestBench::runFrame(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device) {
-    runRenderTargetReadbackTest(cmd, device);
+void RhiTestBench::runFrame(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, const RenderSettings& settings) {
+    runRenderTargetReadbackTest(cmd, device, settings);
 }
 
 void RhiTestBench::recordOverlay(rhi::IRHICommandList* cmd, const RenderSettings& settings) {
@@ -51,7 +51,7 @@ void RhiTestBench::recordOverlay(rhi::IRHICommandList* cmd, const RenderSettings
 }
 
 // ---- 冒烟三角形 ----
-void RhiTestBench::createSmokeTriangle(rhi::IRHIDevice* device) {
+void RhiTestBench::createSmokeTriangle(rhi::IRHIDevice* device, const RenderSettings& settings) {
     rhi::GraphicsPipelineDesc pipeDesc;
     pipeDesc.shaders = {
         { rhi::ShaderStage::Vertex,   "vert_rhi_smoke" },
@@ -68,17 +68,14 @@ void RhiTestBench::createSmokeTriangle(rhi::IRHIDevice* device) {
     pipeDesc.blend       = { false };
     m_smokePipeline = device->createPipeline(pipeDesc);
 
-    // MSAA RT 验证设施：RHI_RT_MSAA=<n> 时再建一条同款 n 采样管线
-    if (const char* e = std::getenv("RHI_RT_MSAA")) {
-        const uint32_t n = static_cast<uint32_t>(std::atoi(e));
-        if (n > 1) {
-            rhi::GraphicsPipelineDesc msaaDesc = pipeDesc;
-            msaaDesc.attachment.samples = n;
-            m_smokePipelineMsaa = device->createPipeline(msaaDesc);
-            m_rtMsaaSamples = m_smokePipelineMsaa.valid() ? n : 1;
-            ENGINE_LOG_INFO("[RTTEST] MSAA pipeline samples=%u (%s)",
-                            n, m_smokePipelineMsaa.valid() ? "ok" : "failed");
-        }
+    // MSAA RT 验证：settings.rtMsaaSamples > 1 时再建一条同款 n 采样管线
+    if (settings.rtMsaaSamples > 1) {
+        rhi::GraphicsPipelineDesc msaaDesc = pipeDesc;
+        msaaDesc.attachment.samples = settings.rtMsaaSamples;
+        m_smokePipelineMsaa = device->createPipeline(msaaDesc);
+        m_rtMsaaSamples = m_smokePipelineMsaa.valid() ? settings.rtMsaaSamples : 1;
+        ENGINE_LOG_INFO("[RTTEST] MSAA pipeline samples=%u (%s)",
+                        settings.rtMsaaSamples, m_smokePipelineMsaa.valid() ? "ok" : "failed");
     }
 
     // 顶点色是作者指定的 sRGB 值；sRGB 交换链写回时编码，故先转线性
@@ -190,10 +187,9 @@ void RhiTestBench::drawTexturedQuad(rhi::IRHICommandList* cmd) {
 }
 
 // ---- churn 压测（RHI_CHURN=<N>）----
-void RhiTestBench::runChurnTest(rhi::IRHIDevice* device) {
-    const char* e = std::getenv("RHI_CHURN");
-    if (!e) return;
-    const int rounds = std::max(1, std::atoi(e));
+void RhiTestBench::runChurnTest(rhi::IRHIDevice* device, const RenderSettings& settings) {
+    const int rounds = static_cast<int>(settings.churnRounds);
+    if (rounds <= 0) return;
     std::vector<unsigned char> px(64 * 64 * 4, 128);
     for (int i = 0; i < rounds; ++i) {
         if (!device->beginFrame()) break;
@@ -214,9 +210,8 @@ void RhiTestBench::runChurnTest(rhi::IRHIDevice* device) {
 }
 
 // ---- 离屏 RT 回读验证（RHI_RT_TEST=1，2 阶段状态机）----
-void RhiTestBench::runRenderTargetReadbackTest(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device) {
-    static const bool enabled = (std::getenv("RHI_RT_TEST") != nullptr);
-    if (!enabled) return;
+void RhiTestBench::runRenderTargetReadbackTest(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, const RenderSettings& settings) {
+    if (!settings.rtTest) return;
     static int stage = 0;
 
     if (stage == 0) {

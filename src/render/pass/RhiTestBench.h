@@ -13,20 +13,20 @@ namespace rhi { class IRHIDevice; class IRHICommandList; }
 class RhiTestBench {
 public:
     // 建验证资源（冒烟/四边形）+ churn 压测（init 时调用一次）
-    void init(rhi::IRHIDevice* device);
+    void init(rhi::IRHIDevice* device, const RenderSettings& settings);
     // 每帧：离屏 RT 回读验证（2 阶段状态机，renderFrame 里调用）
-    void runFrame(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device);
+    void runFrame(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, const RenderSettings& settings);
     // overlay pass 里画验证内容（冒烟三角形 / 贴图四边形，按 settings 开关）
     void recordOverlay(rhi::IRHICommandList* cmd, const RenderSettings& settings);
 
 private:
-    void createSmokeTriangle(rhi::IRHIDevice* device);
+    void createSmokeTriangle(rhi::IRHIDevice* device, const RenderSettings& settings);
     void createTexturedQuad(rhi::IRHIDevice* device);
     void drawSmokeTriangle(rhi::IRHICommandList* cmd);
     void drawSmokeTriangleWith(rhi::IRHICommandList* cmd, rhi::PipelineHandle pipeline);
     void drawTexturedQuad(rhi::IRHICommandList* cmd);
-    void runChurnTest(rhi::IRHIDevice* device);
-    void runRenderTargetReadbackTest(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device);
+    void runChurnTest(rhi::IRHIDevice* device, const RenderSettings& settings);
+    void runRenderTargetReadbackTest(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, const RenderSettings& settings);
 
     // 冒烟三角形
     rhi::BufferHandle   m_smokeVB, m_smokeIB;
