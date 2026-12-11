@@ -8,6 +8,9 @@
 #include "color/ColorSpace.h"
 #include "rhi/IRHIDevice.h"
 #include "rhi/IRHICommandList.h"
+#include "render/scene.h"
+#include "render/model/model.h"
+#include "PickPass.h"
 #include "fs/FilePathUtil.h"
 #include <cstdlib>
 #include <cstdio>
@@ -282,4 +285,38 @@ void RhiTestBench::runRenderTargetReadbackTest(rhi::IRHICommandList* cmd, rhi::I
     device->destroyRenderTarget(m_rtTestTarget);
     m_rtTestTarget = rhi::RenderTargetHandle{};
     ENGINE_LOG_INFO("[RTTEST] done");
+}
+
+void RhiTestBench::runAutoTest(Scene* scene, RenderSettings* settings, PickPass* pickPass,
+                               uint32_t windowW, uint32_t windowH) {
+    if (!settings->autoTest) return;
+    static int frame = 0;
+    if (++frame == 40) {
+        pickPass->requestPick(windowW / 2.0, windowH * 0.45);   // 点默认鸭子（屏幕中间）
+        ENGINE_LOG_INFO("[AUTOTEST] 点击鸭子");
+    } else if (frame == 44) {
+        ENGINE_LOG_INFO("[AUTOTEST] 选中结果 selectedId=%u", settings->selectedId);
+    } else if (frame == 46) {
+        if (settings->selectedId != 0 && scene) {
+            for (auto& obj : scene->GetObjs()) {
+                auto model = std::dynamic_pointer_cast<Model>(obj);
+                if (model && model->GetID() == settings->selectedId) {
+                    const std::string base = settings->assetRoot + "/res/textures/pbr/Bamboo001C_1K-JPG";
+                    model->setPbrTexture("albedo",     base + "_Color.jpg");
+                    model->setPbrTexture("normal",     base + "_NormalGL.jpg");
+                    model->setPbrTexture("metalrough", base + "_MetalRough.jpg");
+                    model->setPbrTexture("ao",         base + "_AmbientOcclusion.jpg");
+                    model->setMetallic(1.0f);
+                    model->setRoughness(1.0f);
+                    ENGINE_LOG_INFO("[AUTOTEST] 换材质(竹子)完成 id=%u", settings->selectedId);
+                    break;
+                }
+            }
+        }
+    } else if (frame == 50) {
+        pickPass->requestPick(windowW * 0.97, windowH * 0.05);   // 点空白（右上角天空）
+        ENGINE_LOG_INFO("[AUTOTEST] 点击空白");
+    } else if (frame == 54) {
+        ENGINE_LOG_INFO("[AUTOTEST] 取消选中结果 selectedId=%u（应=0）", settings->selectedId);
+    }
 }

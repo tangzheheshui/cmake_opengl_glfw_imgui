@@ -105,7 +105,6 @@ private:
 private:
 	// 在当前已开启的 render pass 内录制（场景路径复用，不自行 beginFrame）
 	void drawOverlay(rhi::IRHICommandList* cmd, const rhi::RenderPassDesc& rpLoad);
-	void runAutoTest();                     // RHI_AUTOTEST=1：自动化交互自检（选中→换材质→点空白取消）
 	std::function<void(rhi::IRHICommandList*)> m_overlayFn;
 	void loadTexture(const std::filesystem::path& dirPath);
     std::shared_ptr<TextureMng> m_texMng;
