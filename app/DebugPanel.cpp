@@ -67,6 +67,7 @@ void DebugPanel::draw(RenderSettings& settings, const rhi::IRHIDevice* device) {
             ImGui::SliderFloat("透视不透明度", &settings.xrayOpacity, 0.05f, 0.9f, "%.2f");
         }
         ImGui::MenuItem("CPU 视锥剔除", nullptr, &settings.frustumCull);
+        ImGui::MenuItem("LOD 简化", nullptr, &settings.lodEnabled);
         ImGui::Separator();
         // 选中状态
         if (settings.lastPickResult < 0)
