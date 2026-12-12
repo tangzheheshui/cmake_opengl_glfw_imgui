@@ -107,6 +107,11 @@ int main(int argc, char** argv) {
     if (const char* df = argValue(argc, argv, "dump-frame")) {
         initDesc.deviceDesc.dumpFrame = std::atoi(df);
     }
+    // --validation=0：关验证层。性能基准必须关——验证层在每笔 vkCmd 上拿
+    // shared_mutex，多线程录制被完全串行化（docs/6 教训）；正确性由像素对比保障
+    if (const char* v = argValue(argc, argv, "validation")) {
+        initDesc.deviceDesc.enableValidation = (std::strcmp(v, "0") != 0);
+    }
     initDesc.assetRoot    = proPath;
     initDesc.frameWidth   = static_cast<uint32_t>(fbW);
     initDesc.frameHeight  = static_cast<uint32_t>(fbH);

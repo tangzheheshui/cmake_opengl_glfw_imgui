@@ -60,6 +60,9 @@ private:
                        const std::shared_ptr<Camera>& tileCam, const Matrix& tileVP,
                        const std::vector<std::shared_ptr<BaseDraw>>& transparent,
                        const std::vector<std::shared_ptr<BaseDraw>>& drawList);
+    // 选中叠加层（描边/线框；多线程路径在主列表单独录制）
+    void drawSelectionOverlay(rhi::IRHICommandList* cmd, Scene* scene, RenderSettings* settings,
+                             const Matrix& tileVP, const std::vector<std::shared_ptr<BaseDraw>>& drawList);
 
     ShadowPass* m_shadowPass = nullptr;
 };

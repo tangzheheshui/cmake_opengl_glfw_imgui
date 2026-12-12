@@ -58,6 +58,19 @@ public:
     // E6 骨骼动画：专用管线（vert_model_anim）+ 专用交错 VB（带 boneIds/weights）。
     // 静态 VB 仍保留供阴影/拾取（bind pose）；透明变体同样从动画 desc 惰性建。
     bool hasBones() const { return m_matBone && !m_matBone->empty(); }
+    int  boneCount() const { return m_boneCount > 0 ? m_boneCount
+                              : (m_matBone ? static_cast<int>(m_matBone->size()) : 0); }
+    int  m_boneCount = -1;          // R2：实际骨骼数（-1 = 未指定）
+    void invalidateTexBinds();      // R1：材质纹理变化 → 失效绑定缓存
+    // R1：绑定清单缓存（材质纹理循环每帧重复 → 建一次直接用）
+    struct TexBind { rhi::TextureHandle th; uint32_t slot = 0; std::string name; };
+    std::vector<TexBind> m_texBinds;
+    bool m_texBindsBuilt = false;
+    bool m_flagsNormal = false, m_flagsMetalrough = false, m_flagsAo = false;
+    void ensureTexBinds(rhi::IRHIDevice* device);
+    // H1：实例缓冲按需容量（v1 契约 buffer 大小固定 → 超容时重建）
+    uint32_t m_instCapacity = 0;
+    bool ensureInstanceCapacity(rhi::IRHIDevice* device, size_t instanceCount);
     rhi::PipelineHandle m_rhiPipelineAnim;
     rhi::PipelineHandle m_rhiPipelineAnimBlend;
     rhi::BufferHandle   m_rhiVBAnim;

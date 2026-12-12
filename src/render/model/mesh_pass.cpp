@@ -103,7 +103,7 @@ void MeshPass::ensureGpuResources(rhi::IRHIDevice* device) {
         _lastPipelineDesc = g.desc;
         m_rhiInstanceVB = device->createBuffer([] {
             rhi::BufferDesc instDesc;
-            instDesc.size = 64 * 4;   // 初始 4 实例；每帧 updateBuffer 刷新
+            instDesc.size = 64 * 4;   // 初始 4 实例；超容由 ensureInstanceCapacity 扩（H1）
             instDesc.usage = rhi::BUF_CPU_WRITE;
             return instDesc;
         }());
@@ -156,7 +156,7 @@ void MeshPass::ensureGpuResources(rhi::IRHIDevice* device) {
 
     // 实例缓冲：按当前实例数创建容量，每帧 updateBuffer 刷新
     rhi::BufferDesc instDesc;
-    instDesc.size = 64 * 4;   // 初始 4 实例（Model::setCount(4)）；超容见 docs 已知限制
+    instDesc.size = 64 * 4;   // 初始 4 实例；超容由 ensureInstanceCapacity 扩（H1）
     instDesc.usage = rhi::BUF_CPU_WRITE;
     m_rhiInstanceVB = device->createBuffer(instDesc);
 
@@ -175,6 +175,20 @@ void MeshPass::ensureGpuResources(rhi::IRHIDevice* device) {
     g.desc = desc;
     g.valid = true;
     m_rhiBuilt = true;
+}
+
+// H1：实例缓冲按需容量——固定 256B 时超容直接不画（静默丢对象）。
+// v1 契约 buffer 大小固定 → 超容时销毁重建（延迟销毁保证 GPU 安全）。
+bool MeshPass::ensureInstanceCapacity(rhi::IRHIDevice* device, size_t instanceCount) {
+    const uint32_t need = static_cast<uint32_t>(instanceCount * sizeof(Matrix));
+    if (need <= m_instCapacity && m_rhiInstanceVB.valid()) return true;
+    if (m_rhiInstanceVB.valid()) device->destroyBuffer(m_rhiInstanceVB);
+    rhi::BufferDesc instDesc;
+    instDesc.size = need;
+    instDesc.usage = rhi::BUF_CPU_WRITE;
+    m_rhiInstanceVB = device->createBuffer(instDesc);
+    m_instCapacity  = need;
+    return m_rhiInstanceVB.valid();
 }
 
 // E6 骨骼动画资源的独立惰性构建：第一次 ensure 常发生在阴影/拾取路径
@@ -283,14 +297,13 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
 
     // cmd 由调用方传入（多线程录制：每批对象录到各自的命令列表）
 
-    // 实例矩阵刷新（容量保护：超出初始容量不写入）
-    const uint32_t instBytes = static_cast<uint32_t>(matModel.size() * sizeof(Matrix));
-    if (matModel.size() * sizeof(Matrix) <= 64 * 4) {
-        device->updateBuffer(m_rhiInstanceVB, matModel.data(), instBytes);
-    } else {
-        ENGINE_LOG_WARN_ONCE("[RHI] instance count exceeds buffer capacity");
+    // 实例矩阵刷新（H1：按需扩容，不再固定 256B 上限）
+    if (!ensureInstanceCapacity(device, matModel.size())) {
+        ENGINE_LOG_WARN_ONCE("[RHI] instance buffer alloc failed");
         return false;
     }
+    device->updateBuffer(m_rhiInstanceVB, matModel.data(),
+                         static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
 
     // D5：显示模式（着色 / 线框 / 着色+边线）
     const int displayMode = rs.settings().displayMode;
@@ -355,7 +368,7 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
         const glm::vec4 wc = wireColorOf();
         cmd->setUniform("uColor", rhi::UniformValue::fromVec4(glm::value_ptr(wc)));
         device->updateBuffer(m_rhiInstanceVB, matModel.data(),
-                             std::min<uint32_t>(static_cast<uint32_t>(matModel.size() * sizeof(Matrix)), 64 * 4));
+                             static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
         cmd->bindVertexBuffer(m_rhiVB);
         if (m_rhiInstanceVB.valid()) cmd->bindVertexBuffer(m_rhiInstanceVB, 1);
         cmd->bindIndexBuffer(m_rhiIB);
@@ -403,7 +416,8 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
     du.materialAmbient = m_material->ambient;      // Material 字段本身为 vec4
     du.materialDiffuse = m_material->diffuse;
     du.materialSpecular = m_material->specular;
-    bool hasNormalTex = false, hasMetalroughTex = false, hasAoTex = false;
+    ensureTexBinds(device);
+    const bool hasNormalTex = m_flagsNormal, hasMetalroughTex = m_flagsMetalrough, hasAoTex = m_flagsAo;
     du.materialParams = glm::vec4(m_material->metallic, m_material->roughness, 0, m_material->ao);
     // V3-19：阴影——光空间矩阵 + 采样开关（y=1 才采样，没阴影贴图时保持原样）
     const rhi::TextureHandle shadowTex = rs.shadowTexture();
@@ -411,106 +425,18 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
     du.misc = glm::vec4(opacity, shadowTex.valid() ? 1.0f : 0.0f, 0.0f, 0.0f);
     cmd->setDrawUniforms(m_rhiUniformBlock, &du, sizeof(du));
 
-    // 材质纹理：槽位按语义固定（albedo=0, metalrough/specular=1, normal=2, ao=3）
-    for (const auto& tex : m_material->textures) {
-        int slot = -1;
-        if (tex.name == "texture_diffuse0")       slot = 0;
-        else if (tex.name == "texture_specular0" || tex.name == "texture_metalrough0") slot = 1;
-        else if (tex.name == "texture_normal0")   slot = 2;
-        else if (tex.name == "texture_ao0")       slot = 5;
-        if (slot < 0) continue;
-        if (tex.name == "texture_normal0" && md->tangents.empty()) {
-            // GL 路径同样不创建无切线的法线纹理绑定
-            continue;
-        }
-        rhi::TextureHandle th;
-        // 合批前置：材质纹理按路径全局共享（同文件模型的纹理只建一次）。
-        // 多线程录制安全：读走 shared_lock（无锁 find 与他线程 insert 并发是 UB），
-        // 写走 unique_lock + double-check。
-        static std::map<std::string, rhi::TextureHandle> s_rhiTexShared;
-        static std::shared_mutex s_texSharedMutex;
-        {
-            std::shared_lock<std::shared_mutex> rlock(s_texSharedMutex);
-            auto it = s_rhiTexShared.find(tex.filepath);
-            if (it != s_rhiTexShared.end()) {
-                th = it->second;
-            }
-        }
-        if (!th.valid()) {
-            std::unique_lock<std::shared_mutex> wlock(s_texSharedMutex);
-            auto it = s_rhiTexShared.find(tex.filepath);   // double-check
-            if (it != s_rhiTexShared.end()) {
-                th = it->second;
-            } else {
-            // 纹理数据源：优先材质自带数据；为空则取 TextureMng 预载数据
-            // （模型外部纹理如 duckCM.tga 由 preloadTextures 递归加载）
-            int tw = 0, thh = 0, ch = 0;
-            ImageBuffer data = tex.data;
-            if (!data || data->empty()) {
-                data = TextureMng::getInstance().getTextureData(tex.filepath, tw, thh, ch);
-            } else {
-                tw = tex.width; thh = tex.height; ch = tex.format;
-            }
-            if (data && !data->empty() && tw > 0 && thh > 0) {
-                // 转换为 RGBA8（VK createTexture 按 4 通道上传）
-                // 纵向翻转：stb 加载为 top-first 行序，而 UV 约定 v=0 为底部
-                //（RHI 路径上传不翻转会导致鸭子采样到纹理顶部黑色眼睛区域）
-                std::vector<unsigned char> rgba;
-                const size_t px = static_cast<size_t>(tw) * thh;
-                rgba.resize(px * 4);
-                const bool flipV = true;
-                for (int y = 0; y < thh; ++y) {
-                    const int sy = flipV ? (thh - 1 - y) : y;
-                    for (int x = 0; x < tw; ++x) {
-                        const size_t so = (static_cast<size_t>(sy) * tw + x) * ch;
-                        const size_t doo = (static_cast<size_t>(y) * tw + x) * 4;
-                        if (ch == 4) {
-                            rgba[doo+0] = (*data)[so+0];
-                            rgba[doo+1] = (*data)[so+1];
-                            rgba[doo+2] = (*data)[so+2];
-                            rgba[doo+3] = (*data)[so+3];
-                        } else if (ch == 3) {
-                            rgba[doo+0] = (*data)[so+0];
-                            rgba[doo+1] = (*data)[so+1];
-                            rgba[doo+2] = (*data)[so+2];
-                            rgba[doo+3] = 255;
-                        } else {
-                            rgba[doo+0] = rgba[doo+1] = rgba[doo+2] = 255;
-                            rgba[doo+3] = 255;
-                        }
-                    }
-                }
-                rhi::TextureDesc td;
-                td.width = tw; td.height = thh;
-                td.usage = rhi::TEX_SAMPLED;
-                // B3c：颜色贴图 → sRGB（硬件解码）；法线/高度 → 线性数据
-                const bool colorTex = tex.name.rfind("texture_diffuse", 0) == 0
-                                   || tex.name.rfind("texture_specular", 0) == 0;
-                td.format = colorTex ? rhi::Format::RGBA8_SRGB : rhi::Format::RGBA8_UNorm;
-                td.initialData = rgba.data();
-                th = device->createTexture(td);
-                s_rhiTexShared[tex.filepath] = th;
-            }
-        }
+    // R1：纹理绑定走缓存清单（槽位映射 + 共享查找只在 ensureTexBinds 做一次）
+    ensureTexBinds(device);
+    for (const auto& tb : m_texBinds) {
+        cmd->bindTexture(tb.th, tb.slot, tb.name.c_str());
     }
-        if (th.valid()) {
-            cmd->bindTexture(th, slot, tex.name.c_str());
-            if (tex.name == "texture_normal0")     hasNormalTex = true;
-            if (tex.name == "texture_metalrough0") hasMetalroughTex = true;
-            if (tex.name == "texture_ao0")         hasAoTex = true;
-        }
-    }
-    du.materialParams = glm::vec4(m_material->metallic, m_material->roughness,
-                                  hasNormalTex ? 1.0f : 0.0f, m_material->ao);
-    // V3-19：重提时保持阴影开关（与首次提交一致）
-    du.misc = glm::vec4(opacity, rs.shadowTexture().valid() ? 1.0f : 0.0f,
-                        hasMetalroughTex ? 1.0f : 0.0f, hasAoTex ? 1.0f : 0.0f);
+
     cmd->setDrawUniforms(m_rhiUniformBlock, &du, sizeof(du));   // 重提（含纹理标记）
 
     // E6：骨骼矩阵整组上传（动画模型才有；GL 按 uniform 数组截断，VK 进帧内环）
     if (anim) {
         cmd->setBoneData(m_matBone->data(),
-                         static_cast<uint32_t>(m_matBone->size() * sizeof(glm::mat4)));
+                         static_cast<uint32_t>(boneCount() * sizeof(glm::mat4)));
     }
 
     // V3-19：阴影贴图固定占槽 4（set5），材质纹理只用槽 0..3
@@ -641,6 +567,90 @@ bool MeshPass::ensureLodGeometry(rhi::IRHIDevice* device) {
     return m_rhiVB1.valid() && m_rhiIB1.valid();
 }
 
+// R1：绑定清单重建——每帧重复的「槽位映射 + 共享缓存查找」只在这里做一次。
+// 换贴图（invalidateTexBinds）或首次绘制时重建；其余帧直接用清单。
+void MeshPass::ensureTexBinds(rhi::IRHIDevice* device) {
+    if (m_texBindsBuilt) return;
+    m_texBinds.clear();
+    m_flagsNormal = m_flagsMetalrough = m_flagsAo = false;
+    static std::map<std::string, rhi::TextureHandle> s_rhiTexShared;      // 路径→句柄（跨对象共享）
+    static std::shared_mutex s_texSharedMutex;
+    for (const auto& tex : m_material->textures) {
+        int slot = -1;
+        if (tex.name == "texture_diffuse0")       slot = 0;
+        else if (tex.name == "texture_specular0" || tex.name == "texture_metalrough0") slot = 1;
+        else if (tex.name == "texture_normal0")   slot = 2;
+        else if (tex.name == "texture_ao0")       slot = 5;
+        if (slot < 0) continue;
+        if (tex.name == "texture_normal0" && m_mesh_data->tangents.empty()) continue;
+
+        rhi::TextureHandle th;
+        {
+            std::shared_lock<std::shared_mutex> rlock(s_texSharedMutex);
+            auto it = s_rhiTexShared.find(tex.filepath);
+            if (it != s_rhiTexShared.end()) th = it->second;
+        }
+        if (!th.valid()) {
+            std::unique_lock<std::shared_mutex> wlock(s_texSharedMutex);
+            auto it = s_rhiTexShared.find(tex.filepath);
+            if (it != s_rhiTexShared.end()) {
+                th = it->second;
+            } else {
+                int tw = 0, thh = 0, ch = 0;
+                ImageBuffer data = tex.data;
+                if (!data || data->empty()) {
+                    data = TextureMng::getInstance().getTextureData(tex.filepath, tw, thh, ch);
+                } else {
+                    tw = tex.width; thh = tex.height; ch = tex.format;
+                }
+                if (data && !data->empty() && tw > 0 && thh > 0) {
+                    std::vector<unsigned char> rgba;
+                    const size_t px = static_cast<size_t>(tw) * thh;
+                    rgba.resize(px * 4);
+                    for (int y = 0; y < thh; ++y) {
+                        const int sy = thh - 1 - y;   // 纵向翻转：UV v=0 为底部
+                        for (int x = 0; x < tw; ++x) {
+                            const size_t so = (static_cast<size_t>(sy) * tw + x) * ch;
+                            const size_t doo = (static_cast<size_t>(y) * tw + x) * 4;
+                            if (ch == 4) {
+                                rgba[doo+0] = (*data)[so+0]; rgba[doo+1] = (*data)[so+1];
+                                rgba[doo+2] = (*data)[so+2]; rgba[doo+3] = (*data)[so+3];
+                            } else if (ch == 3) {
+                                rgba[doo+0] = (*data)[so+0]; rgba[doo+1] = (*data)[so+1];
+                                rgba[doo+2] = (*data)[so+2]; rgba[doo+3] = 255;
+                            } else {
+                                rgba[doo+0] = rgba[doo+1] = rgba[doo+2] = 255; rgba[doo+3] = 255;
+                            }
+                        }
+                    }
+                    rhi::TextureDesc td;
+                    td.width = tw; td.height = thh;
+                    td.usage = rhi::TEX_SAMPLED;
+                    const bool colorTex = tex.name.rfind("texture_diffuse", 0) == 0
+                                       || tex.name.rfind("texture_specular", 0) == 0;
+                    td.format = colorTex ? rhi::Format::RGBA8_SRGB : rhi::Format::RGBA8_UNorm;
+                    td.initialData = rgba.data();
+                    th = device->createTexture(td);
+                    s_rhiTexShared[tex.filepath] = th;
+                }
+            }
+        }
+        if (th.valid()) {
+            m_texBinds.push_back({ th, static_cast<uint32_t>(slot), tex.name });
+            if (tex.name == "texture_normal0")     m_flagsNormal = true;
+            if (tex.name == "texture_metalrough0") m_flagsMetalrough = true;
+            if (tex.name == "texture_ao0")         m_flagsAo = true;
+        }
+    }
+    m_texBindsBuilt = true;
+}
+
+// R1：材质纹理变化 → 失效绑定缓存（换贴图面板调用；下一次 DrawRHI 重建）
+void MeshPass::invalidateTexBinds() {
+    m_texBindsBuilt = false;
+    m_texBinds.clear();
+}
+
 // ================= D8 扩展：选中效果叠加层 =================
 // style 1 = 描边（inverted hull：法线外扩 + 只画背面，深度只读）；
 // style 2 = 线框叠加（PolygonMode::Line，深度只读）。
@@ -656,9 +666,10 @@ bool MeshPass::drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
     ensureGpuResources(device);
     if (!m_rhiVB.valid() || !m_rhiIB.valid()) return false;
 
-    const uint32_t instBytes = static_cast<uint32_t>(matModel.size() * sizeof(Matrix));
-    if (instBytes > 64 * 4) return false;
-    device->updateBuffer(m_rhiInstanceVB, matModel.data(), instBytes);
+    // H1：按需扩容
+    if (!ensureInstanceCapacity(device, matModel.size())) return false;
+    device->updateBuffer(m_rhiInstanceVB, matModel.data(),
+                         static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
 
     const bool anim = hasBones();
     const bool wireStyle = (style != 1) || anim;   // 动画模型一律线框
@@ -749,7 +760,7 @@ bool MeshPass::drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
     if (anim) {
         if (!ensureAnimResources(device)) return false;
         cmd->setBoneData(m_matBone->data(),
-                         static_cast<uint32_t>(m_matBone->size() * sizeof(glm::mat4)));
+                         static_cast<uint32_t>(boneCount() * sizeof(glm::mat4)));
         cmd->bindVertexBuffer(m_rhiVBAnim);
     } else {
         cmd->bindVertexBuffer(m_rhiVB);
@@ -771,12 +782,10 @@ bool MeshPass::drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowP
     if (!m_rhiVB.valid() || !m_rhiIB.valid()) return false;
     const auto& md = m_mesh_data;
 
-    const uint32_t instBytes = static_cast<uint32_t>(matModel.size() * sizeof(Matrix));
-    if (matModel.size() * sizeof(Matrix) > 64 * 4) {
-        ENGINE_LOG_WARN_ONCE("[RHI] shadow: instance count exceeds buffer capacity");
-        return false;
-    }
-    device->updateBuffer(m_rhiInstanceVB, matModel.data(), instBytes);
+    // H1：按需扩容
+    if (!ensureInstanceCapacity(device, matModel.size())) return false;
+    device->updateBuffer(m_rhiInstanceVB, matModel.data(),
+                         static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
 
     // E6：动画模型影子跟随——蒙皮顶点进深度图（静态管线/静态 VB 只能出 bind pose）
     rhi::BufferHandle drawVB = m_rhiVB;
@@ -824,7 +833,7 @@ bool MeshPass::drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowP
     const bool animShadow = hasBones() && m_rhiShadowPipelineAnim.valid();
     if (animShadow) {
         cmd->setBoneData(m_matBone->data(),
-                         static_cast<uint32_t>(m_matBone->size() * sizeof(glm::mat4)));
+                         static_cast<uint32_t>(boneCount() * sizeof(glm::mat4)));
     }
 
     cmd->bindVertexBuffer(drawVB, 0);

@@ -236,6 +236,38 @@ tr:last-child td{border-bottom:none}
 <div class="panel" id="p0">
   <div class="pan-head"><span class="pnum">01</span><span class="ptitle">全景：四层 + 一堵墙 + 一个基座</span></div>
 
+  <!-- 大框架图：端到端（静态分层 × 一帧时序 × 数据流） -->
+  <div class="flow" style="padding:18px">
+    <div class="ftitle">大框架图 · 一帧从生到死（往下读 = 时间顺序；左侧竖排 = 静态分层）</div>
+
+    <div class="fnode start"><b>宿主（app/）</b><div class="fd">glfwInit → glfwCreateWindow（真正建 OS 窗口）→ 装 5 个输入回调 → DeviceDesc 参数表 → init() → 每帧循环：update → ImGui 帧 → renderFrame → glfwPollEvents → 关闭三步（UI→引擎→窗口）</div></div>
+    <div class="farr">↓ DeviceDesc 参数表（尺寸/窗口句柄/回调/着色器路径）+ 每帧一次 renderFrame()</div>
+
+    <div class="fnode"><b>L2 渲染系统（RenderSystem + Scene）—— 编排者</b><div class="fd">init：RHIFactory 建设备 ｜ update：动画时钟 ｜ renderFrame 四拍：</div>
+      <div class="fsplit" style="margin-top:8px">
+        <div class="fcol"><h5>拍 1 拾取</h5><div class="fd">悬停节流 → ID 图 → 回读解码 → selectedId/instance</div></div>
+        <div class="fcol"><h5>拍 2 场景（ScenePass）</h5><div class="fd">阴影 Pass → 剔除+排序(Scene) → 多线程拆批(MT) 或 串行：地面→不透明→天空→透明→选中叠加</div></div>
+        <div class="fcol"><h5>拍 3 UI 合成</h5><div class="fd">setSrgbWrite(false) + ImGui 录进同一帧</div></div>
+        <div class="fcol"><h5>拍 4 提交呈现</h5><div class="fd">endFrame → present（两帧在飞）</div></div>
+      </div>
+      <div class="fd" style="margin-top:8px">Scene.getSortedDrawList：视锥剔除(AABB) → 透明按视深降序 → 分相清单；Model.update：动画时钟→骨骼矩阵</div>
+    </div>
+    <div class="farr">↓ 句柄（create* 返回）+ 抽象命令（bind/draw/…，契约接口调用）</div>
+
+    <div class="fnode vk"><b>L3 RHI 契约（rhi/*.h）—— 一页纸接口</b><div class="fd">IRHIDevice（资源/帧/设备丢失）+ IRHICommandList（录命令全集）+ HandleTable（代际校验）+ DeletionQueue（延迟销毁）。零后端类型。</div></div>
+    <div class="farr">↓ 同一接口，两种实现（RHIFactory 按 backend 选择）</div>
+
+    <div class="fsplit">
+      <div class="fcol"><h5>L4-VK（rhi/vk，主路径）</h5><div class="fd">VkDevice 门面 + Frames(两帧在飞)/Swapchain/Descriptors(帧内环)/Pipelines(反射+缓存)/CommandList(私有池，多线程录制)</div></div>
+      <div class="fcol"><h5>L4-GL（rhi/gl，回退）</h5><div class="fd">GLDevice + GLCommandList（翻译器：立即执行；Pass 边界快照 12 项状态：sRGB/viewport/深度语义全在这消化）</div></div>
+    </div>
+    <div class="farr">↓ vkCmd* / glDraw*（穿过「墙」）</div>
+
+    <div class="fnode end"><b>图形 API / 驱动 / GPU —— 墙外</b><div class="fd">MoltenVK（mac）/ 原生 VK（win/linux）/ OpenGL。SPIR-V 构建期编译；能力探测；我们只按契约顺序调用，GPU 命令流产出像素。</div></div>
+
+    <div class="fnote2">数据流三种箭头：<b>参数表</b>（启动一次）→ <b>句柄</b>（create* 返回，业务层持有）→ <b>命令</b>（每帧录制）。基座 core/（log/math/fs/color/debug）谁都能依赖、它不依赖谁。多线程细节见 F3；命令机制见 F2。</div>
+  </div>
+
   <div class="stack">
     <div class="lay l1"><div class="lnum">L1</div>
       <div><div class="lname">应用层 Application · <code>app/</code></div><div class="lduty">窗口、UI、帧的起止。只填一张 DeviceDesc。</div></div>

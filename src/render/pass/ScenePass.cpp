@@ -132,7 +132,8 @@ void ScenePass::drawSceneTile(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device
     }
 
     const int mtThreads = settings->mtThreads;
-    if (mtThreads > 1 && opaque.size() > 64 && allowMt
+    // M1：门禁按总对象数——X-ray 模式全场景透明也要能拆批
+    if (mtThreads > 1 && opaque.size() + transparent.size() > 64 && allowMt
         && device->backend() == rhi::Backend::Vulkan) {
         drawSceneMultiThreaded(cmd, device, scene, settings, tileCam, tileVP, opaque, transparent, drawList, rpClear, rpLoad);
     } else {
@@ -151,7 +152,13 @@ void ScenePass::drawSceneTile(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device
                   drawList.size());
 }
 
-// ---- 多线程拆批：阴影 → 附加列表0；不透明 → 附加列表1..N；主列表 → 尾段 ----
+// ---- 多线程拆批（M1/M2 重构）----
+// 两波次：波 1 = 不透明 chunk（含地面/清屏）；waitAll；波 2 = 透明 chunk
+//（首块带天空盒）。全局顺序由「列表提交顺序 = 创建顺序」保证：
+// 不透明列表号 < 透明列表号 → 不透明全部先于透明执行。
+// M2：每相位切 2×线程数个 chunk（每 chunk 一条列表、一个任务），
+// 线程池动态领取，负载更均衡、waitAll 尾延迟更小。
+// 选中叠加层在主列表（提交最后 = 全局最上层），两波等待间隙由主线程录制。
 void ScenePass::drawSceneMultiThreaded(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, Scene* scene, RenderSettings* settings,
                                        const std::shared_ptr<Camera>& tileCam, const Matrix& tileVP,
                                        const std::vector<std::shared_ptr<BaseDraw>>& opaque,
@@ -160,72 +167,93 @@ void ScenePass::drawSceneMultiThreaded(rhi::IRHICommandList* cmd, rhi::IRHIDevic
                                        const rhi::RenderPassDesc& rpClear, const rhi::RenderPassDesc& rpLoad) {
     const bool mtStats = settings->mtStats;
     const int mtThreads = settings->mtThreads;
+    const int chunksPerThread = 2;                       // M2：细粒度
+    const int opChunks = mtThreads * chunksPerThread;
+    const bool trSplit = transparent.size() > 64;        // M1：透明量大才值得拆
+    const int trChunks = trSplit ? mtThreads * chunksPerThread : 0;
     const auto tMT0 = std::chrono::high_resolution_clock::now();
-    ensureSecondaryLists(device, mtThreads + 1);   // +1 = 阴影 pass 列表
+
+    // 列表布局：[0]=阴影 | [1..opChunks]=不透明块 | [opChunks+1..+trChunks]=透明块
+    const int trBase = 1 + opChunks;
+    ensureSecondaryLists(device, trBase + trChunks);
     m_shadowPass->record(m_secondaryLists[0], device, scene, settings);
 
-    const size_t n = opaque.size();
-    const size_t perBatch = (n + mtThreads - 1) / mtThreads;
-
-    // 批 0（附加列表 1）：begin(clear) + 地面 + 批0 + end
-    std::vector<double> mtBatchMs(mtThreads + 1, 0.0);
-    {
-        rhi::IRHICommandList* list = m_secondaryLists[1];
-        const auto tb0 = std::chrono::high_resolution_clock::now();
-        list->beginRenderPass(rpClear);
-        drawGround(list, device, tileVP, *settings);
-        for (size_t i = 0; i < std::min(perBatch, n); ++i)
-            opaque[i]->draw(list, tileVP);
-        list->endRenderPass();
-        mtBatchMs[1] = std::chrono::duration<double, std::milli>(
-            std::chrono::high_resolution_clock::now() - tb0).count();
-    }
-    // 批 1..N-1（附加列表 2..N）：begin(load) + 批 + end（线程池）
     if (!m_threadPool || m_threadPool->threadCount() < mtThreads - 1) {
         m_threadPool = std::make_unique<ThreadPool>(mtThreads - 1);
     }
-    for (int b = 1; b < mtThreads; ++b) {
-        const size_t s = b * perBatch;
-        const size_t e = std::min(s + perBatch, n);
-        if (s >= e) continue;
-        rhi::IRHICommandList* list = m_secondaryLists[b + 1];
-        m_threadPool->submit([&mtBatchMs, b, list, &opaque, s, e, tileVP, &rpLoad]() {
-            const auto tb = std::chrono::high_resolution_clock::now();
-            list->beginRenderPass(rpLoad);
-            for (size_t i = s; i < e; ++i) opaque[i]->draw(list, tileVP);
-            list->endRenderPass();
-            mtBatchMs[b + 1] = std::chrono::duration<double, std::milli>(
-                std::chrono::high_resolution_clock::now() - tb).count();
-        });
+
+    std::vector<double> mtBatchMs(1 + opChunks + trChunks, 0.0);
+
+    // 相位录制：块 ck → 列表 listBase+ck；块 0 带 prelude（地面/天空/清屏）。
+    // 全部块交线程池（主线程在 waitAll 前录主列表尾段，期间不空转）。
+    auto recordPhase = [&](int listBase, const std::vector<std::shared_ptr<BaseDraw>>& objs,
+                           int chunkCount, bool clearFirst, bool ground, bool sky) {
+        const size_t n = objs.size();
+        const size_t per = (n + chunkCount - 1) / chunkCount;
+        for (int ck = 0; ck < chunkCount; ++ck) {
+            const size_t sIdx = static_cast<size_t>(ck) * per;
+            const size_t eIdx = std::min(sIdx + per, n);
+            const bool prelude = (ck == 0) && (ground || sky);
+            if (sIdx >= eIdx && !prelude) continue;
+            rhi::IRHICommandList* list = m_secondaryLists[listBase + ck];
+            const bool clear = clearFirst && ck == 0;
+            m_threadPool->submit([=, &mtBatchMs, &tileVP, &rpClear, &rpLoad]() {
+                const auto tb = std::chrono::high_resolution_clock::now();
+                list->beginRenderPass(clear ? rpClear : rpLoad);
+                if (ground && ck == 0) drawGround(list, device, tileVP, *settings);
+                if (sky && ck == 0) {
+                    if (settings->drawSkyPass) {
+                        if (auto skyBox = scene->GetSkyBox())
+                            skyBox->drawSky(list, tileCam->GetViewMatrix(), tileCam->GetProjectMatrix());
+                    }
+                }
+                for (size_t i = sIdx; i < eIdx; ++i) objs[i]->draw(list, tileVP);
+                list->endRenderPass();
+                mtBatchMs[listBase + ck] = std::chrono::duration<double, std::milli>(
+                    std::chrono::high_resolution_clock::now() - tb).count();
+            });
+        }
+    };
+
+    // 波 1：不透明（块 0 = 清屏 + 地面）
+    recordPhase(1, opaque, opChunks, /*clearFirst=*/true, /*ground=*/true, /*sky=*/false);
+    m_threadPool->waitAll();
+    const auto tWait1 = std::chrono::high_resolution_clock::now();
+
+    // 波 2：透明（首块带天空盒；深度 LOAD、不写深度，跨 pass 混合正确）
+    if (trSplit) {
+        recordPhase(trBase, transparent, trChunks, /*clearFirst=*/false, /*ground=*/false, /*sky=*/true);
     }
+
+    // 主列表（提交最后 = 全局最后执行）：选中叠加层
+    cmd->beginRenderPass(rpLoad);
+    drawSelectionOverlay(cmd, scene, settings, tileVP, drawList);
+    cmd->endRenderPass();
+
     m_threadPool->waitAll();
     const auto tWait = std::chrono::high_resolution_clock::now();
 
-    cmd->beginRenderPass(rpLoad);
-    cmd->pushDebugLabel("RhiScene");
-    drawSceneTail(cmd, scene, settings, tileCam, tileVP, transparent, drawList);
-    cmd->endRenderPass();
-
     if (mtStats) {
-        const auto tEnd = std::chrono::high_resolution_clock::now();
         static int mtFrames = 0;
-        static double acc[5] = {};
-        acc[0] += std::chrono::duration<double, std::milli>(tWait - tMT0).count();
-        acc[1] += std::chrono::duration<double, std::milli>(tEnd - tWait).count();
+        static double acc[6] = {};
+        acc[0] += std::chrono::duration<double, std::milli>(tWait1 - tMT0).count();
+        acc[1] += std::chrono::duration<double, std::milli>(tWait - tWait1).count();
+        acc[2] += std::chrono::duration<double, std::milli>(tWait - tMT0).count();
         if (++mtFrames % 60 == 0) {
-            char line[256]; int off = 0;
+            char line[320]; int off = 0;
             off += std::snprintf(line + off, sizeof(line) - off,
-                                 "[MTSTAT] submitWait=%.2fms mainTail=%.2fms batches=[",
-                                 acc[0] / 60.0, acc[1] / 60.0);
-            for (int b = 1; b <= mtThreads && off < (int)sizeof(line) - 16; ++b)
-                off += std::snprintf(line + off, sizeof(line) - off, " %.2f", mtBatchMs[b]);
+                                 "[MTSTAT] wave1=%.2fms wave2=%.2fms total=%.2fms chunks=[",
+                                 acc[0] / 60.0, acc[1] / 60.0, acc[2] / 60.0);
+            for (size_t i = 1; i < mtBatchMs.size() && off < (int)sizeof(line) - 16; ++i)
+                if (mtBatchMs[i] > 0.0)
+                    off += std::snprintf(line + off, sizeof(line) - off, " %.2f", mtBatchMs[i]);
             ENGINE_LOG_INFO("%s ]", line);
-            acc[0] = acc[1] = 0;
+            acc[0] = acc[1] = acc[2] = 0;
         }
     }
 }
 
-// ---- 场景尾段：天空盒 + 透明 + 选中叠加层（调用前 render pass 已开启）----
+// ---- 场景尾段（单线程路径）：天空盒 + 透明 + 选中叠加层 ----
 void ScenePass::drawSceneTail(rhi::IRHICommandList* cmd, Scene* scene, RenderSettings* settings,
                               const std::shared_ptr<Camera>& tileCam, const Matrix& tileVP,
                               const std::vector<std::shared_ptr<BaseDraw>>& transparent,
@@ -235,6 +263,13 @@ void ScenePass::drawSceneTail(rhi::IRHICommandList* cmd, Scene* scene, RenderSet
             sky->drawSky(cmd, tileCam->GetViewMatrix(), tileCam->GetProjectMatrix());
     }
     for (auto& obj : transparent) obj->draw(cmd, tileVP);
+    drawSelectionOverlay(cmd, scene, settings, tileVP, drawList);
+}
+
+// ---- 选中叠加层（描边/线框；透明之后全局最后）----
+void ScenePass::drawSelectionOverlay(rhi::IRHICommandList* cmd, Scene* scene, RenderSettings* settings,
+                                     const Matrix& tileVP,
+                                     const std::vector<std::shared_ptr<BaseDraw>>& drawList) {
     if (settings->selectedId != 0 && settings->selectionStyle >= 1) {
         for (auto& obj : drawList) {
             if (obj->GetID() != settings->selectedId) continue;

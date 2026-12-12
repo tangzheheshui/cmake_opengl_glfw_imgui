@@ -23,8 +23,15 @@ bool Mesh::draw(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, 
     return true;
 }
 
-void Mesh::setBoneMat(std::shared_ptr<std::vector<glm::mat4>> mat) {
-    if (m_pass) m_pass->m_matBone = mat;
+void Mesh::setBoneMat(std::shared_ptr<std::vector<glm::mat4>> mat, int boneCount) {
+    if (m_pass) {
+        m_pass->m_matBone = mat;
+        m_pass->m_boneCount = boneCount;   // R2：按需上传（<0 = 用满容量）
+    }
+}
+
+void Mesh::invalidateTexBinds() {
+    if (m_pass) m_pass->invalidateTexBinds();
 }
 
 std::shared_ptr<MeshData> Mesh::meshData() const {

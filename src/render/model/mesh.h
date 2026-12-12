@@ -26,7 +26,7 @@ class Mesh {
 public:
     Mesh(std::shared_ptr<MeshData> meshData, std::shared_ptr<Material> matData);
     bool draw(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, int numViewpoit = 1, float opacity = 1.0f);
-    void setBoneMat(std::shared_ptr<std::vector<glm::mat4>> mat);
+    void setBoneMat(std::shared_ptr<std::vector<glm::mat4>> mat, int boneCount = -1);   // E6/R2：count = 实际用到的骨骼数
     // 几何共享（合批前置）：模型解析缓存取回 MeshData 用
     std::shared_ptr<MeshData> meshData() const;
     // PBR：取材质（供 Model::setMetallic/setRoughness 等写入 PBR 参数）
@@ -40,6 +40,8 @@ public:
     // D8 扩展：选中效果叠加层（描边/线框）
     bool drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
                           const std::vector<Matrix>& matModel, int style);
+    // R1：材质纹理变化后失效绑定缓存
+    void invalidateTexBinds();
 private:
     std::shared_ptr<MeshPass> m_pass;
 };

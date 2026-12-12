@@ -121,6 +121,13 @@ void build(int argc, char** argv, const std::string& rootPath) {
     auto pScene = RenderSystem::getInstance().GetCurScene();
     if (!pScene) return;
     auto& settings = RenderSystem::getInstance().settings();
+    // E7/M1：多线程与透明压测开关（脚本化基准用）
+    if (const char* v = argValue(argc, argv, "mt")) {
+        settings.mtThreads = std::atoi(v);
+    }
+    if (argValue(argc, argv, "mt-stats"))    settings.mtStats = true;
+    if (argValue(argc, argv, "frame-stats")) settings.frameStats = true;
+    if (argValue(argc, argv, "xray"))        settings.xrayEnabled = true;   // 全场景透明 → M1 透明拆批
     const auto texPath = engine::fs::pathFromUtf8(rootPath) / "res" / "textures";
 
     // 骨骼动画（--anim-demo）：加载 cesiumman.glb（人形机器人）
