@@ -3,7 +3,7 @@
 // rgb = 对象 ID 编码色；alpha = 实例号+1 / 255（E7 逐实例拾取）。
 uniform vec4 uPickColor;
 
-in float vInstance;
+flat in float vInstance;
 out vec4 FragColor;
 
 void main()

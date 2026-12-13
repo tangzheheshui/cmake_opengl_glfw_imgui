@@ -178,13 +178,11 @@ void PickPass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
     const int fbH = static_cast<int>(fb.height);
     const int fbW = static_cast<int>(fb.width);
 
-    // 回读单点（行序镜像：VK row0 = 画面顶/鼠标原点，GL row0 = 画面底）
+    // 回读单点（H2 契约：ReadbackDesc y = 目标左上原点，后端内部消化行序）
     auto readAt = [&](int x, int y, unsigned char out[4]) -> bool {
         rhi::ReadbackDesc r;
         r.x = static_cast<uint32_t>(x);
-        r.y = (device->backend() == rhi::Backend::Vulkan)
-                  ? static_cast<uint32_t>(y)
-                  : (fbH > 0 ? static_cast<uint32_t>(fbH - 1 - y) : static_cast<uint32_t>(y));
+        r.y = static_cast<uint32_t>(y);
         r.width = 1; r.height = 1;
         return device->readbackTexture(colorTex, out, 4, r);
     };
@@ -201,9 +199,7 @@ void PickPass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
         std::vector<unsigned char> region(static_cast<size_t>(rw) * rh * 4);
         rhi::ReadbackDesc rr;
         rr.x = static_cast<uint32_t>(x0);
-        rr.y = (device->backend() == rhi::Backend::Vulkan)
-                   ? static_cast<uint32_t>(y0)
-                   : static_cast<uint32_t>(fbH - 1 - y1);
+        rr.y = static_cast<uint32_t>(y0);   // H2 契约：左上原点
         rr.width = static_cast<uint32_t>(rw);
         rr.height = static_cast<uint32_t>(rh);
         if (device->readbackTexture(colorTex, region.data(), region.size(), rr)) {

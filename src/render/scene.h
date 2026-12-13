@@ -18,6 +18,7 @@ class BaseDraw;
 class Line;
 class Shader;
 class Sky;
+class Model;
 class Camera;
 class CCameraController;
 
@@ -34,6 +35,7 @@ public:
 
     std::vector<std::shared_ptr<BaseDraw>> GetObjs() { return m_vec_drawobj; }
     void AddObj(std::shared_ptr<BaseDraw> obj);
+    uint64_t objVersion() const { return m_objVersion; }   // R3：缓存失效用
     // E7：按指针移除对象（UI 开关动态增删演示对象用）
     void RemoveObj(const std::shared_ptr<BaseDraw>& obj);
     // C2 收尾：多相机视口——tile i>0 依次使用加入的相机（tile 0 恒为主相机）
@@ -56,8 +58,13 @@ private:
     // 天空盒
     std::shared_ptr<Sky> mSkyBox;
     // 渲染对象
+    uint64_t m_objVersion = 0;   // R3：增删对象时递增
     std::vector<std::shared_ptr<BaseDraw>> m_vec_drawobj;
     std::vector<std::shared_ptr<BaseDraw>> m_vec_drawobj_blend;
+    // R3：Model 指针缓存——每帧对每个对象做 dynamic_pointer_cast（RTTI）是
+    // 大场景纯开销。AddObj/RemoveObj 时置脏，下一次查询重建，之后直读。
+    mutable std::vector<std::shared_ptr<Model>> m_castModels;
+    mutable uint64_t m_castVersion = 0;
     // E3：上次剔除计数（mutable：getSortedDrawList 是 const）
     mutable uint32_t _lastCulled = 0;
     // C2：多相机视口相机表

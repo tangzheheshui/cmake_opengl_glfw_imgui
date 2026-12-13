@@ -2,6 +2,7 @@
 //  GLDevice.cpp
 //
 #include "GLDevice.h"
+#include <cstring>
 #include <filesystem>
 #include "fs/FilePathUtil.h"
 #include <cstdio>
@@ -668,7 +669,23 @@ bool GLDevice::readbackTexture(TextureHandle tex, void* outData, size_t outSize,
         return false;
     }
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(rb.x, rb.y, w, h, dataFmt, dataType, outData);
+    // H2 契约：ReadbackDesc 的 y = 目标左上原点（row0 = 画面顶），与 VK 一致。
+    // GL FBO 原点在左下 → y 翻转换算；读出后行序再翻一次，输出 row0 = 画面顶。
+    const GLint glY = static_cast<GLint>(mipH) - static_cast<GLint>(rb.y) - static_cast<GLint>(h);
+    glReadPixels(static_cast<GLint>(rb.x), glY, static_cast<GLsizei>(w),
+                 static_cast<GLsizei>(h), dataFmt, dataType, outData);
+    {
+        // 行序翻转（就地，首尾行交换）
+        std::vector<unsigned char> row(static_cast<size_t>(w) * bpp);
+        auto* base = static_cast<unsigned char*>(outData);
+        for (uint32_t yTop = 0, yBot = h - 1; yTop < yBot; ++yTop, --yBot) {
+            const size_t a = static_cast<size_t>(yTop) * w * bpp;
+            const size_t b2 = static_cast<size_t>(yBot) * w * bpp;
+            std::memcpy(row.data(), base + a, static_cast<size_t>(w) * bpp);
+            std::memcpy(base + a, base + b2, static_cast<size_t>(w) * bpp);
+            std::memcpy(base + b2, row.data(), static_cast<size_t>(w) * bpp);
+        }
+    }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glDeleteFramebuffers(1, &fbo);
     return true;
