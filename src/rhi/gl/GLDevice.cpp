@@ -726,6 +726,52 @@ void GLDevice::onResize(int width, int height) {
 }
 
 void GLDevice::present() {
+    // RHI_PROBE / RHI_DUMP（第 N 帧回读验证，--dump-frame=N 可调目标帧）：
+    // 必须在 swap 之前读，交换后默认帧缓冲内容不可靠。
+    static bool probeEnabled = (std::getenv("RHI_PROBE") != nullptr);
+    static bool dumpEnabled  = (std::getenv("RHI_DUMP")  != nullptr);
+    static int probeFrameTarget = [] {
+        const char* e = std::getenv("RHI_DUMP_FRAME");
+        return e ? std::atoi(e) : 30;
+    }();
+    static int probeFrame = 0;
+    if ((probeEnabled || dumpEnabled) && ++probeFrame == probeFrameTarget) {
+        const int w = static_cast<int>(_size.width);
+        const int h = static_cast<int>(_size.height);
+        if (w > 0 && h > 0) {
+            if (probeEnabled) {
+                char line[256]; int off = 0;
+                off += std::snprintf(line + off, sizeof(line) - off, "[GLPROBE] srgb=%d",
+                                     glIsEnabled(GL_FRAMEBUFFER_SRGB) ? 1 : 0);
+                for (int i = 1; i <= 6; ++i) {
+                    const int y = h * i / 8;
+                    unsigned char p[4] = {0, 0, 0, 0};
+                    glReadPixels(w / 2, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+                    off += std::snprintf(line + off, sizeof(line) - off,
+                                         " y%d=%d,%d,%d", y, p[0], p[1], p[2]);
+                }
+                ENGINE_LOG_INFO("%s", line);
+            }
+            if (dumpEnabled) {
+                std::vector<unsigned char> pix(static_cast<size_t>(w) * h * 4);
+                glPixelStorei(GL_PACK_ALIGNMENT, 1);
+                glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pix.data());
+                std::error_code ec;
+                auto tmpDir = std::filesystem::temp_directory_path(ec);
+                if (ec) tmpDir = ".";
+                FILE* fp = engine::fs::openWrite(tmpDir / "frame_gl.ppm");
+                if (fp) {
+                    std::fprintf(fp, "P6\n%d %d\n255\n", w, h);
+                    for (int y = h - 1; y >= 0; --y) {   // GL 原点左下，翻转行序
+                        const unsigned char* row = pix.data() + static_cast<size_t>(y) * w * 4;
+                        for (int x = 0; x < w; ++x) fwrite(row + x * 4, 1, 3, fp);
+                    }
+                    std::fclose(fp);
+                }
+            }
+            std::fflush(stdout);
+        }
+    }
     // 宿主拥有窗口与交换时机策略（vsync 等）；RHI 只转发回调
     if (_window.swapBuffers) {
         _window.swapBuffers(_window.swapUser);
