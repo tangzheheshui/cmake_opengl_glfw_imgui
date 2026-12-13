@@ -372,54 +372,85 @@ tr:last-child td{border-bottom:none}
   </div>
 
   <div class="steps">
-    <div class="step"><div class="sl"><div class="sn">启动 · 1</div><div class="st">选后端</div><div class="sd">环境变量 &gt; backend.cfg &gt; 默认 GL；无 VK 编译则回退</div></div>
-      <div class="sr"><pre>useVulkan = getenv("RHI_BACKEND") 含 "vulkan"
-        || backend.cfg 首词为 "1"/"vulkan";
-#if !ENGINE_HAS_VULKAN  → useVulkan 强制 false（回退 GL）</pre></div></div>
-    <div class="step"><div class="sl"><div class="sn">启动 · 2</div><div class="st">建窗口 / GL 上下文</div><div class="sd">VK 模式不建 GL 上下文（NO_API）；GL 模式要 sRGB capable</div></div>
-      <div class="sr"><pre>host.createWindow(1600, 900, useVulkan, &err);
-// GLFW_NO_API 或 3.3-core + GLFW_SRGB_CAPABLE
-// 顺手装好 鼠标/滚轮/按键/framebuffer 回调</pre></div></div>
-    <div class="step"><div class="sl"><div class="sn">启动 · 3</div><div class="st">填 DeviceDesc</div><div class="sd">只是一张参数表：尺寸 + 原生窗口 + 两个回调 + 着色器路径</div></div>
-      <div class="sr"><pre>host.buildDeviceDesc(useVulkan, &err);
-// desc.window.handle = _window; swapBuffers = swapAdapter;
-// desc.createSurface = glfwCreateWindowSurface 回调（VK）
-// desc.shaderRootPath = &lt;root&gt;/res/shaders(_vk)/</pre></div></div>
-    <div class="step"><div class="sl"><div class="sn">启动 · 4</div><div class="st">引擎初始化（设备在此出生）</div><div class="sd">app 递表不递设备；引擎建、引擎毁</div></div>
-      <div class="sr"><pre>RenderSystem::InitDesc d;
-d.deviceDesc = host.deviceDesc();   // 模式 2：引擎自建
-d.frameWidth/Height = 像素尺寸; d.windowWidth/Height = 逻辑尺寸;
-RenderSystem::getInstance().init(d, &err);
-onWindowSizeChanged(fbW, fbH);      // 初始视口</pre></div></div>
-    <div class="step"><div class="sl"><div class="sn">启动 · 5</div><div class="st">资源预载 + 开关注入</div><div class="sd">纹理/字体是 app 的职责，引擎不假设资源布局</div></div>
-      <div class="sr"><pre>renderSys.preloadTextures(root + "/res");
-renderSys.GetFontMng()-&gt;LoadFont(root + "/res/font/arial.ttf", 48);
-if (getenv("RHI_SMOKE")) settings().rhiSmokeTriangle = true;  // …等同理</pre></div></div>
-    <div class="step"><div class="sl"><div class="sn">启动 · 6</div><div class="st">初始化 ImGui（必须晚于设备）</div><div class="sd">VK 后端要现成的 instance/device/queue，顺序反了在驱动里崩</div></div>
-      <div class="sr"><pre>host.initImGui(useVulkan);
-// VK：从 nativeHandles() 拿 instance/device，_imguiDescriptorPool 自建
-// MSAA 时必须设 InitInfo.MSAASamples（否则验证层每帧报错）</pre></div></div>
-    <div class="step"><div class="sl"><div class="sn">启动 · 7</div><div class="st">装配场景</div><div class="sd">鸭子群 / 坐标轴 / 天空盒 / 文字；演示开关也是环境变量</div></div>
-      <div class="sr"><pre>SceneDemo::buildScene(proPath, useVulkan);</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 1</div><div class="st">选后端</div><div class="sd">环境变量/参数 &gt; backend.cfg &gt; 默认 GL；无 VK 编译则回退</div></div>
+      <div class="sr"><pre>getenv("RHI_BACKEND") / argv["--backend"] / 读 backend.cfg 文件
+// 无库调用，纯 C 标准库：getenv/strcmp/ifstream</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 2</div><div class="st">建窗口（GLFW 库）</div><div class="sd">真正创建 OS 窗口的是 glfwCreateWindow</div></div>
+      <div class="sr"><pre>glfwInit();                                              // 初始化 GLFW 库
+glfwWindowHint(GLFW_CLIENT_API,
+               useVulkan ? GLFW_NO_API : GLFW_OPENGL_API); // VK 不建 GL 上下文
+glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);             // GL: 3.3 core
+glfwWindowHint(GLFW_SRGB_CAPABLE, GLFW_TRUE);              // sRGB 写编码
+_window = glfwCreateWindow(1600, 900, "LearnOpenGL", NULL, NULL);
+glfwMakeContextCurrent(_window);                           // GL 上下文设为当前
+gladLoadGLLoader((GLADloadproc)glfwGetProcAddress);        // 载入 GL 函数指针
+glfwSetFramebufferSizeCallback(_window, ...);              // ×5：鼠标/滚轮/键</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 3</div><div class="st">填 DeviceDesc 参数表</div><div class="sd">纯 struct 赋值，无调用——引擎的「开机参数」</div></div>
+      <div class="sr"><pre>desc.width = 3200; desc.height = 1800;          // framebuffer 像素
+desc.window.handle   = _window;                  // 原生窗口指针
+desc.window.swapBuffers = &swapAdapter;          // 函数指针 → GL 呈现用
+desc.createSurface   = [](instance) {            // VK 建面回调
+    glfwCreateWindowSurface((VkInstance)instance, _window, NULL, &surface);
+};
+desc.shaderRootPath = "&lt;root&gt;/res/shaders(_vk)/";</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 4</div><div class="st">引擎初始化（真实 VK 调用序列）</div><div class="sd">GL 模式几乎无创建（GL 状态即设备）；失败自动回退 GL</div></div>
+      <div class="sr"><pre>// Vulkan 模式内部依次调用：
+vkCreateInstance / vkCreateDebugUtilsMessengerEXT   // 实例 + 调试
+glfwCreateWindowSurface(instance, _window, ...)     // 建交换面
+vkEnumeratePhysicalDevices → vkCreateDevice          // 选卡 + 逻辑设备
+vkGetDeviceQueue → vkCreateSwapchainKHR              // 队列 + 交换链
+vkCreateFence / vkCreateSemaphore ×N                 // 两帧在飞同步
+vkCreateDescriptorSetLayout / vkCreateDescriptorPool // 帧内环描述符
+// GL 模式：无创建动作（GL 无设备概念，上下文已在启动 · 2 建好）</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 5</div><div class="st">资源预载（stb_image / FreeType）</div><div class="sd">磁盘 → 内存解码缓存；GPU 上传推迟到首次绘制</div></div>
+      <div class="sr"><pre>std::filesystem::directory_iterator("res/...")  // 遍历 png/jpg/tga
+stbi_load_from_memory(fileData, ..., &w, &h, &ch, 0);   // 解码像素
+// 字体：FT_Init_FreeType → FT_New_Memory_Face(face) → FT_Set_Pixel_Sizes
+// SDF 图集：FT_Load_Char 逐字形 + CPU 距离场计算（纯 CPU）</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 6</div><div class="st">ImGui 初始化（ImGui 官方后端）</div><div class="sd">必须晚于设备：VK 后端要现成的 instance/device</div></div>
+      <div class="sr"><pre>ImGui::CreateContext();
+ImGui_ImplGlfw_InitForOpenGL(_window, true);
+// GL：ImGui_ImplOpenGL3_Init("#version 330")
+// VK：vkCreateDescriptorPool(ImGui 专用) → ImGui_ImplVulkan_Init(&info)
+// VK 且 MSAA：info.MSAASamples 必须等于设备采样数（否则每帧验证层报错）</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">启动 · 7</div><div class="st">装配场景（Assimp 解析）</div><div class="sd">鸭子群/坐标轴/天空盒/文字； Assimp 读模型</div></div>
+      <div class="sr"><pre>Assimp::Importer importer;
+scene = importer.ReadFile("duck.dae",
+       aiProcess_Triangulate | aiProcess_FlipUVs);   // 网格/材质/骨骼/动画
+// 天空盒：stbi_load ×6 面 → GPU cubemap（首次绘制时）</pre></div></div>
 
-    <div class="step"><div class="sl"><div class="sn">每帧 · A</div><div class="st">推动画状态</div><div class="sd">骨骼矩阵等每帧状态先算好</div></div>
-      <div class="sr"><pre>renderSys.update();</pre></div></div>
-    <div class="step"><div class="sl"><div class="sn">每帧 · B</div><div class="st">UI 帧（ImGui）</div><div class="sd">面板在这里改 settings；菜单回调可动态增删对象</div></div>
-      <div class="sr"><pre>host.newFrameImGui(useVulkan);
-ImGui::NewFrame();
-DebugPanel::draw(renderSys.settings(), renderSys.rhiDevice());
-ImGui::Render();</pre></div></div>
-    <div class="step"><div class="sl"><div class="sn">每帧 · C</div><div class="st">完整一帧</div><div class="sd">beginFrame → 场景 → overlay 合成 → endFrame → present</div></div>
-      <div class="sr"><pre>renderSys.renderFrame();</pre></div></div>
-    <div class="step"><div class="sl"><div class="sn">每帧 · D</div><div class="st">事件轮询</div><div class="sd">回调只记状态，渲染在下一帧 C 步发生</div></div>
+    <div class="step"><div class="sl"><div class="sn">每帧 · A</div><div class="st">动画状态（glm CPU 计算）</div><div class="sd">骨骼矩阵每帧先算好，绘制时上传</div></div>
+      <div class="sr"><pre>ticks = fmod(elapsed秒 × ticksPerSecond, duration);
+// 每节点：matCur = 父.matCur × 关键帧插值(ticks) → 骨骼矩阵 = matCur × 逆绑定</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">每帧 · B</div><div class="st">ImGui 新帧</div><div class="sd">面板在此改参数/开关对象</div></div>
+      <div class="sr"><pre>ImGui_ImplOpenGL3_NewFrame();   // VK: ImGui_ImplVulkan_NewFrame()
+ImGui_ImplGlfw_NewFrame();
+ImGui::NewFrame();  DebugPanel::draw(...);  ImGui::Render();</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">每帧 · C</div><div class="st">完整一帧（真实 API 链）</div><div class="sd">这是引擎内部的调用序列——最终都落到右列这些库函数</div></div>
+      <div class="sr"><pre>VK：vkAcquireNextImageKHR(取图) → vkResetCommandBuffer → vkCmdBeginRendering
+  → vkCmdBindPipeline / vkCmdPushConstants / vkCmdBindDescriptorSets
+  → vkCmdBindVertexBuffers / vkCmdDrawIndexed ×N（含阴影深度 pass）
+  → vkCmdEndRendering → vkQueueSubmit(fence) → vkQueuePresentKHR
+GL：glViewport/glClear → glUseProgram → glUniform* → glBindTexture
+  → glBindVertexArray → glDrawElementsInstanced ×N
+  → glfwSwapBuffers(_window)   // 呈现 = 交换缓冲</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">每帧 · D</div><div class="st">事件轮询</div><div class="sd">回调只记坐标/键状态</div></div>
       <div class="sr"><pre>glfwPollEvents();</pre></div></div>
 
-    <div class="step"><div class="sl"><div class="sn">关闭 · 1</div><div class="st">先杀 UI</div><div class="sd">ImGui 还引用着 device 的资源，必须第一个走</div></div>
-      <div class="sr"><pre>host.shutdownImGui(useVulkan);   // 内部先 vkDeviceWaitIdle</pre></div></div>
-    <div class="step"><div class="sl"><div class="sn">关闭 · 2</div><div class="st">引擎收摊（含设备）</div><div class="sd">场景/字体/延迟销毁队列/设备，顺序在引擎内</div></div>
-      <div class="sr"><pre>RenderSystem::getInstance().shutdown();</pre></div></div>
-    <div class="step"><div class="sl"><div class="sn">关闭 · 3</div><div class="st">最后杀窗口</div><div class="sd">单例静态析构在窗口销毁之后——所以资源绝不能留到那时再放</div></div>
-      <div class="sr"><pre>glfwTerminate();</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">关闭 · 1</div><div class="st">先杀 ImGui</div><div class="sd">它引用设备资源，必须第一个走</div></div>
+      <div class="sr"><pre>ImGui_ImplOpenGL3_Shutdown();   // VK: ImGui_ImplVulkan_Shutdown()
+ImGui_ImplGlfw_Shutdown();
+ImGui::DestroyContext();
+vkDestroyDescriptorPool(ImGui 池)   // 仅 VK</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">关闭 · 2</div><div class="st">引擎收摊（真实销毁序列）</div><div class="sd">先等 GPU 用完，再按依赖逆序销毁</div></div>
+      <div class="sr"><pre>vkDeviceWaitIdle                     // GPU 收尾
+vkDestroyImageView/vkDestroySwapchainKHR/vkDestroyImage
+vkDestroyBuffer / vkDestroyImage / vkDestroyPipeline ...   // 延迟队列清算
+vkDestroyDevice → vkDestroySurfaceKHR → vkDestroyInstance
+// GL：glDeleteBuffers / glDeleteTextures / glDeleteProgram / glDeleteVertexArrays</pre></div></div>
+    <div class="step"><div class="sl"><div class="sn">关闭 · 3</div><div class="st">最后杀窗口（GLFW）</div><div class="sd">单例静态析构在窗口销毁之后——资源不能留到那时再放</div></div>
+      <div class="sr"><pre>glfwDestroyWindow(_window);
+glfwTerminate();     // GLFW 库收尾</pre></div></div>
   </div>
 
   <div class="note">
@@ -439,28 +470,40 @@ ImGui::Render();</pre></div></div>
 m_rhiDevice   = m_ownedDevice.get();          // 门面
 _backend      = m_rhiDevice-&gt;backend();
 createSmokeTriangle(); createTexturedQuad();  // 验证设施（env 触发）
-runChurnTest();                               // RHI_CHURN 压测</pre></div></div>
+runChurnTest();                               // RHI_CHURN 压测
+// ↓ 真身（VK）：内部即 vkCreateInstance / vkCreateDevice / vkCreateSwapchainKHR 系列
+//   失败自动回退 GL（重建窗口重 init）</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">update</div><div class="st">推进每帧状态</div><div class="sd">骨骼动画时钟在这里走（E6 曾是空函数——动画不动的根因）</div></div>
       <div class="sr"><pre>for (auto& obj : mCurScene-&gt;GetObjs()) obj-&gt;update();
 // Model::update：ticks = elapsed × tps % duration → updateNode → 骨骼矩阵</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">renderFrame · 1</div><div class="st">beginFrame</div><div class="sd">失败（交换链重建）= 整帧跳过；两帧在飞的入口</div></div>
-      <div class="sr"><pre>if (!m_rhiDevice-&gt;beginFrame()) return;</pre></div></div>
+      <div class="sr"><pre>if (!m_rhiDevice-&gt;beginFrame()) return;
+// ↓ 真身（VK）：vkAcquireNextImageKHR 取图 + fence 检查 + uniform 环归零
+//   （GL：帧号推进 + 延迟销毁清账，无库调用）</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">renderFrame · 2</div><div class="st">拾取两阶段</div><div class="sd">悬停节流后请求；解码 selectedId / selectedInstance（E7）</div></div>
       <div class="sr"><pre>runRenderTargetReadbackTest();
-PickPass.run();            // 阶段0 渲 ID 图 → 阶段1 回读解码</pre></div></div>
+PickPass.run();            // 阶段0 渲 ID 图 → 阶段1 回读解码
+// ↓ 真身：vkCmdDrawIndexed 到离屏 RT + vkCmdCopyImage→buffer + 回读内存
+//   （GL：临时 FBO + glReadPixels）</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">renderFrame · 3</div><div class="st">场景编排</div><div class="sd">见下方「一帧内」与 F1/F3 流程图</div></div>
       <div class="sr"><pre>ScenePass.record();
 //  内部：drawShadowPass → beginRenderPass(rpClear)
 //  → 多线程拆批(RHI_MT) 或 单线程 → 天空盒 → 透明 → 选中叠加层
-//  → setSrgbWrite(false) + overlayFn(cmd) → endRenderPass</pre></div></div>
+//  → setSrgbWrite(false) + overlayFn(cmd) → endRenderPass
+// ↓ 真身：上述每个「命令」最终 = vkCmd* 记录进命令缓冲（VK）
+//   或 gl* 立即执行（GL）——本层一行后端 API 都不出现</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">renderFrame · 4</div><div class="st">提交 + 呈现</div><div class="sd">VK：vkQueueSubmit 全部列表；GL：宿主 swapBuffers</div></div>
       <div class="sr"><pre>m_rhiDevice-&gt;endFrame();
-m_rhiDevice-&gt;present();</pre></div></div>
+m_rhiDevice-&gt;present();
+// ↓ 真身（VK）：vkEndCommandBuffer ×N → vkQueueSubmit(全部列表, fence)
+//   → vkQueuePresentKHR（GL：glfwSwapBuffers）</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">shutdown</div><div class="st">反序收摊</div><div class="sd">waitIdle → 释放 RT/场景/字体 → 设备（宿主递表模式含销毁）</div></div>
       <div class="sr"><pre>m_rhiDevice-&gt;waitIdle();
 if (m_pickRT.valid())   m_rhiDevice-&gt;destroyRenderTarget(m_pickRT);
 m_fontMng.reset(); mCurScene.reset();
-m_ownedDevice.reset();  m_rhiDevice = nullptr;</pre></div></div>
+m_ownedDevice.reset();  m_rhiDevice = nullptr;
+// ↓ 真身（VK）：vkDeviceWaitIdle → vkDestroy* 全家族 → vkDestroyDevice
+//   → vkDestroySurfaceKHR → vkDestroyInstance（GL：glDelete* 家族）</pre></div></div>
 
     <div class="step"><div class="sl"><div class="sn">Scene · 排序</div><div class="st">一帧画哪些、什么顺序</div><div class="sd">不透明按加入序；透明按视深降序（远→近）</div></div>
       <div class="sr"><pre>// Scene::getSortedDrawList(camPos, vp)
@@ -528,7 +571,10 @@ PipelineHandle createPipeline(const GraphicsPipelineDesc&amp;);
 RenderTargetHandle createRenderTarget(const RenderTargetDesc&amp;);
 UniformBlockHandle createUniformBlock(uint32_t size);
 SamplerHandle  createSampler(const SamplerDesc&amp;);
-// 生命周期：destroy* 只登记，帧末 GPU 用完才真删</pre></div></div>
+// 生命周期：destroy* 只登记，帧末 GPU 用完才真删
+// ↓ 真身（VK）：vkCreateBuffer / vkCreateImage / vkCreateGraphicsPipelines
+//   / vkCreateSampler + vkAllocateMemory（显存页子分配）
+//   （GL：glGenBuffers / glGenTextures / glCreateProgram——状态即设备）</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">录制 = 命令列表</div><div class="st">录一帧的全部动作</div><div class="sd">接口全集就这十几个方法——多一个都是接口膨胀</div></div>
       <div class="sr"><pre>beginRenderPass(desc) / endRenderPass()
 bindPipeline(pipe)
@@ -539,7 +585,11 @@ setBoneData(data, size)                     // E6：骨骼动画
 bindVertexBuffer(buf, binding) / bindIndexBuffer(buf)
 setViewport / setScissor / setSrgbWrite / viewportSize
 draw(n) / drawIndexed(count, instances, firstIndex)
-pushDebugLabel / popDebugLabel</pre></div></div>
+pushDebugLabel / popDebugLabel
+// ↓ 真身（VK）：vkCmdBindPipeline / vkCmdPushConstants / vkCmdBindDescriptorSets
+//   / vkCmdBindVertexBuffers / vkCmdDrawIndexed——全是「记录」，提交才执行
+//   （GL：glUseProgram / glUniform* / glBindTexture / glDrawElementsInstanced
+//     ——同名动作「立即执行」，这就是录制器与翻译器的分野）</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">帧 = 三拍</div><div class="st">begin / end / present</div><div class="sd">begin 失败 = 整帧跳过；present 单独一步</div></div>
       <div class="sr"><pre>bool beginFrame();
 void endFrame();      // VK：vkQueueSubmit；GL：空操作（已即时执行）
@@ -549,7 +599,9 @@ void onResize(w, h);  void waitIdle();  bool deviceLost();</pre></div></div>
       <div class="sr"><pre>1. 录制顺序必须等于提交顺序：
    用过的附加列表（按创建顺序）→ 主列表
 2. 多线程并行录制只对 Vulkan 成立：
-   一条列表同时只归一个线程（一线程一列表一私有池）</pre></div></div>
+   一条列表同时只归一个线程（一线程一列表一私有池）
+// ↓ 底层对应：vkBeginCommandBuffer(私有 VkCommandPool) … vkEndCommandBuffer
+//   … vkQueueSubmit（顺序 = 列表创建序）；GL 无命令缓冲，天然串行</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">中性接口</div><div class="st">业务需要的差异点，收进契约而非后端判断</div><div class="sd">去后端化的口子只有这三个</div></div>
       <div class="sr"><pre>setSrgbWrite(bool)        // GL: FRAMEBUFFER_SRGB；VK: no-op
 viewportSize(w, h)        // 宽线展开换算像素→NDC
