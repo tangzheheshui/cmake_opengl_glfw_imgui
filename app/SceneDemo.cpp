@@ -28,6 +28,15 @@ std::string g_animRootPath;
 
 namespace SceneDemo {
 
+void SceneDemo_addDebugText() {
+    auto scene = RenderSystem::getInstance().GetCurScene();
+    if (!scene || g_animRootPath.empty()) return;
+    auto fontMng = RenderSystem::getInstance().GetFontMng();
+    auto objText = std::make_shared<CText>(std::weak_ptr<FontManager>(fontMng));
+    objText->SetText("test");
+    scene->AddObj(objText);
+}
+
 void buildScene(const std::string& rootPath, bool useVulkan) {
     (void)useVulkan;   // 地面已统一走 RHI，此参数暂不再区分后端
     g_animRootPath = rootPath;   // E6：面板动画开关要用
@@ -97,11 +106,7 @@ void buildScene(const std::string& rootPath, bool useVulkan) {
     pScene->AddObj(objLight);
     pScene->SetSkyBox(objSky);
 
-    // 调试文字（D4：SDF RHI 图集路径）
-    auto fontMng = RenderSystem::getInstance().GetFontMng();
-    auto objText = std::make_shared<CText>(std::weak_ptr<FontManager>(fontMng));
-    objText->SetText("test");
-    pScene->AddObj(objText);
+
 
     // 默认加载骨骼动画角色（cesiumman），静态 bind pose 显示（animationEnabled=false）
     setAnimatedDemo(true);

@@ -332,9 +332,11 @@ void GLCommandList::setBoneData(const void* data, uint32_t size) {
     const GLPipeline& pipe = _device->pipeline(_curPipeline);
     if (!pipe.program) return;
     pipe.program->use();
-    const GLint count = pipe.program->arrayElementCount("uFinalBonesMatrices");
-    if (count <= 0) return;   // 当前管线不消费骨骼矩阵（如拾取/阴影）
-    const uint32_t n = std::min<uint32_t>(static_cast<uint32_t>(count), size / sizeof(float) / 16);
+    // R2 修复：数量以调用方传入的 size 为准（MeshPass 按实际骨骼数传），
+    // 不能用 uniform location 当元素数——location 是任意小整数，会把上传
+    // 截断成几根骨骼，其余骨骼矩阵为 0 → 模型被撕向原点（GL 动画"拉扯"根因）。
+    const uint32_t n = size / (sizeof(float) * 16);
+    if (n == 0) return;
     pipe.program->setMat4Array("uFinalBonesMatrices",
                                static_cast<const float*>(data), static_cast<int>(n));
 }
