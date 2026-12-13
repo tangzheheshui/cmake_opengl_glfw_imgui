@@ -4,12 +4,17 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
-#include <stdexcept>
 
 FontManager::FontManager() {
-    if (FT_Init_FreeType(&ft)) {
-        throw std::runtime_error("ERROR::FREETYPE: Could not init FreeType library");
+    // F5 修复：这里曾是全仓唯一的 throw——FreeType 初始化失败时异常从
+    // RenderSystem::getInstance() 静态构造里炸出去（调试器停在 __cxa_throw，
+    // 表现为启动即崩）。降级为无字体模式：文字不可用，应用照常跑。
+    if (FT_Init_FreeType(&ft) || !ft) {
+        _ftOk = false;
+        ENGINE_LOG_ERROR("FREETYPE: init failed; text rendering disabled (app continues)");
+        return;
     }
+    _ftOk = true;
 }
 
 FontManager::~FontManager() {
@@ -20,6 +25,10 @@ FontManager::~FontManager() {
 }
 
 bool FontManager::LoadFont(const std::string& fontPath, unsigned int fontSize) {
+    if (!_ftOk) {
+        ENGINE_LOG_ERROR("FREETYPE: not initialized; LoadFont ignored");
+        return false;
+    }
     // 加载字体。A4: UTF-8 路径读入内存后 FT_New_Memory_Face
     //（Windows 上 FT_New_Face 的 char 路径按 ACP 解释，中文路径失败；
     //  缓冲与 face 同生命周期，见 FontManager.h 说明）
@@ -106,7 +115,7 @@ void edt2d(const std::vector<uint8_t>& bin, int w, int h,
 bool FontManager::buildSdfAtlas() {
     if (_sdfBuilt) return !_sdfAtlas.empty();
     _sdfBuilt = true;
-    if (!face) {
+    if (!face || !_ftOk) {
         ENGINE_LOG_WARN("[SDF] no font loaded; text atlas unavailable");
         return false;
     }

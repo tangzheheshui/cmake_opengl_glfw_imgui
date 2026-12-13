@@ -37,7 +37,8 @@ public:
     uint32_t sdfFontPixelSize() const { return _sdfFontPx; }
 
 private:
-    FT_Library ft;               // FreeType 库对象
+    FT_Library ft{};             // FreeType 库对象
+    bool _ftOk = false;          // FT 初始化成功标记（失败 = 无字体降级，不再抛异常）
     FT_Face face = nullptr;      // 字体面（每个字体文件对应一个 face）。
                                  // 必须初始化为空：VK 模式不加载引擎字体时，
                                  // ~FontManager 若对未初始化指针调 FT_Done_Face 会段错误
