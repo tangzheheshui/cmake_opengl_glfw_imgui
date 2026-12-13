@@ -37,6 +37,7 @@ void SceneDemo_addDebugText() {
     scene->AddObj(objText);
 }
 
+
 void buildScene(const std::string& rootPath, bool useVulkan) {
     (void)useVulkan;   // 地面已统一走 RHI，此参数暂不再区分后端
     g_animRootPath = rootPath;   // E6：面板动画开关要用

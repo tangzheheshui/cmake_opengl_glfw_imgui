@@ -12,7 +12,7 @@
 
 #include "RenderSystem.h"
 
-namespace SceneDemo { void SceneDemo_addDebugText(); }   // 大字调试文字开关（--text）
+#include "app/SceneDemo.h"   // 大字调试文字开关（--text）+ 动画开关
 #include "scene.h"
 #include "model/model.h"
 #include "object/Text.h"
@@ -149,14 +149,10 @@ void build(int argc, char** argv, const std::string& rootPath) {
         RenderSystem::getInstance().settings().animationEnabled = true;    // --anim：播放动画
     }
     if (argValue(argc, argv, "anim-demo")) {
-        auto m = std::make_shared<Model>();
-        m->LoadFile(engine::fs::utf8FromPath(
-            engine::fs::pathFromUtf8(rootPath) / "res" / "model" / "cesiumman.glb"));
-        m->setCount(1);
-        m->setPosition(0, {4.0f, 0.0f, 0.0f});   // 移到右侧，离鸭子群远一点
-        m->setScale(0, 4.0f);                    // 放大到 ~8 单位高，明显是个"人"
-        pScene->AddObj(m);
-        ENGINE_LOG_INFO("[ANIM] 角色已显示 (--anim-demo)");
+        // E7 修复：改走 SceneDemo::setAnimatedDemo 统一路径（g_animMan 防重入）。
+        // 旧实现自己 new 一个 Model，与 buildScene 默认加载的动画角色
+        // 叠在同一位置 z-fighting——两份拷贝马赛克混色 = "拉扯"观感。
+        SceneDemo::setAnimatedDemo(true);
     }
 
     // 压测场景（--stress=N）：N 个独立鸭子 = N 次 draw call，量化 CPU 录制瓶颈

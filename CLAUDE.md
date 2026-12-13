@@ -118,6 +118,7 @@ docs/4-RHI接口契约.md     RHI 保证什么、不能依赖什么
 docs/5-后端对照与差异.md  OpenGL 和 Vulkan 哪里不同
 docs/6-测试验证与性能基准.md  怎么证明一致、怎么达标
 docs/7-实现进度.md        做到哪了、下一步做什么
+docs/8-Vulkan多线程录制详解.md  Vulkan 帧生命周期与多线程拆批流程（见 README 文档清单）
 ```
 
 ## 文档约定（固定清单）

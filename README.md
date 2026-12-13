@@ -26,3 +26,4 @@ RHI_BACKEND=vulkan ./build/app/Debug/my_app
 5. [后端对照与差异](docs/5-后端对照与差异.md) —— OpenGL 和 Vulkan 哪里不同
 6. [测试验证与性能基准](docs/6-测试验证与性能基准.md) —— 怎么证明做得对
 7. [实现进度](docs/7-实现进度.md) —— 现在做到哪了、下一步做什么
+8. [Vulkan多线程录制详解](docs/8-Vulkan多线程录制详解.md) —— 帧生命周期、命令列表体系、两波次拆批、同步对象总账

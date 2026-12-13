@@ -13,6 +13,8 @@ namespace SceneDemo {
 void buildScene(const std::string& rootPath, bool useVulkan);
 // E6：骨骼动画角色显隐（UI 开关用；首次开启时加载 cesiumman.glb）
 void setAnimatedDemo(bool visible);
+// 大字调试文字（--text 参数 / 面板可加；默认场景不含）
+void SceneDemo_addDebugText();
 }
 
 #endif /* SceneDemo_h */
