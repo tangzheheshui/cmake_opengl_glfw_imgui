@@ -57,7 +57,10 @@ VulkanDevice::VulkanDevice(const DeviceDesc& desc, std::string& outError)
         outError = "offscreen Vulkan device not supported yet (C4/F1)";
         return;
     }
-    createInstance();
+    if (!createInstance()) {
+        outError = "vkCreateInstance failed (debugger/MoltenVK restriction or driver issue)";
+        return;
+    }
     if (!createSurface(outError)) return;
     pickPhysicalDevice();
     // A3: 能力探测（启动日志打印能力表，多机验证的第一手资料）
@@ -148,7 +151,7 @@ VulkanDevice::~VulkanDevice() {
     if (_instance) vkDestroyInstance(_instance, nullptr);
 }
 
-void VulkanDevice::createInstance() {
+bool VulkanDevice::createInstance() {
     // 1) 平台 surface 扩展：宿主显式提供（instanceExtensions）优先；
     //    否则按 NativeWindowType 推导（C1a，RHI 不依赖任何窗口库）
     std::vector<const char*> exts;
@@ -225,13 +228,21 @@ void VulkanDevice::createInstance() {
     if (hasPortability) {
         ci.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
     }
-    VK_CHECK(vkCreateInstance(&ci, nullptr, &_instance));
+    // F5 修复：vkCreateInstance 失败（如调试器下 MoltenVK surface 权限 -6）
+    // 返回错误而非 abort——上层据此走 GL 自动回退，不再直接崩溃
+    const VkResult instR = vkCreateInstance(&ci, nullptr, &_instance);
+    if (instR != VK_SUCCESS) {
+        ENGINE_LOG_ERROR("[VK] vkCreateInstance failed (%d) — host may fall back to OpenGL",
+                         static_cast<int>(instR));
+        return false;
+    }
     _debugUtilsEnabled = hasDebugUtils;
 
     if (_validationEnabled) {
         ENGINE_LOG_INFO("[VK] validation layer enabled");
         createDebugMessenger();
     }
+    return true;
 }
 
 void VulkanDevice::createDebugMessenger() {

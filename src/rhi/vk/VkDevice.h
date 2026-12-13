@@ -159,7 +159,7 @@ public:
 
 private:
     friend class VkCommandList;
-    void createInstance();
+    bool createInstance();   // 失败返回 false（外层置 outError → 触发 GL 自动回退）
     bool createSurface(std::string& outError);   // C1a：externalSurface → 回调 → 平台自建
     void pickPhysicalDevice();
     void createLogicalDevice();

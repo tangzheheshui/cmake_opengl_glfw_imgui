@@ -118,9 +118,36 @@ int main(int argc, char** argv) {
     initDesc.windowWidth  = static_cast<uint32_t>(winW);
     initDesc.windowHeight = static_cast<uint32_t>(winH);
     if (!RenderSystem::getInstance().init(initDesc, &err)) {
-        std::cout << "Failed to init RenderSystem: " << err << std::endl;
-        glfwTerminate();
-        return -1;
+        // 文档承诺的 GL 自动回退：VK 初始化失败（驱动/调试器限制）→ 重建
+        // GL 窗口（VK 模式的窗口是 NO_API，无 GL 上下文，必须重建）再 init。
+        // 典型场景：F5 调试器下 MoltenVK surface 创建被限制（vkCreateInstance -6）
+        if (!useVulkan) {
+            std::cout << "Failed to init RenderSystem: " << err << std::endl;
+            glfwTerminate();
+            return -1;
+        }
+        std::printf("[UI] Vulkan init failed (%s)\n[UI] falling back to OpenGL (window recreated with GL context)\n",
+                    err.c_str());
+        std::fflush(stdout);
+        if (!host.createWindow(1600, 900, /*useVulkan=*/false, &err)
+            || !host.buildDeviceDesc(/*useVulkan=*/false, &err)) {
+            std::cout << "GL fallback failed: " << err << std::endl;
+            glfwTerminate();
+            return -1;
+        }
+        glfwGetFramebufferSize(host.window(), &fbW, &fbH);
+        glfwGetWindowSize(host.window(), &winW, &winH);
+        initDesc.deviceDesc   = host.deviceDesc();
+        initDesc.frameWidth   = static_cast<uint32_t>(fbW);
+        initDesc.frameHeight  = static_cast<uint32_t>(fbH);
+        initDesc.windowWidth  = static_cast<uint32_t>(winW);
+        initDesc.windowHeight = static_cast<uint32_t>(winH);
+        if (!RenderSystem::getInstance().init(initDesc, &err)) {
+            std::cout << "Failed to init RenderSystem (GL fallback): " << err << std::endl;
+            glfwTerminate();
+            return -1;
+        }
+        useVulkan = false;   // ImGui 后端/直跑提示按实际后端走
     }
     RenderSystem::getInstance().onWindowSizeChanged(fbW, fbH);
 
