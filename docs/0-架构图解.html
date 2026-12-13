@@ -464,6 +464,27 @@ glfwTerminate();     // GLFW 库收尾</pre></div></div>
   <div class="pan-head"><span class="pnum">L2</span><span class="ptitle">渲染系统：编排者，不画一笔</span></div>
   <p class="lead"><code>RenderSystem</code> 决定这一帧「谁先谁后」，<code>Scene</code> 决定「画哪些、什么顺序」。它们不碰任何后端 API。</p>
 
+  <!-- m_rhiDevice 破题：它是什么、从哪来、到哪去 -->
+  <div class="flow">
+    <div class="ftitle">先破题 · m_rhiDevice 是什么？为什么渲染系统里到处都是它</div>
+      <div class="fnode start"><b>一句话：它就是「显卡设备」在本引擎里的替身（抽象接口指针）</b><div class="fd">所有该问显卡的事——建显存资源、开一帧、拿命令列表、汇报尺寸、报设备丢失——都问它。业务层只见 <code>IRHIDevice*</code> 接口；它背后是 VulkanDevice 或 GLDevice。</div></div>
+      <div class="farr">↓ 它从哪来（init 时出生，两种模式）</div>
+      <div class="fnode"><b>模式 2（默认）：引擎自己 new</b><div class="fd"><code>RenderSystem::init</code> 里调 <code>RHIFactory::createDevice(desc.deviceDesc)</code>——工厂按 desc.backend 造 VulkanDevice 或 GLDevice，返回 <code>IRHIDevice*</code>。存进 <b>m_ownedDevice（unique_ptr = 真正的主人，shutdown 时销毁）</b>，再把裸指针别名存进 <b>m_rhiDevice（日常使用）</b>。</div></div>
+      <div class="farr">或</div>
+      <div class="fnode"><b>模式 1：宿主递进来（借用）</b><div class="fd">宿主已自己建好设备（如 ImGui 共享同一设备场景），递 <code>initDesc.device = 现成设备</code>。此时 m_ownedDevice 为空、m_rhiDevice 指向宿主的设备，shutdown 不销毁。</div></div>
+      <div class="farr">↓ 它能干什么（渲染系统里每处 m_rhiDevice-&gt;xxx 对应的真实动作）</div>
+      <div class="fnode vk"><b>beginFrame / endFrame / present —— 帧的开关</b><div class="fd">VK：vkAcquireNextImageKHR 取图 → 帧末 vkQueueSubmit + vkQueuePresentKHR。GL：帧号推进 + 延迟销毁清账 / glfwSwapBuffers</div></div>
+      <div class="farr">↓</div>
+      <div class="fnode vk"><b>commandList() —— 每帧领一支「命令笔」</b><div class="fd">ScenePass/ShadowPass/PickPass 录制全靠它返回的 IRHICommandList*。VK：每条列表私有命令池+uniform 环（多线程录制的前提）</div></div>
+      <div class="farr">↓</div>
+      <div class="fnode vk"><b>createBuffer / createTexture / createPipeline / createRenderTarget —— 建显存资源</b><div class="fd">返回句柄（非对象指针）；VkMemoryAllocator 页子分配显存，GL 用 glGen* 。延迟销毁队列保证 GPU 用完才真删</div></div>
+      <div class="farr">↓</div>
+      <div class="fnode"><b>framebufferSize / onResize / waitIdle / deviceLost —— 附属服务</b><div class="fd">窗口尺寸（交换链重建）、GPU 收尾、设备丢失检测（优雅停帧不 abort）</div></div>
+      <div class="farr">↓ 它到哪去（shutdown 时死亡）</div>
+      <div class="fnode end"><b>m_rhiDevice = nullptr（此后任何解引用都不该发生）</b><div class="fd">单例静态析构发生在窗口销毁之后——所以资源必须在 shutdown 里放干净，不能留到那时（A3 教训）。这就是「渲染系统里到处是 m_rhiDevice-&gt;」的原因：它是唯一合法的「问显卡」通道。</div></div>
+    <div class="fnote2">为什么用「指针别名 + 主人分离」两个成员：借用模式下主人是宿主、自建模式下主人是 unique_ptr——m_rhiDevice 永远只是「用」的入口，不参与生死，避免误删。</div>
+  </div>
+
   <div class="steps">
     <div class="step"><div class="sl"><div class="sn">init</div><div class="st">建设备 + 建验证资源</div><div class="sd">两种模式：宿主递设备（借用）或递 DeviceDesc（引擎自建自毁）</div></div>
       <div class="sr"><pre>m_ownedDevice = RHIFactory::createDevice(desc.deviceDesc, &err);
