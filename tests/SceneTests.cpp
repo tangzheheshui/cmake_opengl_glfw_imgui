@@ -128,6 +128,8 @@ void build(int argc, char** argv, const std::string& rootPath) {
     if (argValue(argc, argv, "mt-stats"))    settings.mtStats = true;
     if (argValue(argc, argv, "frame-stats")) settings.frameStats = true;
     if (argValue(argc, argv, "xray"))        settings.xrayEnabled = true;   // 全场景透明 → M1 透明拆批
+    if (argValue(argc, argv, "pick-test"))   settings.pickTest = true;      // D2：拾取自检（帧 40 自动点选）
+    if (const char* v = argValue(argc, argv, "viewports")) settings.viewportCount = std::atoi(v);  // C2：2/4 分屏
     const auto texPath = engine::fs::pathFromUtf8(rootPath) / "res" / "textures";
 
     // 骨骼动画（--anim-demo）：加载 cesiumman.glb（人形机器人）
