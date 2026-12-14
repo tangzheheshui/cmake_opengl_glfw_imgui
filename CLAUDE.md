@@ -53,31 +53,42 @@ powershell -ExecutionPolicy Bypass -File scripts/package_win.ps1   # Windows：d
 
 ### 运行
 
+**项目不使用运行时环境变量**：后端与所有调试开关一律走命令行参数（或 UI 面板）。
+构建期例外只有 `VULKAN_SDK`（CMake 探测 SDK 位置）。
+
 ```bash
 # OpenGL 后端（默认）
 ./build/app/Debug/my_app
 
-# Vulkan 后端（开发期需 DYLD 路径让 GLFW 找到 loader；打包时 Frameworks 内嵌解决）
-DYLD_LIBRARY_PATH=/opt/homebrew/lib RHI_BACKEND=vulkan ./build/app/Debug/my_app
+# Vulkan 后端（macOS 开发期需 DYLD 路径让 GLFW 找到 loader；打包时 Frameworks 内嵌解决）
+DYLD_LIBRARY_PATH=/opt/homebrew/lib ./build/app/Debug/my_app --backend=vulkan
 
-# 环境变量
-#   RHI_BACKEND = opengl(默认) | vulkan（环境变量；优先级最高）
-#   backend.cfg  = 0 | 1（0=OpenGL，1=Vulkan；手改文件，重启生效；
-#                  优先级低于 RHI_BACKEND 环境变量；文件已 gitignore）
-#   RHI_SMOKE   = 1 强制显示 RHI 冒烟三角形（无 UI 场景验证用）
-#   RHI_PROBE   = 1 第 30 帧回读屏幕中心像素打印（渲染链路验证）
-#   RHI_ASYNC_DEMO = 1 后台预解析模型（E5；两端通用）
-#   RHI_ANIM_DEMO  = 1 骨骼动画演示（E6：cesiumman.glb RHI 蒙皮，两端通用）
-#   RHI_STRESS / RHI_MT / RHI_FRAME_STATS / RHI_MT_STATS —— 多线程录制压测与基准
-#     （性能数据必须 RHI_VK_VALIDATION=0：验证层会把并行录制串行化，见 docs/6）
-#   RHI_EXIT_AFTER = <帧数> 跑完 N 帧正常退出（冒烟/回归，验证析构与缓存落盘）
-#   RHI_VK_MULTILIST = 1 多命令列表提交顺序自检（附加列表先、主列表后）
-#   RHI_CMDLIST_CHURN = <N> 附加列表创建/销毁压测（验证不累积）
-#   RHI_TEX_CHURN = <N> 纹理创建/销毁压测（验证句柄槽位复用）
-#   RHI_VK_VALIDATION = 1 强制开验证层 / 0 强制关（Debug 构建默认开）
-#   RHI_VK_PIPELINE_CACHE = <path> 管线缓存位置 / 0 禁用
-#     （默认 res/shaders_vk/pipeline_cache.bin，已 gitignore）
+# 后端选择优先级：--backend 参数 > backend.cfg（0=GL / 1=VK，已 gitignore）> 默认 GL
 ```
+
+常用命令行参数：
+
+| 参数 | 作用 |
+|------|------|
+| `--backend=opengl\|vulkan` | 选后端（宿主职责，引擎不读） |
+| `--probe` | 第 30 帧回读采样点并打印（GL 调试） |
+| `--dump-frame=N` | 第 N 帧整帧导出 PPM（GL→frame_gl.ppm / VK→frame_vk.ppm） |
+| `--exit-after=N` | 跑 N 帧正常退出（冒烟/回归，验析构与缓存落盘） |
+| `--resize-at=N` | 第 N 帧改窗口尺寸（swapchain 重建回归） |
+| `--clip=N` | 剖切平面 |
+| `--debug-log` | stdout 无缓冲 + 崩溃 backtrace |
+| `--stress=N` | N 只鸭子压测（纯 draw call 压力） |
+| `--mt=N` / `--mt-stats` | 多线程录制线程数 / 分段计时（性能数据需关验证层） |
+| `--frame-stats` | 每 60 帧输出 cull+sort / record 耗时 |
+| `--anim-demo` / `--anim` / `--anim-static` | 骨骼动画：加载 / 播放 / 静态 bind pose |
+| `--pick-test` | 第 40 帧自动拾取一次（自检） |
+| `--shadow-demo` / `--pbr-demo` / `--pbr-tex` / `--courtyard` | 各测试场景 |
+| `--alpha-demo` / `--alpha=N` | 透明排序 / 指定透明度 |
+| `--display-mode=N` / `--sel-style=N` / `--xray` / `--cull-off` | 显示与剔除开关 |
+| `--viewport-cams` | 多相机多视口 |
+
+Vulkan 验证层：Debug 构建默认开，走 `DeviceDesc::enableValidation`（无环境变量开关）。
+管线缓存固定写 `res/shaders_vk/pipeline_cache.bin`（已 gitignore）。
 
 ## 目录结构
 

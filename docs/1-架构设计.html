@@ -293,20 +293,20 @@ footer{padding:36px 0 0;color:var(--tx3);font-size:13px;font-family:var(--mono);
   <p class="lead"><code>app/main.cpp</code> 是唯一一条从头到尾的线。它只有一百来行，但每一步的顺序都有原因。</p>
 
   <div class="chain">
-    <div class="cg"><div class="cn">01</div><div class="cb"><span class="lay">调试</span>看 <code>RHI_DEBUG_LOG</code>：有则把 stdout 设成无缓冲，并装 <code>installCrashBacktrace</code>。<span class="gray">先装，后面崩了才有栈。</span></div></div>
-    <div class="cg"><div class="cn">02</div><div class="cb"><span class="lay">选择</span>读 <code>RHI_BACKEND</code>，只认 <code>vulkan</code>，其他一律当 OpenGL。<span class="gray">引擎自己不读环境变量，这是宿主的活。</span></div></div>
+    <div class="cg"><div class="cn">01</div><div class="cb"><span class="lay">调试</span>看 <code>--debug-log</code>：有则把 stdout 设成无缓冲，并装 <code>installCrashBacktrace</code>。<span class="gray">先装，后面崩了才有栈。</span></div></div>
+    <div class="cg"><div class="cn">02</div><div class="cb"><span class="lay">选择</span>读命令行 <code>--backend</code>（无参数时读 backend.cfg），只认 <code>vulkan</code>，其他一律当 OpenGL。<span class="gray">引擎自己不读环境变量，这是宿主的活。</span></div></div>
     <div class="cg"><div class="cn">03</div><div class="cb"><span class="lay">兜底</span>若本二进制没编 Vulkan（<code>ENGINE_HAS_VULKAN=0</code>），打印提示并退回 GL。<span class="gray">只有这一种回退，运行期失败不回退。</span></div></div>
     <div class="cg"><div class="cn">04</div><div class="cb"><span class="lay">窗口</span><code>host.createWindow(1600, 900, useVulkan)</code>：建窗 + GL 上下文（GL 后端下 RHI 不建上下文，要求调用时已 current）。</div></div>
     <div class="cg"><div class="cn">05</div><div class="cb"><span class="lay">设备</span><code>host.buildDeviceDesc</code>：只填 <code>DeviceDesc</code>（窗口、<code>swapBuffers</code>、<code>createSurface</code>、后端）。<b>设备此刻还没出生</b>。</div></div>
     <div class="cg"><div class="cn">06</div><div class="cb"><span class="lay">引擎</span><code>RenderSystem::init(InitDesc)</code>：给 <code>deviceDesc</code>、资源根、<b>帧缓冲尺寸 + 窗口尺寸两套</b>（拾取坐标换算要用）。<b>设备在这里由引擎建出来</b>，随后 <code>onWindowSizeChanged</code>。</div></div>
-    <div class="cg"><div class="cn">07</div><div class="cb"><span class="lay">资源</span><code>preloadTextures</code>；<code>LoadFont</code>（<code>legacyGlGlyphs = !useVulkan</code>）；把 <code>RHI_SMOKE</code> / <code>RHI_TEXQUAD</code> / <code>RHI_CLIP</code> 映射进 <code>settings()</code>。</div></div>
+    <div class="cg"><div class="cn">07</div><div class="cb"><span class="lay">资源</span><code>preloadTextures</code>；<code>LoadFont</code>（<code>legacyGlGlyphs = !useVulkan</code>）；把 <code>--clip</code> 等参数映射进 <code>settings()</code>（早期 RHI_SMOKE/TEXQUAD 设施已移除）。</div></div>
     <div class="cg"><div class="cn">08</div><div class="cb"><span class="lay">UI</span><code>host.initImGui(useVulkan)</code>。<b>必须在设备之后</b>：Vulkan backend 要 instance / physicalDevice / device / queue 都已存在。</div></div>
     <div class="cg"><div class="cn">09</div><div class="cb"><span class="lay">场景</span><code>SceneDemo::buildScene</code>，然后主循环：<code>update</code> → <code>newFrameImGui</code> → <code>ImGui::NewFrame</code> → <code>DebugPanel::draw</code> → <code>renderFrame</code> → <code>glfwPollEvents</code>。</div></div>
   </div>
 
   <p>关闭是反过来再收一遍，而且是契约：<code>shutdownImGui</code>（先 <code>waitIdle</code>）→ <code>RenderSystem::shutdown</code>（<b>连同引擎自建的设备一起销毁</b>）→ <code>glfwTerminate</code>。设备放在 <code>shutdown</code> 里销毁，就是为了让「谁创建谁销毁」在代码里看得见：单例静态析构发生在 <code>main</code> 返回之后，那时窗口和上下文都没了，再释放 GPU 资源会崩。</p>
 
-  <p>主循环里还有三个「回归测试」的钩子，都挂在环境变量上：<code>RHI_EXIT_AFTER</code>（跑 N 帧退出，供 CI）、<code>RHI_RESIZE_AT</code>（指定帧改窗口尺寸，测交换链重建）、以及 <code>useVulkan</code> 这个 bool 从头传到底——<b>它是唯一允许在 app 层出现的后端知识</b>。</p>
+  <p>主循环里还有两个「回归测试」的钩子，都是命令行参数：<code>--exit-after</code>（跑 N 帧退出，供 CI）、<code>--resize-at</code>（指定帧改窗口尺寸，测交换链重建）、以及 <code>useVulkan</code> 这个 bool 从头传到底——<b>它是唯一允许在 app 层出现的后端知识</b>。</p>
 </section>
 
 <section id="s3">
@@ -516,21 +516,18 @@ bool useRHI = device &amp;&amp; (device-&gt;<span class="f">backend</span>() == 
 <section id="s10">
   <div class="sec-head"><span class="sec-num">11</span><span class="sec-title">验证设施，也是架构的一部分</span></div>
 
-  <p class="lead">这个仓库有个不常见的优点：<b>它把「怎么证明自己对」写进了运行时代码</b>，不是只写在文档里。全部挂在环境变量上，不影响正常跑。</p>
+  <p class="lead">这个仓库有个不常见的优点：<b>它把「怎么证明自己对」写进了运行时代码</b>，不是只写在文档里。全部走命令行参数（早期是环境变量，已统一改掉），不影响正常跑。</p>
 
   <table>
     <tr><th>开关 / 设施</th><th>验证什么</th><th>性质</th></tr>
-    <tr><td class="mono">RHI_SMOKE</td><td>最小三角形：RHI 链路通不通</td><td class="ok">永久</td></tr>
-    <tr><td class="mono">RHI_TEXQUAD</td><td>贴图四边形：纹理 + 描述符链路</td><td class="ok">永久</td></tr>
-    <tr><td class="mono">RHI_RT_TEST</td><td>离屏 RT + 回读中心/角落像素，两阶段状态机</td><td class="ok">永久（B4）</td></tr>
-    <tr><td class="mono">RHI_PICK_TEST</td><td>启动后自动在屏幕中心拾取一次</td><td class="ok">永久（D2）</td></tr>
-    <tr><td class="mono">RHI_CHURN</td><td>N 轮建/删纹理，压延迟销毁队列</td><td class="ok">永久（V3-0）</td></tr>
-    <tr><td class="mono">RHI_VK_VALIDATION</td><td>验证层开关（1 强制开 / 0 强制关，Debug 默认开）</td><td class="ok">永久（A1）</td></tr>
-    <tr><td class="mono">RHI_PROBE</td><td>第 30 帧回读屏幕中心</td><td class="wait">注释自述「M3 验证用，之后可移除」</td></tr>
-    <tr><td class="mono">RHI_DUMP</td><td>导出整帧 PPM</td><td class="ok">注释写明「正式调试设施」</td></tr>
-    <tr><td class="mono">selfTestAB</td><td>同帧两条路径各画一次，逐像素比</td><td class="ok">M4.2，迁移期最有价值的一个</td></tr>
-    <tr><td class="mono">RHI_VIEWPORTS</td><td>多视口划分</td><td class="ok">门禁里跑 4 视口</td></tr>
-    <tr><td class="mono">RHI_RESIZE_AT</td><td>指定帧改窗口尺寸，测交换链重建</td><td class="ok">永久</td></tr>
+    <tr><td class="mono">--probe</td><td>第 30 帧回读屏幕采样点（GL）</td><td class="ok">正式调试设施</td></tr>
+    <tr><td class="mono">--dump-frame=N</td><td>第 N 帧导出整帧 PPM（GL/VK 各一份）</td><td class="ok">正式调试设施</td></tr>
+    <tr><td class="mono">--exit-after=N</td><td>跑 N 帧退出，验析构与缓存落盘</td><td class="ok">永久</td></tr>
+    <tr><td class="mono">--resize-at=N</td><td>指定帧改窗口尺寸，测交换链重建</td><td class="ok">永久</td></tr>
+    <tr><td class="mono">--pick-test</td><td>第 40 帧自动在屏幕中心拾取一次</td><td class="ok">永久（D2）</td></tr>
+    <tr><td class="mono">--stress=N / --mt=N</td><td>draw call 压测 / 多线程拆批</td><td class="ok">永久</td></tr>
+    <tr><td class="mono">--anim-demo / --anim</td><td>骨骼动画加载 / 播放</td><td class="ok">永久（E6）</td></tr>
+    <tr><td class="mono">DeviceDesc::enableValidation</td><td>验证层开关（Debug 默认开）</td><td class="ok">永久（A1）</td></tr>
   </table>
 
   <p>门禁脚本 <code>tools/rhi_gate.sh</code> 把它们串成 9 次运行 + 一次分层检查：GL 四跑、VK 五跑。<b>VK 侧标准比 GL 严一档——验证层出现 error 即失败，WARN 不拦。</b> 这个不对称是有意的：VK 的错误最容易被「画面看着还行」掩盖。</p>

@@ -223,7 +223,7 @@ tr:last-child td{border-bottom:none}
     <div class="trow" data-p="pdev"><div class="tnum">08</div><div class="tname">设备参数</div><div class="tdesc">11 个字段逐个追到底：window 的四样东西分别被谁用；三个 VK 逃生口与所有权规则；两个没人读的字段</div></div>
     <div class="trow" data-p="p6"><div class="tnum">10</div><div class="tname">墙外</div><div class="tdesc">一帧 13 步 API 调用；真正算我们写的只有三样；三个症状九成在这边</div></div>
     <div class="trow" data-p="pflow"><div class="tnum">09</div><div class="tname">流程图</div><div class="tdesc">一帧全流程 / 命令旅程（GL 翻译 vs VK 录制）/ 多线程拆批 / 拾取两阶段 / 骨骼动画 / 选中效果 / 异步解析 / 资源生命周期</div></div>
-    <div class="trow" data-p="p7"><div class="tnum">11</div><div class="tname">排错</div><div class="tdesc">症状对层；五个 RHI_* 开关从粗到细；最后一条最有用的自测</div></div>
+    <div class="trow" data-p="p7"><div class="tnum">11</div><div class="tname">排错</div><div class="tdesc">症状对层；五个命令行开关从粗到细；最后一条最有用的自测</div></div>
   </div>
 
   <div class="note">
@@ -373,7 +373,7 @@ tr:last-child td{border-bottom:none}
 
   <div class="steps">
     <div class="step"><div class="sl"><div class="sn">启动 · 1</div><div class="st">选后端</div><div class="sd">环境变量/参数 &gt; backend.cfg &gt; 默认 GL；无 VK 编译则回退</div></div>
-      <div class="sr"><pre>getenv("RHI_BACKEND") / argv["--backend"] / 读 backend.cfg 文件
+      <div class="sr"><pre>argv["--backend"] / backend.cfg 文件（引擎不读环境变量）
 // 无库调用，纯 C 标准库：getenv/strcmp/ifstream</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">启动 · 2</div><div class="st">建窗口（GLFW 库）</div><div class="sd">真正创建 OS 窗口的是 glfwCreateWindow</div></div>
       <div class="sr"><pre>glfwInit();                                              // 初始化 GLFW 库
@@ -490,8 +490,7 @@ glfwTerminate();     // GLFW 库收尾</pre></div></div>
       <div class="sr"><pre>m_ownedDevice = RHIFactory::createDevice(desc.deviceDesc, &err);
 m_rhiDevice   = m_ownedDevice.get();          // 门面
 _backend      = m_rhiDevice-&gt;backend();
-createSmokeTriangle(); createTexturedQuad();  // 验证设施（env 触发）
-runChurnTest();                               // RHI_CHURN 压测
+// 验证设施：--probe / --dump-frame 驱动（无环境变量）
 // ↓ 真身（VK）：内部即 vkCreateInstance / vkCreateDevice / vkCreateSwapchainKHR 系列
 //   失败自动回退 GL（重建窗口重 init）</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">update</div><div class="st">推进每帧状态</div><div class="sd">骨骼动画时钟在这里走（E6 曾是空函数——动画不动的根因）</div></div>
@@ -658,7 +657,7 @@ GL：obtainVAO（管线+VB+IB 组合缓存）→ flushUniforms（按名 glUnifor
       <div class="sr"><pre>VK：join 录制线程 → 收集 used() 的命令缓冲 → recordPresentBarrier
     → vkEndCommandBuffer → vkQueueSubmit(wait=取图信号量, fence)
     → DEVICE_LOST 则停渲染不 abort
-GL：RHI_PROBE/RHI_DUMP 回读验证（可选），无需提交</pre></div></div>
+GL：--probe / --dump-frame 回读验证（可选），无需提交</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">VK 类职责</div><div class="st">按生命周期拆类</div><div class="sd">2095 行 VkDevice 拆完后各自单一职责</div></div>
       <div class="sr"><pre>VkFrames       每帧一套 命令缓冲+fence+取图信号量（两帧在飞）
 VkSwapchain    交换链+视图+深度附件（随窗口重建）
@@ -688,7 +687,7 @@ endRenderPass  ：MSAA blit resolve → restoreState → 采样槽位解绑
     <div class="body">
       <table>
         <tr><th>字段</th><th>实参来源</th></tr>
-        <tr><td>backend</td><td><code>RHI_BACKEND</code> → Vulkan / OpenGL（<b>默认 GL</b>）</td></tr>
+        <tr><td>backend</td><td><code>--backend</code>（或 backend.cfg）→ Vulkan / OpenGL（<b>默认 GL</b>）</td></tr>
         <tr><td>appName</td><td><code>"my_app"</code></td></tr>
         <tr><td>width / height</td><td><code>glfwGetFramebufferSize</code> 的<b>像素</b>尺寸</td></tr>
         <tr><td>window.type / handle</td><td>Win32 / Cocoa / Xlib + <code>(void*)_window</code></td></tr>
@@ -936,15 +935,15 @@ endRenderPass  ：MSAA blit resolve → restoreState → 采样槽位解绑
       <li><code>present()</code> 在 GL 是转发、在 VK 是真动作<span class="why">所以接口签名只能是无参无返回值的“通知”，不能表达“排第几帧”</span></li>
       <li>GL 没有 acquire → 主 pass 的目标用“无效句柄”当哨兵<span class="why"><code>beginRenderPass</code> 里那句 <code>desc.renderTarget.valid()</code> 就是这两条路的分叉点；VK 内部换成 <code>currentColorView()</code></span></li>
       <li>GL 没有 swapchain → resize 由窗口系统自动重建 drawable<span class="why">VK 必须重建 swapchain，所以 <code>beginFrame()</code> 要返回 bool 让上层跳过这一帧</span></li>
-      <li>GL 的限帧在 present，VK 的在 acquire/fence<span class="why">压测对比时两边帧率行为天然不同，<code>RHI_CHURN</code> 的数字不能直接互比</span></li>
+      <li>GL 的限帧在 present，VK 的在 acquire/fence<span class="why">压测对比时两边帧率行为天然不同，churn 压测（已移除）的数字不能直接互比</span></li>
       <li>GL 必须单线程 current，VK 可以并行录制<span class="why">这就是“多列表录制顺序规则只对 VK 成立”的根</span></li>
     </ol>
 
     <div class="warn">
       <span class="nl">四个必须在 present 之前做完的事</span>
       <b>一、</b>overlay（ImGui）必须在 <code>present</code> 之前画进 0 号 FBO；放到后面，那帧就丢了。<br>
-      <b>二、</b>回读（<code>RHI_PROBE</code>/<code>RHI_DUMP</code>）必须在 <code>present</code> 之前。交换之后 back buffer 已变成“上一帧的 front”，<code>glReadPixels</code> 读到的是未定义内容——本仓库放在 <code>GLDevice::endFrame()</code>，顺序是对的。<br>
-      <b>三、</b><code>vsync=false</code> 时 <code>swapBuffers</code> 不阻塞，不限帧就是几千 FPS；<code>RHI_EXIT_AFTER</code> 这类按帧计数的测试会在几十毫秒内跑完，别以为是引擎快了。<br>
+      <b>二、</b>回读（<code>--probe</code>/<code>--dump-frame</code>）必须在 <code>present</code> 之前。交换之后 back buffer 已变成“上一帧的 front”，<code>glReadPixels</code> 读到的是未定义内容——本仓库放在 <code>GLDevice::endFrame()</code>，顺序是对的。<br>
+      <b>三、</b><code>vsync=false</code> 时 <code>swapBuffers</code> 不阻塞，不限帧就是几千 FPS；<code>--exit-after</code> 这类按帧计数的测试会在几十毫秒内跑完，别以为是引擎快了。<br>
       <b>四、</b><code>glfwSwapBuffers</code> 会顺手把该窗口的上下文设为 current，所以多窗口时 present 不会串窗口；但<b>绘制</b>仍依赖 <code>createWindow</code> 里那次 <code>glfwMakeContextCurrent</code>。
     </div>
   </div>
@@ -979,7 +978,7 @@ endRenderPass  ：MSAA blit resolve → restoreState → 采样槽位解绑
 
   <div class="fgrp" id="f-val">
     <div class="fg-h">enableValidation：只在 VK 有意义</div>
-    <p>VK 拿它当 <code>wantValidation</code> 的初值：真 → 尝试启用 <code>VK_LAYER_KHRONOS_validation</code>（可用 <code>RHI_VK_VALIDATION</code> 覆盖）；假 → 明确不启用。GL 完全不读，GL 没有校验层，调试手段只有 <code>glGetError</code> 和 KHR_debug。</p>
+    <p>VK 拿它当 <code>wantValidation</code> 的初值：真 → 尝试启用 <code>VK_LAYER_KHRONOS_validation</code>（由 <code>DeviceDesc::enableValidation</code> 控制）；假 → 明确不启用。GL 完全不读，GL 没有校验层，调试手段只有 <code>glGetError</code> 和 KHR_debug。</p>
     <p>默认值是 <code>true</code>，所以 demo 默认就带校验层跑。它属于“构建允许就开”的字段，不是性能开关。</p>
   </div>
 
@@ -1147,7 +1146,7 @@ endRenderPass  ：MSAA blit resolve → restoreState → 采样槽位解绑
       <div class="fnode "><b>局部 Model 跑解析内核（Assimp + 骨骼 + 动画）→ extractCache</b><div class="fd">GPU 资源一个都不建——构造纯 CPU，后台线程安全</div></div>
       <div class="farr">↓ <span class='lab'>主线程 LoadFile 汇合</span></div>
       <div class="fnode "><b>pending.get() 等待/直取 → 浅拷贝共享数据 → 重建 Mesh 对象</b><div class="fd">动画模型不入缓存（matCur 是每实例状态）；静态模型放回 ready future 供复用</div></div>
-      <div class="fnode end"><b>几何/纹理 RHI 资源仍在主线程绘制期惰性建</b><div class="fd">RHI_ASYNC_DEMO=1 可验证：后台 9ms 解析与主循环并行</div></div>
+      <div class="fnode end"><b>几何/纹理 RHI 资源仍在主线程绘制期惰性建</b><div class="fd">后台约 9ms 解析与主循环并行（默认走异步解析）</div></div>
     </div>
   <!-- F8 资源生命周期 -->
   <div class="flow">
@@ -1174,17 +1173,17 @@ endRenderPass  ：MSAA blit resolve → restoreState → 采样槽位解绑
   </table>
 
   <details open>
-    <summary>五个开关，从粗到细<span class="sm">RHI_*</span></summary>
+    <summary>五个命令行开关，从粗到细<span class="sm">--xxx</span></summary>
     <div class="body">
       <table>
         <tr><th>开关</th><th>验什么</th></tr>
-        <tr><td><code>RHI_SMOKE=1</code></td><td>一帧内出图 → 验 L1→L4→墙 的接线</td></tr>
-        <tr><td><code>RHI_PROBE=1</code></td><td>第 30 帧回读中心像素 → 验 L4 屏障与 viewport</td></tr>
-        <tr><td><code>RHI_DUMP=1</code></td><td>导出 PPM → 验 L2 的编排</td></tr>
-        <tr><td><code>RHI_CHURN=N</code></td><td>反复创建销毁 → 验 L4 的延迟销毁纪律</td></tr>
-        <tr><td><code>RHI_TEX_CHURN</code> / <code>RHI_CMDLIST_CHURN</code></td><td>槽位数与列表数不涨 → 验 L3 的复用与回收</td></tr>
+        <tr><td><code>--dump-frame=N</code></td><td>导出整帧 PPM → 验 L2 的编排</td></tr>
+        <tr><td><code>--probe</code></td><td>第 30 帧回读采样点 → 验 L4 屏障与 viewport</td></tr>
+        <tr><td><code>--exit-after=N</code></td><td>跑 N 帧退出 → 验析构与延迟销毁纪律</td></tr>
+        <tr><td><code>--stress=N</code> / <code>--mt=N</code></td><td>压测 draw call 与多线程拆批</td></tr>
+        <tr><td><code>--pick-test</code></td><td>渲染→回读→解码全链路（拾取）</td></tr>
       </table>
-      <p>两个后端各跑一遍，画面应该一样：<code>RHI_BACKEND=opengl</code> 与 <code>=vulkan</code>。</p>
+      <p>两个后端各跑一遍，画面应该一样：<code>--backend=opengl</code> 与 <code>--backend=vulkan</code>。</p>
     </div>
   </details>
 

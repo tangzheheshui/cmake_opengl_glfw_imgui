@@ -63,7 +63,9 @@ static std::string shaderFileOf(const GraphicsPipelineDesc& desc, ShaderStage st
 GLDevice::GLDevice(const DeviceDesc& desc)
     : _shaderRootPath(desc.shaderRootPath)
     , _size{desc.width, desc.height}
-    , _window(desc.window) {
+    , _window(desc.window)
+    , _probe(desc.probe)
+    , _dumpFrame(desc.dumpFrame) {
     if (!_window.valid() || !_window.swapBuffers) {
         ENGINE_LOG_ERROR("[GL] DeviceDesc.window invalid or missing swapBuffers callback "
                          "(host owns window/swap, see docs ARCHITECTURE_INTERFACES §3.2)");
@@ -726,14 +728,11 @@ void GLDevice::onResize(int width, int height) {
 }
 
 void GLDevice::present() {
-    // RHI_PROBE / RHI_DUMP（第 N 帧回读验证，--dump-frame=N 可调目标帧）：
+    // --probe / --dump-frame=N（第 N 帧回读验证）：设备描述驱动，不读环境变量。
     // 必须在 swap 之前读，交换后默认帧缓冲内容不可靠。
-    static bool probeEnabled = (std::getenv("RHI_PROBE") != nullptr);
-    static bool dumpEnabled  = (std::getenv("RHI_DUMP")  != nullptr);
-    static int probeFrameTarget = [] {
-        const char* e = std::getenv("RHI_DUMP_FRAME");
-        return e ? std::atoi(e) : 30;
-    }();
+    const bool probeEnabled = _probe;
+    const bool dumpEnabled  = _dumpFrame > 0;
+    const int  probeFrameTarget = dumpEnabled ? _dumpFrame : 30;
     static int probeFrame = 0;
     if ((probeEnabled || dumpEnabled) && ++probeFrame == probeFrameTarget) {
         const int w = static_cast<int>(_size.width);

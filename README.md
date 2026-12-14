@@ -12,7 +12,7 @@ cmake --preset mac-clang && cmake --build --preset mac-clang
 ./build/app/Debug/my_app
 
 # 运行（Vulkan）
-RHI_BACKEND=vulkan ./build/app/Debug/my_app
+./build/app/Debug/my_app --backend=vulkan
 ```
 
 更多细节（三平台预设、环境变量、Vulkan SDK 探测）见 [CLAUDE.md](CLAUDE.md)。

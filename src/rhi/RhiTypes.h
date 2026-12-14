@@ -82,8 +82,9 @@ struct DeviceDesc {
     bool         offscreen = false;   // true：不创建 swapchain，仅渲染到 RenderTarget
     std::string  appName = "my_app";
     std::string  shaderRootPath;      // 后端变体着色器根目录（以路径分隔符结尾）
-    bool         enableValidation = true;   // 后端/构建允许时启用；环境变量可覆盖
+    bool         enableValidation = true;   // 后端/构建允许时启用（Debug 默认开）。不读环境变量
     int          dumpFrame = 0;             // --dump-frame=N：第 N 帧回读整帧 PPM（调试）
+    bool         probe       = false;       // --probe：第 N 帧回读采样点并打印（GL 调试，N 默认 30）
     uint32_t     swapchainImageCount = 0;   // 0 = 后端默认
     // MSAA 采样数（主帧缓冲）。1 = 关闭；4 是常用档。
     // 所有渲染到主帧缓冲的管线必须声明相同 samples，否则该 Pass 报错并跳过绘制。
