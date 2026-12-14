@@ -2,7 +2,7 @@
 //  GLProgram.h
 //  RHI OpenGL 后端 - GLSL 编译/链接 + uniform 设置
 //
-//  L0（docs/ARCHITECTURE_INTERFACES.md §3.7）：把 render/shader.h 的 GLSL
+//  L0（docs/架构设计.html §3.7）：把 render/shader.h 的 GLSL
 //  编译逻辑下沉进 RHI，src/rhi 不再依赖 render 层。
 //  与旧 Shader 类的差异：
 //  - uniform location 首次查询后缓存（热路径省 glGetUniformLocation）

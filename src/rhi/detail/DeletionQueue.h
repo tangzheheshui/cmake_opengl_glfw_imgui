@@ -2,7 +2,7 @@
 //  DeletionQueue.h
 //  RHI 内部值对象（GL/VK 共用）—— 句柄制前提之一：帧在飞时延迟回收
 //
-//  V3-0（docs/RHI_V3_PLAN.md）：destroy* 不立即销毁 GPU 对象，改为摘句柄 +
+//  V3-0（docs/架构设计.html）：destroy* 不立即销毁 GPU 对象，改为摘句柄 +
 //  登记回调（dueFrame = 当前帧 + 帧滞后期）；设备在每帧 beginFrame（GPU 同步点
 //  之后）批量执行到期回调，析构前 flushAll() 兜底。
 //  纯 CPU 数据结构，无虚函数，不进契约层。

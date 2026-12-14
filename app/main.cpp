@@ -1,7 +1,7 @@
 //
 //  main.cpp —— 示例宿主（C5：启动编排 → 主循环 → 关闭，无场景/资源细节）
 //
-//  宿主职责（docs/ARCHITECTURE_INTERFACES.md §3.1）：
+//  宿主职责（docs/架构设计.html §3.1）：
 //    窗口与 GL 上下文（GlfwHost）→ 组装 DeviceDesc → 引擎自建设备
 //    → RenderSystem::init（借用设备）→ 每帧 renderFrame() → 显式关闭
 //
@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
         initDesc.deviceDesc.probe = true;
     }
     // --validation=0：关验证层。性能基准必须关——验证层在每笔 vkCmd 上拿
-    // shared_mutex，多线程录制被完全串行化（docs/6 教训）；正确性由像素对比保障
+    // shared_mutex，多线程录制被完全串行化（docs/架构设计.html 的验证层说明）；正确性由像素对比保障
     if (const char* v = argValue(argc, argv, "validation")) {
         initDesc.deviceDesc.enableValidation = (std::strcmp(v, "0") != 0);
     }

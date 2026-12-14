@@ -5,7 +5,7 @@
 #include "GLDevice.h"
 #include "log/LogMacros.h"
 // L0：uniform 语义由 rhi/gl/GLProgram 承载；DrawUniforms ABI 迁移按
-// docs/ARCHITECTURE_INTERFACES.md 2026-11-24 状态对齐暂缓（V3-2 绑定层重做时处理），
+// docs/架构设计.html 2026-11-24 状态对齐暂缓（V3-2 绑定层重做时处理），
 // 是 src/rhi → render 的唯一残留 include
 #include "render/DrawUniforms.h"
 

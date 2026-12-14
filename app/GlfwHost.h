@@ -2,7 +2,7 @@
 //  GlfwHost.h
 //  app 层宿主：窗口 / GL 上下文 / RHI 设备创建 / ImGui 后端
 //
-//  C5（docs/ARCHITECTURE_INTERFACES.md §4.4）：引擎是库，GLFW 只是本示例
+//  C5（docs/架构设计.html §4.4）：引擎是库，GLFW 只是本示例
 //  app 的窗口来源。宿主职责（§3.1）：
 //    - 创建窗口与 GL 上下文（GL 后端要求 current）
 //    - 填 DeviceDesc / NativeWindow（交换回调、VK surface 回调）
