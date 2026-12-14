@@ -158,6 +158,9 @@ renderFrame → beginFrame → 阴影深度 Pass（RHI RT）→ 主场景 Pass�
 GL 的 sRGB 编码、视口换算、深度语义（纯深度 Pass 走 Reversed-Z）由 GLCommandList 在
 Pass 边界处理；业务层只调 RHI 接口。
 
+**多线程录制只对 Vulkan 成立**：GL 单上下文同一时刻只能一个线程持有，GL 路径固定串行
+（`drawSceneTile` 的门禁要求 `backend == Vulkan`）；同一份业务代码，GL 只是不拆批，画面一致。
+
 ### RHI 使用模式
 
 ```cpp

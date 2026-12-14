@@ -106,6 +106,7 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
       <div class="nitem" data-p="s2"><span class="n">02</span><span><span class="nt">列表 / 池 / 缓冲</span><span class="nd">三层包含关系</span></span></div>
       <div class="nitem" data-p="s3"><span class="n">03</span><span><span class="nt">两个缓冲与帧槽位</span><span class="nd">为什么是 2 个</span></span></div>
       <div class="nitem" data-p="s4"><span class="n">04</span><span><span class="nt">100 个对象分线程</span><span class="nd">块 → 工作列表 → 池</span></span></div>
+      <div class="nitem" data-p="s5"><span class="n">05</span><span><span class="nt">GL 与 VK 共用一套</span><span class="nd">一份业务代码，两种执行</span></span></div>
     </nav>
     <div class="navfoot">设计背景见 <a href="架构设计.html">架构设计</a></div>
   </aside>
@@ -433,6 +434,72 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
         </svg>
       </section>
 
+
+      <!-- ================= 05 GL 与 VK ================= -->
+      <section class="screen" id="s5">
+        <svg viewBox="0 0 1600 820" preserveAspectRatio="xMidYMid meet">
+          <text class="h" x="40" y="40">GL 与 VK 怎么共用一套架构</text>
+          <text class="d" x="40" y="64">业务只调 IRHI 接口；后端决定「立即执行」还是「先录后交」。</text>
+
+          <!-- 业务代码（一份） -->
+          <rect class="bx" x="520" y="96" width="560" height="108" rx="10"/>
+          <text class="t2" x="800" y="126" text-anchor="middle">业务代码：只有一份</text>
+          <text class="d2" x="800" y="150" text-anchor="middle">ScenePass / MeshPass / Model::draw</text>
+          <text class="mono" x="800" y="178" text-anchor="middle">bindPipeline → setUniform → bindTexture → drawIndexed</text>
+
+          <!-- 分叉 -->
+          <line class="ln" x1="800" y1="204" x2="800" y2="236"/>
+          <line class="ln" x1="400" y1="236" x2="1200" y2="236"/>
+          <line class="ln" x1="400" y1="236" x2="400" y2="268" marker-end="url(#a)"/>
+          <line class="ln" x1="1200" y1="236" x2="1200" y2="268" marker-end="url(#a)"/>
+          <text class="l" x="800" y="226" text-anchor="middle">同一个 IRHICommandList 接口，两种实现</text>
+
+          <!-- GL -->
+          <rect class="bx" x="40" y="272" width="720" height="352" rx="12"/>
+          <text class="t2" x="64" y="304">OpenGL：翻译器（立即执行）</text>
+          <text class="d" x="64" y="332">IRHICommandList → GLCommandList</text>
+          <text class="d" x="64" y="358">每条命令当场调用 glUseProgram / glUniform* / glDrawElements</text>
+          <text class="d" x="64" y="384">没有命令列表、没有池、没有命令缓冲</text>
+
+          <line x1="64" y1="404" x2="736" y2="404" stroke="#202733"/>
+          <text class="t2" x="64" y="432">线程：只能串行</text>
+          <text class="d" x="64" y="458">一个 GL 上下文同一时刻只能被一个线程持有。</text>
+          <text class="d" x="64" y="482">可以把它搬到别的线程，但仍然是「一次一个」。</text>
+          <text class="d" x="64" y="508">所以 GL 路径没有 worker，全部在主线程执行。</text>
+          <text class="d2" x="64" y="540">MT 门禁：backend == Vulkan 才放行 → GL 永远走串行分支</text>
+          <text class="d2" x="64" y="566">同一份代码，GL 只是不拆，画面结果一致</text>
+          <text class="d2" x="64" y="592">sRGB 编码 / 视口翻转 / 深度语义 都在 GLCommandList 内处理</text>
+
+          <!-- VK -->
+          <rect class="bx" x="840" y="272" width="720" height="352" rx="12"/>
+          <text class="t2" x="864" y="304">Vulkan：录制器（先记后交）</text>
+          <text class="d" x="864" y="332">IRHICommandList → VulkanCommandList</text>
+          <text class="d" x="864" y="358">每条命令记进 VkCommandBuffer，不立刻执行</text>
+          <text class="d" x="864" y="384">线程私有：一条工作列表 + 一个池 + 两个缓冲</text>
+
+          <line x1="864" y1="404" x2="1536" y2="404" stroke="#202733"/>
+          <text class="t2" x="864" y="432">线程：可以并行录制</text>
+          <text class="d" x="864" y="458">每块一条列表，worker 各录各的（私有池 + 私有环）。</text>
+          <text class="d" x="864" y="482">录完一次 vkQueueSubmit，GPU 按列表顺序执行。</text>
+          <text class="d" x="864" y="508">所以「录制并行、提交串行」。</text>
+          <text class="d2" x="864" y="540">MT 门禁：backend == Vulkan 且对象 &gt; 64 才拆批</text>
+          <text class="d2" x="864" y="566">拆批结果与串行逐像素一致（顺序由列表创建序保证）</text>
+          <text class="d2" x="864" y="592">sRGB / 视口 / Reversed-Z 由交换链格式与管线状态决定</text>
+
+          <!-- 共同点 / 差异 -->
+          <rect class="bx" x="40" y="650" width="760" height="140" rx="10"/>
+          <text class="t2" x="64" y="680">三处不变</text>
+          <text class="d" x="64" y="706">· 同一份 Pass 顺序：阴影 → 不透明 → 天空 → 透明 → UI</text>
+          <text class="d" x="64" y="730">· 同一份资源描述（句柄）：业务不认识 VkXxx / glXxx</text>
+          <text class="d" x="64" y="754">· 同一个语义：提交顺序 = 录制顺序</text>
+
+          <rect class="bx" x="840" y="650" width="720" height="140" rx="10"/>
+          <text class="t2" x="864" y="680">一处差异</text>
+          <text class="d" x="864" y="706">· 并行只对 VK 成立：GL 立即执行、单上下文，只能串行。</text>
+          <text class="d" x="864" y="730">  上层不用分支——门禁在后端能力里，GL 自动退化为串行。</text>
+          <text class="d2" x="864" y="760">换后端只改 --backend；业务代码一行不动。</text>
+        </svg>
+      </section>
     </div>
   </main>
 </div>
