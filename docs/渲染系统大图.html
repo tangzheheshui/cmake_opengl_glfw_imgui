@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>渲染系统 · 一张大图</title>
+<style>
+:root{
+  --bg:#0b0e13; --panel:#12161d;
+  --line:#202733; --line2:#2b3441;
+  --tx:#c9d1db; --tx2:#8b95a3; --tx3:#5e6876;
+  --l1:#8ecae6; --l2:#3ddc97; --l3:#f0b429; --l4:#4cc2ff; --lv:#a98bff; --lr:#ff8f6b;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
+  --sans:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--tx);font-family:var(--sans);font-size:15px;line-height:1.6}
+.wrap{max-width:1500px;margin:0 auto;padding:0 20px 60px}
+header{padding:26px 0 2px}
+.eyebrow{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--tx3);margin-bottom:7px}
+h1{font-size:23px;font-weight:650}
+h1 span{color:var(--l2)}
+.sub{margin-top:5px;font-size:13px;color:var(--tx2);max-width:1080px}
+.legend{display:flex;gap:15px;flex-wrap:wrap;margin:10px 0 0;font-size:11.5px;color:var(--tx2)}
+.legend span{display:flex;align-items:center;gap:5px}
+.legend i{width:13px;height:9px;border-radius:2px;border:1.5px solid #2b3441;display:inline-block}
+
+.big{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--panel);margin:14px 0;padding:10px}
+.big svg{display:block;min-width:1300px;width:100%;height:auto;overflow:visible}
+
+svg .bx{fill:#161c25;stroke:#2b3441;stroke-width:1.5}
+svg .bx.cpu{stroke:#3ddc97}
+svg .bx.grp{stroke:#f0b429}
+svg .bx.lst{stroke:#a98bff}
+svg .bx.buf{stroke:#a98bff;fill:#1b1626}
+svg .bx.gpu{stroke:#ff8f6b}
+svg .nest{stroke-width:1.4;stroke-dasharray:7 5}
+svg .h{fill:#e6ecf4;font-size:15px;font-weight:650}
+svg .t{fill:#e6ecf4;font-size:14px;font-weight:650}
+svg .t2{fill:#e6ecf4;font-size:12.5px;font-weight:650}
+svg .d{fill:#8b95a3;font-size:12px}
+svg .d2{fill:#6f7b89;font-size:11px}
+svg .mono{font-family:var(--mono);font-size:11px;fill:#cfe3f2}
+svg .ln{stroke:#5e6876;stroke-width:1.5;fill:none}
+svg .l{fill:#8b95a3;font-size:11.5px}
+svg .num{fill:#a9b4c0;font-size:13px;font-family:var(--mono);font-weight:700}
+svg .circ{fill:#12161d;stroke:#2b3441;stroke-width:1.4}
+svg .qty{fill:#e6ecf4;font-size:13px;font-family:var(--mono);font-weight:700}
+svg .rel{fill:#f0b429;font-size:11.5px;font-weight:650}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <marker id="a" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="10" refX="11" refY="5" orient="auto">
+    <path d="M0 0 L12 5 L0 10 z" fill="#7a8697"/>
+  </marker>
+  <marker id="ap" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="10" refX="11" refY="5" orient="auto">
+    <path d="M0 0 L12 5 L0 10 z" fill="#a98bff"/>
+  </marker>
+  <marker id="ay" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="10" refX="11" refY="5" orient="auto">
+    <path d="M0 0 L12 5 L0 10 z" fill="#f0b429"/>
+  </marker>
+</defs></svg>
+
+<header>
+  <div class="eyebrow">渲染引擎 · Vulkan 后端</div>
+  <h1>三个对象的关系：<span>列表 持有 池，池 分配 缓冲</span></h1>
+  <p class="sub">不是平级，是三层包含。下面用「100 个对象分到 N 个线程」走一遍：每个线程拿到一条列表，列表里是池，池里是缓冲，缓冲里装着这组对象的绘制命令。</p>
+  <div class="legend">
+    <span><i style="border-color:#3ddc97"></i>CPU 数据</span>
+    <span><i style="border-color:#f0b429"></i>池</span>
+    <span><i style="border-color:#a98bff"></i>列表 / 缓冲</span>
+    <span><i style="border-color:#ff8f6b"></i>提交 / GPU</span>
+  </div>
+</header>
+
+<div class="big">
+<svg viewBox="0 0 1400 1330" role="img" aria-label="列表池缓冲的包含关系与分线程">
+
+  <!-- ============ 1 分线程 ============ -->
+  <text class="h" x="20" y="32">① 100 个对象，怎么分到 N 个线程</text>
+
+  <rect class="bx cpu" x="20" y="50" width="230" height="60" rx="9"/>
+  <text class="t2" x="135" y="74" text-anchor="middle">100 个对象</text>
+  <text class="d2" x="135" y="94" text-anchor="middle">每个画一次</text>
+
+  <line class="ln" x1="254" y1="80" x2="288" y2="80" marker-end="url(#a)"/>
+  <text class="l" x="271" y="71" text-anchor="middle">剔除</text>
+
+  <rect class="bx cpu" x="292" y="50" width="210" height="60" rx="9"/>
+  <text class="t2" x="397" y="74" text-anchor="middle">剩 88 个</text>
+  <text class="d2" x="397" y="94" text-anchor="middle">视锥外砍掉</text>
+
+  <line class="ln" x1="506" y1="80" x2="540" y2="80" marker-end="url(#a)"/>
+  <text class="l" x="523" y="71" text-anchor="middle">分 8 组</text>
+
+  <rect class="bx grp" x="544" y="50" width="230" height="60" rx="9"/>
+  <text class="t2" x="659" y="74" text-anchor="middle">8 组（每组 ≈11 个）</text>
+  <text class="d2" x="659" y="94" text-anchor="middle">只为分线程，不是 VK 对象</text>
+
+  <line class="ln" x1="778" y1="80" x2="812" y2="80" marker-end="url(#a)"/>
+  <text class="l" x="795" y="71" text-anchor="middle">每组分一个</text>
+
+  <!-- 4 个录制者 -->
+  <rect class="bx lst" x="816" y="42" width="170" height="76" rx="9"/>
+  <text class="t2" x="901" y="66" text-anchor="middle">主线程</text>
+  <text class="d2" x="901" y="86" text-anchor="middle">录 1 组（第 0 组）</text>
+  <text class="d2" x="901" y="104" text-anchor="middle">+ 阴影 / 天空</text>
+
+  <rect class="bx lst" x="996" y="42" width="170" height="76" rx="9"/>
+  <text class="t2" x="1081" y="66" text-anchor="middle">worker 1</text>
+  <text class="d2" x="1081" y="86" text-anchor="middle">领若干组</text>
+  <text class="d2" x="1081" y="104" text-anchor="middle">（谁空谁领）</text>
+
+  <rect class="bx lst" x="1176" y="42" width="204" height="76" rx="9"/>
+  <text class="t2" x="1278" y="66" text-anchor="middle">worker 2 … N</text>
+  <text class="d2" x="1278" y="86" text-anchor="middle">共 7 组由线程池分掉</text>
+  <text class="d2" x="1278" y="104" text-anchor="middle">每个 worker 同时只碰自己那条</text>
+
+  <!-- ============ 2 一条通道的内部 ============ -->
+  <text class="h" x="20" y="166">② 一个线程拿到的是什么：一条列表，里面是池，池里是缓冲</text>
+
+  <!-- 外层：列表 -->
+  <rect class="nest" x="20" y="186" width="1000" height="560" rx="12" fill="none" stroke="#a98bff"/>
+  <text class="t" x="42" y="214" fill="#a98bff">VulkanCommandList —— 我们引擎的类，不是 Vulkan 对象</text>
+  <text class="d" x="42" y="234">一条录制通道。一个线程一帧只录它。</text>
+
+  <!-- 池 -->
+  <rect class="nest" x="60" y="252" width="920" height="466" rx="10" fill="none" stroke="#f0b429"/>
+  <text class="t2" x="80" y="278" fill="#f0b429">VkCommandPool —— Vulkan 对象，缓冲从它这里分配</text>
+  <text class="d" x="80" y="298">列表内部持有 1 个池。池不能同时被两个线程用 → 一条列表配一个池。</text>
+
+  <!-- 缓冲 0 -->
+  <rect class="bx buf" x="90" y="318" width="420" height="380" rx="9"/>
+  <text class="t2" x="110" y="344">VkCommandBuffer[0]</text>
+  <text class="d2" x="110" y="362">本帧录这一份</text>
+
+  <text class="mono" x="110" y="392">vkCmdBindPipeline</text>
+  <text class="mono" x="110" y="414">vkCmdPushConstants</text>
+  <text class="mono" x="110" y="436">vkCmdBindDescriptorSets</text>
+  <text class="mono" x="110" y="458">vkCmdBindVertexBuffers</text>
+  <text class="mono" x="110" y="480">vkCmdBindIndexBuffer</text>
+  <text class="mono" x="110" y="502">vkCmdDrawIndexed</text>
+  <text class="d2" x="110" y="528">↑ 这 6~7 条 = 画 1 个对象</text>
+  <text class="d2" x="110" y="552">这组 11 个对象 → 重复 11 次</text>
+  <text class="d2" x="110" y="576">= 这一刻度里这组的全部命令</text>
+
+  <rect x="110" y="598" width="380" height="34" rx="6" fill="#1b1626" stroke="#2b3441"/>
+  <text class="d2" x="300" y="620" text-anchor="middle">缓冲里只有命令，没有资源</text>
+
+  <rect x="110" y="642" width="380" height="34" rx="6" fill="#1b1626" stroke="#2b3441"/>
+  <text class="d2" x="300" y="664" text-anchor="middle">资源（管线/缓冲/纹理）由对象各自持有</text>
+
+  <!-- 缓冲 1 -->
+  <rect class="bx buf" x="530" y="318" width="420" height="380" rx="9"/>
+  <text class="t2" x="550" y="344">VkCommandBuffer[1]</text>
+  <text class="d2" x="550" y="362">下一帧录这一份</text>
+
+  <text class="d2" x="550" y="392">两个缓冲轮换：</text>
+  <text class="d2" x="550" y="416">这一帧写 0 号，下一帧写 1 号</text>
+  <text class="d2" x="550" y="440">CPU 录下一帧时，GPU 还在画这一帧</text>
+  <text class="d2" x="550" y="464">等 GPU 用完那份，才重置重录</text>
+  <text class="d2" x="550" y="496">↑ 这就是为什么一个池要两个缓冲</text>
+
+  <!-- 右侧：关系说明 -->
+  <rect x="1040" y="186" width="340" height="620" rx="10" fill="#0f141b" stroke="#202733" stroke-width="1.2"/>
+  <text class="t2" x="1060" y="214">谁包含谁</text>
+
+  <rect class="bx lst" x="1060" y="232" width="300" height="46" rx="8"/>
+  <text class="t2" x="1210" y="260" text-anchor="middle">VulkanCommandList（类）</text>
+
+  <line class="ln" x1="1210" y1="282" x2="1210" y2="310" marker-end="url(#ay)"/>
+  <text class="rel" x="1222" y="300">持有 1 个 ↓</text>
+
+  <rect class="bx grp" x="1060" y="314" width="300" height="46" rx="8"/>
+  <text class="t2" x="1210" y="342" text-anchor="middle">VkCommandPool（VK 对象）</text>
+
+  <line class="ln" x1="1210" y1="364" x2="1210" y2="392" marker-end="url(#ay)"/>
+  <text class="rel" x="1222" y="382">分配出 2 个 ↓</text>
+
+  <rect class="bx buf" x="1060" y="396" width="140" height="46" rx="8"/>
+  <text class="t2" x="1130" y="424" text-anchor="middle">Buffer[0]</text>
+  <rect class="bx buf" x="1220" y="396" width="140" height="46" rx="8"/>
+  <text class="t2" x="1290" y="424" text-anchor="middle">Buffer[1]</text>
+
+  <line x1="1060" y1="470" x2="1380" y2="470" stroke="#202733"/>
+  <text class="l" x="1060" y="496" fill="#c9d1db">三句话</text>
+  <text class="d2" x="1060" y="520">· 列表是我们自己的类，池和缓冲是真 VK 对象</text>
+  <text class="d2" x="1060" y="542">· 列表 → 池：持有（1 对 1）</text>
+  <text class="d2" x="1060" y="564">· 池 → 缓冲：分配（1 对 2，按帧槽位）</text>
+  <text class="d2" x="1060" y="592">· 缓冲和缓冲之间是平级（同一池的两个兄弟）</text>
+  <text class="d2" x="1060" y="620">· 池和池之间是平级（不同列表各一个）</text>
+
+  <text class="l" x="1060" y="660" fill="#c9d1db">所以「一条列表 = 一个池」</text>
+  <text class="l" x="1060" y="682" fill="#c9d1db">池里的两个缓冲属于同一条列表</text>
+  <text class="d2" x="1060" y="710">不同列表的池互不相干 → 才能并发录</text>
+
+  <!-- ============ 3 数量对照 ============ -->
+  <text class="h" x="20" y="856">③ 数量对照：组、列表、池、缓冲</text>
+
+  <rect class="bx grp" x="20" y="874" width="300" height="70" rx="9"/>
+  <text class="t2" x="170" y="900" text-anchor="middle">8 组</text>
+  <text class="d2" x="170" y="922" text-anchor="middle">分组，不是 VK 对象</text>
+
+  <line class="ln" x1="324" y1="909" x2="356" y2="909" marker-end="url(#ap)"/>
+  <text class="l" x="340" y="900" text-anchor="middle">1:1</text>
+
+  <rect class="bx lst" x="360" y="874" width="300" height="70" rx="9"/>
+  <text class="t2" x="510" y="900" text-anchor="middle">8 条 VulkanCommandList</text>
+  <text class="d2" x="510" y="922" text-anchor="middle">一组一条（阴影/天空再各加一条）</text>
+
+  <line class="ln" x1="664" y1="909" x2="696" y2="909" marker-end="url(#ay)"/>
+  <text class="l" x="680" y="900" text-anchor="middle">1:1</text>
+
+  <rect class="bx grp" x="700" y="874" width="300" height="70" rx="9"/>
+  <text class="t2" x="850" y="900" text-anchor="middle">8 个 VkCommandPool</text>
+  <text class="d2" x="850" y="922" text-anchor="middle">每条列表内建一个</text>
+
+  <line class="ln" x1="1004" y1="909" x2="1036" y2="909" marker-end="url(#ay)"/>
+  <text class="l" x="1020" y="900" text-anchor="middle">1:2</text>
+
+  <rect class="bx buf" x="1040" y="874" width="340" height="70" rx="9"/>
+  <text class="t2" x="1210" y="900" text-anchor="middle">16 个 VkCommandBuffer</text>
+  <text class="d2" x="1210" y="922" text-anchor="middle">每个池两个帧槽位</text>
+
+  <rect class="bx gpu" x="20" y="972" width="1360" height="64" rx="9"/>
+  <text class="t2" x="700" y="998" text-anchor="middle">一帧结束：8 条列表各取「本帧那个缓冲」，排好队 → 一次 vkQueueSubmit → GPU</text>
+  <text class="d2" x="700" y="1020" text-anchor="middle">16 个缓冲里有 8 个本帧用、8 个下帧用；提交只交本帧那 8 个</text>
+
+  <!-- ============ 4 为什么是包含 ============ -->
+  <text class="h" x="20" y="1090">④ 为什么必须这样包含（对应 Vulkan 的硬规则）</text>
+
+  <rect class="nest" x="20" y="1108" width="660" height="150" rx="10" fill="none" stroke="#f0b429"/>
+  <text class="t2" x="40" y="1134">规则一：一个池不能跨线程并发录制</text>
+  <text class="d" x="40" y="1158">Vulkan 规定同一个 VkCommandPool 同一时间只能有一个线程录。</text>
+  <text class="d" x="40" y="1180">所以每个线程必须有自己的池 → 池只能挂在「线程私有」的列表上。</text>
+  <text class="d2" x="40" y="1204">这正是「一条列表 = 一个池」的由来，不是随便安排的。</text>
+  <text class="d2" x="40" y="1228">（同一池里两个缓冲也不能同时分给两个线程）</text>
+
+  <rect class="nest" x="700" y="1108" width="680" height="150" rx="10" fill="none" stroke="#a98bff"/>
+  <text class="t2" x="720" y="1134">规则二：缓冲的生命周期跟着池</text>
+  <text class="d" x="720" y="1158">VkCommandBuffer 是从池分配的，池销毁时缓冲一起回收，不用逐个释放。</text>
+  <text class="d" x="720" y="1180">所以列表析构只要销毁池，两个缓冲自动清掉。</text>
+  <text class="d2" x="720" y="1204">这也是为什么「列表 → 池 → 缓冲」天然是包含关系。</text>
+  <text class="d2" x="720" y="1228">（设备销毁时，9/10 个列表的池一起被带走）</text>
+
+  <text class="d2" x="20" y="1300">一句话：列表是我们对「一条并行录制通道」的封装；它真正需要的是一个线程私有的池，池里按帧槽位放两个缓冲。三者是 1 : 1 : 2，不是平级。</text>
+
+  <!-- 底部占位（保持与 viewBox 比例） -->
+</svg>
+</div>
+
+</div>
+</body>
+</html>

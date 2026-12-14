@@ -192,7 +192,10 @@ device->endFrame();
   单例静态析构发生在窗口销毁之后，此时析构 Vulkan 设备会崩溃（A3 教训）
 - **GL Pass 边界状态保存/恢复**：Vulkan 语义的 Pass 不允许泄漏状态给周边
   （GLCommandList::beginRenderPass/endRenderPass 实现，历史教训见 docs）
-- **Vulkan 命名**：后端类名 `VulkanDevice`（不得用 `VkDevice`，会遮蔽 Vulkan 原生句柄类型）
+- **Vulkan 命名**：`Vk*` 前缀**只属于 Vulkan SDK 的类型**（`VkDevice` / `VkCommandPool` / `VkCommandBuffer` …）。
+  引擎自己的 Vulkan 后端类一律用 `Vulkan*` 前缀：`VulkanDevice` / `VulkanCommandList` /
+  `VulkanMemoryAllocator` / `VulkanFrames` / `VulkanDescriptors` / `VulkanPipelines` / `VulkanSwapchain` / `VulkanCaps`。
+  RHI 抽象用 `IRHI*`（`IRHIDevice` / `IRHICommandList`）。这样看代码能一眼分清「我们的类」和「SDK 对象」
 - **uniform 名称**：遗留拼写 `uMaterail` 保留，改时需同步 GLSL
 - **几何着色器**：MoltenVK 不支持，`model_multiview.geom` 的替代方案见 docs
 - **路径字符串一律 UTF-8**（A4）：引擎接口的路径 `std::string` 按 UTF-8 解释；

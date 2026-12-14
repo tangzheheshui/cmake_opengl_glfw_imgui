@@ -281,7 +281,7 @@ footer{padding:36px 0 0;color:var(--tx3);font-size:13px;font-family:var(--mono);
   <div class="chain">
     <div class="cg"><div class="cn">①</div><div class="cb"><span class="lay">beginFrame</span>等本槽 fence → flush 到期的删除 → 描述符环归零 → 开始录制</div></div>
     <div class="cg"><div class="cn">②</div><div class="cb"><span class="lay">录 Pass</span>VK 每帧 <code>createCommandList</code> → 录 → <code>destroyCommandList</code>（进延迟队列）；GL 全程只有一个列表</div></div>
-    <div class="cg"><div class="cn">③</div><div class="cb"><span class="lay">endFrame</span>提交：附加列表（按创建顺序）→ 主列表</div></div>
+    <div class="cg"><div class="cn">③</div><div class="cb"><span class="lay">endFrame</span>提交：工作列表（按创建顺序）→ 主列表</div></div>
     <div class="cg"><div class="cn">④</div><div class="cb"><span class="lay">present</span>等这张图的 renderDone，然后交给显示引擎</div></div>
     <div class="cg"><div class="cn">⑤</div><div class="cb"><span class="lay">第 N+2 帧</span>这一轮排进来的删除，真的在这里发生</div></div>
   </div>
@@ -324,11 +324,11 @@ footer{padding:36px 0 0;color:var(--tx3);font-size:13px;font-family:var(--mono);
 <pre><span class="c">// 示意：形状对，签名以代码为准</span>
 <span class="k">if</span> (!dev-&gt;<span class="f">beginFrame</span>()) <span class="k">return</span>;       <span class="c">// 最小化 / 交换链重建 → 整帧跳过</span>
 <span class="k">for</span> (pass : m_vec_renderpass) {      <span class="c">// 四个，按顺序</span>
-    cl = dev-&gt;<span class="f">createCommandList</span>();   <span class="c">// 附加列表</span>
+    cl = dev-&gt;<span class="f">createCommandList</span>();   <span class="c">// 工作列表</span>
     pass-&gt;draw(scene);                  <span class="c">// GL 立即执行；VK 录进 cl</span>
 }
 <span class="f">overlayFn</span>(cl);                         <span class="c">// ImGui 合成到主列表</span>
-dev-&gt;<span class="f">endFrame</span>();                        <span class="c">// 提交（附加列表按创建顺序 → 主列表）</span>
+dev-&gt;<span class="f">endFrame</span>();                        <span class="c">// 提交（工作列表按创建顺序 → 主列表）</span>
 dev-&gt;<span class="f">present</span>();                         <span class="c">// 呈现</span></pre>
 
   <p>两个后端共用这一段，<code>renderFrame</code> 里几乎没有后端分支（注释原话：「GL/VK 主循环零后端分支（ImGui backend 初始化除外）」）。真正分叉的只有两处，都在细节层：</p>
@@ -354,7 +354,7 @@ dev-&gt;<span class="f">present</span>();                         <span class="c
     <tr><td class="nw">有效性</td><td><code>alive(BufferHandle) / alive(TextureHandle) / …</code></td><td>默认只查 <code>id != 0</code>；后端覆写后增加「id 在范围 + 槽存活 + gen 一致」三条件</td></tr>
     <tr><td class="nw">数据更新</td><td><code>updateBuffer</code></td><td>GL 是 <code>glBufferSubData</code>；VK 是 staging 拷贝或 HOST_VISIBLE 直写</td></tr>
     <tr><td class="nw">帧循环</td><td><code>beginFrame / endFrame / present / onResize / framebufferSize / waitIdle</code></td><td><code>beginFrame</code> 返回 bool；<code>present</code> 独立；RHI 永不回查窗口系统（尺寸靠 <code>framebufferSize()</code>）</td></tr>
-    <tr><td class="nw">命令列表</td><td><code>commandList() / createCommandList() / destroyCommandList()</code></td><td>提交顺序固定「附加列表（按创建顺序）→ 主列表」，主列表负责 UI 收尾</td></tr>
+    <tr><td class="nw">命令列表</td><td><code>commandList() / createCommandList() / destroyCommandList()</code></td><td>提交顺序固定「工作列表（按创建顺序）→ 主列表」，主列表负责 UI 收尾</td></tr>
     <tr><td class="nw">逃生舱</td><td><code>nativeHandles(NativeHandles&) / nativeBuffer / nativeTexture / nativeSampler / nativePipeline</code></td><td>按类型拆开，避免 <code>nativeHandle(RhiHandle)</code> 的跨类型歧义；正式路径不许依赖</td></tr>
   </table>
 
@@ -544,7 +544,7 @@ bool useRHI = device &amp;&amp; (device-&gt;<span class="f">backend</span>() == 
 
   <table>
     <tr><th>事</th><th>现状</th><th>说明</th></tr>
-    <tr><td class="nw">命令列表泄漏</td><td class="ok">已修</td><td><code>destroyCommandList</code> 已进接口：VK 覆写（主列表由设备持有，传主列表会告警忽略），GL 空实现；文档写明「附加列表必须显式配对销毁，不许每帧隐式累积」</td></tr>
+    <tr><td class="nw">命令列表泄漏</td><td class="ok">已修</td><td><code>destroyCommandList</code> 已进接口：VK 覆写（主列表由设备持有，传主列表会告警忽略），GL 空实现；文档写明「工作列表必须显式配对销毁，不许每帧隐式累积」</td></tr>
     <tr><td class="nw"><code>framebufferId</code></td><td class="ok">已删</td><td>RHI 抽象层不再有 GL 概念直通</td></tr>
     <tr><td class="nw">纹理槽太少</td><td class="ok">已修</td><td><code>kMaxTexSlots</code> 已是 8，实际可用数按设备上限裁</td></tr>
     <tr><td class="nw">句柄 id 不回收</td><td class="ok">已修</td><td>复用 + 代际自增已生效；只剩 <code>IRHIDevice.h</code> 那行旧注释没改（细节见第 05 节）</td></tr>

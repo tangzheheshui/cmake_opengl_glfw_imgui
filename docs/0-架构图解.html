@@ -509,7 +509,7 @@ PickPass.run();            // 阶段0 渲 ID 图 → 阶段1 回读解码
     <div class="step"><div class="sl"><div class="sn">renderFrame · 3</div><div class="st">场景编排</div><div class="sd">见下方「一帧内」与 F1/F3 流程图</div></div>
       <div class="sr"><pre>ScenePass.record();
 //  内部：drawShadowPass → beginRenderPass(rpClear)
-//  → 多线程拆批(RHI_MT) 或 单线程 → 天空盒 → 透明 → 选中叠加层
+//  → 多线程拆批(mtThreads&gt;1) 或 单线程 → 天空盒 → 透明 → 选中叠加层
 //  → setSrgbWrite(false) + overlayFn(cmd) → endRenderPass
 // ↓ 真身：上述每个「命令」最终 = vkCmd* 记录进命令缓冲（VK）
 //   或 gl* 立即执行（GL）——本层一行后端 API 都不出现</pre></div></div>
@@ -618,7 +618,7 @@ void present();       // VK：vkQueuePresentKHR；GL：宿主 swapBuffers
 void onResize(w, h);  void waitIdle();  bool deviceLost();</pre></div></div>
     <div class="step"><div class="sl"><div class="sn">两条硬规则</div><div class="st">写不进类型签名，只能写在这</div><div class="sd">违反不崩不报错，只是画面顺序错</div></div>
       <div class="sr"><pre>1. 录制顺序必须等于提交顺序：
-   用过的附加列表（按创建顺序）→ 主列表
+   用过的工作列表（按创建顺序）→ 主列表
 2. 多线程并行录制只对 Vulkan 成立：
    一条列表同时只归一个线程（一线程一列表一私有池）
 // ↓ 底层对应：vkBeginCommandBuffer(私有 VkCommandPool) … vkEndCommandBuffer
@@ -654,7 +654,7 @@ GL：glUseProgram(program) + 按 desc 施加 深度/裁剪/混合/多边形 状�
     → vkCmdDrawIndexed(indexCount, instanceCount, ...)
 GL：obtainVAO（管线+VB+IB 组合缓存）→ flushUniforms（按名 glUniform）
     → glDrawElementsInstanced(...)</pre></div></div>
-    <div class="step"><div class="sl"><div class="sn">endFrame</div><div class="st">提交与收尾</div><div class="sd">附加列表先、主列表后（主列表做呈现屏障）</div></div>
+    <div class="step"><div class="sl"><div class="sn">endFrame</div><div class="st">提交与收尾</div><div class="sd">工作列表先、主列表后（主列表做呈现屏障）</div></div>
       <div class="sr"><pre>VK：join 录制线程 → 收集 used() 的命令缓冲 → recordPresentBarrier
     → vkEndCommandBuffer → vkQueueSubmit(wait=取图信号量, fence)
     → DEVICE_LOST 则停渲染不 abort
@@ -773,7 +773,7 @@ endRenderPass  ：MSAA blit resolve → restoreState → 采样槽位解绑
     <b>三、</b>device → ImGui 的 descriptor pool。
   </div>
 
-  <p>还有一类创建是<b>每帧</b>的：<code>createCommandList</code> 的附加列表、上传用的 staging buffer、<code>deferGpuWork</code> 回调。寿命一到两帧。</p>
+  <p>还有一类创建是<b>每帧</b>的：<code>createCommandList</code> 的工作列表、上传用的 staging buffer、<code>deferGpuWork</code> 回调。寿命一到两帧。</p>
 </div>
 
 <!-- ============ 设备参数 ============ -->
@@ -1029,7 +1029,7 @@ endRenderPass  ：MSAA blit resolve → restoreState → 采样槽位解绑
     <li><code>vkAcquireNextImageKHR</code><span class="why">要一张能画的图，signal imageAvailable</span></li>
     <li><code>vkResetFences</code><span class="why"><b>必须在 acquire 成功之后</b>：失败就 early return，否则下一帧等一个永不 signal 的东西，卡死</span></li>
     <li>环游标归零<span class="why">不调 <code>vkResetDescriptorPool</code>：描述符创建期写一次就不改</span></li>
-    <li><code>vkBeginCommandBuffer</code> × N<span class="why">每个附加列表 + 主列表</span></li>
+    <li><code>vkBeginCommandBuffer</code> × N<span class="why">每个工作列表 + 主列表</span></li>
     <li><code>vkCmdBeginRendering</code><span class="why">dynamic rendering：目标格式、清屏值在这时说</span></li>
     <li><code>vkCmdBindPipeline</code> / <code>BindDescriptorSets</code> / <code>BindVertexBuffers</code> / <code>BindIndexBuffer</code><span class="why">描述符是动态偏移，这里带 offset</span></li>
     <li><code>vkCmdDrawIndexed</code><span class="why">indexCount、instanceCount、firstIndex、vertexOffset</span></li>
@@ -1091,11 +1091,11 @@ endRenderPass  ：MSAA blit resolve → restoreState → 采样槽位解绑
     </div>
   <!-- F3 多线程录制 -->
   <div class="flow">
-    <div class="ftitle">F3 · 多线程录制（方案 C）—— RHI_MT&gt;1 且不透明对象 &gt;64 且 VK</div>
-      <div class="fnode start"><b>主线程：阴影 Pass → 附加列表 0（先提交，提交顺序=录制顺序）</b><div class="fd">每条列表私有命令池 + 私有 uniform 环 → 并发录制的前提</div></div>
-      <div class="farr">↓ <span class='lab'>不透明对象按线程数切批</span></div>
+    <div class="ftitle">F3 · 多线程录制（概览，详见 12 章）—— mtThreads&gt;1 且对象 &gt;64 且 VK</div>
+      <div class="fnode start"><b>主线程：阴影 Pass → 工作列表 0（先提交，提交顺序=录制顺序）</b><div class="fd">每条列表私有命令池 + 私有 uniform 环 → 并发录制的前提</div></div>
+      <div class="farr">↓ <span class='lab'>不透明对象按「线程数 × 2」切批</span></div>
       <div class="fnode dec"><b>批 0 主线程自己录；批 1..N 交线程池</b><div class="fd">每个 worker：beginRenderPass(LOAD) → 一段 draw → endRenderPass</div></div>
-      <div class="farr">↓ <span class='lab'>waitAll（主线程等齐；RHI_MT_STATS 可看各批耗时）</span></div>
+      <div class="farr">↓ <span class='lab'>waitAll（主线程等齐；mtStats 可看各批耗时）</span></div>
       <div class="fnode "><b>主列表：天空盒 + 透明</b><div class="fd">深度 LOAD 连续，避免全清屏带宽浪费</div></div>
       <div class="farr">↓ <span class='lab'>按固定顺序提交</span></div>
       <div class="fnode end"><b>提交：列表0 → 列表1 → ... → 主列表 → present</b><div class="fd">GL 没有此并行（立即执行串行），最终画面一致。<b>性能数据必须关验证层</b>：验证层在每笔 vkCmd 拿 shared_mutex 串行化并行录制（10000 对象实测 MT=0 19.0ms / MT=8 9.2ms）</div></div>
