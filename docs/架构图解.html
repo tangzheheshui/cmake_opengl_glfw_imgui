@@ -25,7 +25,7 @@ aside{width:250px;flex:none;border-right:1px solid var(--line);background:#0d111
 .brand{padding:18px 18px 12px;border-bottom:1px solid var(--line)}
 .brand .eb{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--tx3)}
 .brand h1{font-size:17px;font-weight:650;margin-top:4px}
-.brand h1 span{color:var(--l2)}
+.brand h1 span{color:var(--lv)}
 .brand p{font-size:11.5px;color:var(--tx2);margin-top:6px;line-height:1.55}
 nav{padding:10px 10px 20px}
 nav .nitem{display:flex;gap:10px;align-items:baseline;padding:9px 10px;border-radius:8px;cursor:pointer;
@@ -33,7 +33,7 @@ nav .nitem{display:flex;gap:10px;align-items:baseline;padding:9px 10px;border-ra
 nav .nitem:hover{background:var(--panel2);color:var(--tx)}
 nav .nitem.on{background:var(--panel);border-color:var(--line2);color:#e6ecf4}
 nav .nitem .n{font-family:var(--mono);font-size:11px;color:var(--tx3);flex:none}
-nav .nitem.on .n{color:var(--l2)}
+nav .nitem.on .n{color:var(--lv)}
 nav .nitem .nt{font-size:13.5px;font-weight:600;line-height:1.35}
 nav .nitem .nd{display:block;font-size:11px;color:var(--tx3);font-weight:400;margin-top:2px}
 .navfoot{margin-top:auto;padding:12px 18px;border-top:1px solid var(--line);font-size:11px;color:var(--tx3)}
@@ -44,7 +44,7 @@ body.collapsed aside>*{visibility:hidden}
   background:var(--panel);color:var(--tx2);cursor:pointer;font-size:14px;line-height:1;
   display:flex;align-items:center;justify-content:center}
 #navToggle:hover{color:#e6ecf4;border-color:var(--tx3)}
-body.collapsed #navToggle{color:var(--l2);border-color:var(--line2)}
+body.collapsed #navToggle{color:var(--lv);border-color:var(--line2)}
 
 /* 右侧舞台 */
 main{flex:1;min-width:0;display:flex;flex-direction:column}
@@ -58,15 +58,16 @@ main{flex:1;min-width:0;display:flex;flex-direction:column}
 .screen svg{display:block;width:100%;height:100%}
 
 /* SVG 样式 */
-svg .bx{fill:#161c25;stroke:#2b3441;stroke-width:1.6}
-svg .bx.cpu{stroke:#3ddc97}
-svg .bx.grp{stroke:#f0b429}
-svg .bx.lst{stroke:#a98bff}
-svg .bx.buf{stroke:#a98bff;fill:#1b1626}
-svg .bx.gpu{stroke:#ff8f6b}
-svg .nest{fill:none;stroke-width:1.6;stroke-dasharray:8 6}
+/* 配色原则：紫色只标 Vulkan 对象；虚线 = 不是 VK 对象；其余中性 */
+svg .bx{fill:#141a22;stroke:#2a3340;stroke-width:1.6}
+svg .bx.cpu,svg .bx.sys,svg .bx.gl,svg .bx.gpu{stroke:#2a3340}
+svg .bx.grp,svg .bx.lst{stroke:#3a4655;stroke-dasharray:7 5}
+svg .bx.buf,svg .bx.vk{stroke:#a98bff;fill:#171327}
+svg .nest{fill:none;stroke-width:1.6;stroke-dasharray:8 6;stroke:#3a4655}
+svg .nest.vk{stroke:#a98bff}
 svg .h{fill:#e6ecf4;font-size:17px;font-weight:650}
 svg .t{fill:#e6ecf4;font-size:15px;font-weight:650}
+svg .t.vk{fill:#c9b8ff}
 svg .t2{fill:#e6ecf4;font-size:13.5px;font-weight:650}
 svg .d{fill:#8b95a3;font-size:12.5px}
 svg .d2{fill:#6f7b89;font-size:11.5px}
@@ -78,7 +79,7 @@ svg .circ{fill:#12161d;stroke:#2b3441;stroke-width:1.5}
 svg .qty{fill:#e6ecf4;font-size:19px;font-family:var(--mono);font-weight:700}
 svg .ct{fill:#c9d1db;font-size:12.5px}
 svg .ct2{fill:#6f7b89;font-size:11px}
-svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
+svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
 </style>
 </head>
 <body>
@@ -98,8 +99,7 @@ svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
   <aside>
     <div class="brand">
       <div class="eb">渲染引擎 · 架构图解</div>
-      <h1>一屏<span>一个机制</span></h1>
-      <p>每页只讲一件事，不滚动。点左边切换。</p>
+      <h1>架构图解</h1>
     </div>
     <nav>
       <div class="nitem on" data-p="s1"><span class="n">01</span><span><span class="nt">一帧总览</span><span class="nd">100 个对象 → 一次提交</span></span></div>
@@ -115,7 +115,6 @@ svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
       <button id="navToggle" title="收起/展开目录（快捷键 [）">☰</button>
       <span class="num" id="mhNum">01</span>
       <h2 id="mhTitle">一帧总览</h2>
-      <span class="hint">← → 或点左侧切换</span>
     </div>
     <div class="stage">
 
@@ -124,8 +123,7 @@ svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
         <svg viewBox="0 0 1600 820" preserveAspectRatio="xMidYMid meet">
           <!-- 七步 -->
           <text class="h" x="40" y="40">一帧：从 100 个对象到一次提交</text>
-          <text class="d" x="40" y="64">每往下一层只回答两件事：数量变成多少、谁持有谁。</text>
-
+          
           <!-- 步骤框 -->
           <g>
             <rect class="bx cpu" x="40" y="100" width="200" height="150" rx="10"/>
@@ -149,7 +147,7 @@ svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
             <text class="d2" x="596" y="174" text-anchor="middle">只为分线程</text>
             <text class="qty" x="596" y="222" text-anchor="middle">8</text>
           </g>
-          <line class="ln" x1="700" y1="175" x2="720" y2="175" marker-end="url(#ap)"/>
+          <line class="ln" x1="700" y1="175" x2="720" y2="175" marker-end="url(#a)"/>
           <g>
             <rect class="bx lst" x="724" y="100" width="200" height="150" rx="10"/>
             <text class="t2" x="824" y="130" text-anchor="middle">工作列表</text>
@@ -157,18 +155,18 @@ svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
             <text class="d2" x="824" y="174" text-anchor="middle">一组一条</text>
             <text class="qty" x="824" y="222" text-anchor="middle">10</text>
           </g>
-          <line class="ln" x1="928" y1="175" x2="948" y2="175" marker-end="url(#ay)"/>
+          <line class="ln" x1="928" y1="175" x2="948" y2="175" marker-end="url(#a)"/>
           <g>
-            <rect class="bx grp" x="952" y="100" width="200" height="150" rx="10"/>
-            <text class="t2" x="1052" y="130" text-anchor="middle">命令池</text>
+            <rect class="bx vk" x="952" y="100" width="200" height="150" rx="10"/>
+            <text class="t2" x="1052" y="130" text-anchor="middle" fill="#c9b8ff">命令池</text>
             <text class="d2" x="1052" y="152" text-anchor="middle">VkCommandPool</text>
             <text class="d2" x="1052" y="174" text-anchor="middle">每条列表一个</text>
             <text class="qty" x="1052" y="222" text-anchor="middle">10</text>
           </g>
-          <line class="ln" x1="1156" y1="175" x2="1176" y2="175" marker-end="url(#ay)"/>
+          <line class="ln" x1="1156" y1="175" x2="1176" y2="175" marker-end="url(#a)"/>
           <g>
             <rect class="bx buf" x="1180" y="100" width="200" height="150" rx="10"/>
-            <text class="t2" x="1280" y="130" text-anchor="middle">命令缓冲</text>
+            <text class="t2" x="1280" y="130" text-anchor="middle" fill="#c9b8ff">命令缓冲</text>
             <text class="d2" x="1280" y="152" text-anchor="middle">VkCommandBuffer</text>
             <text class="d2" x="1280" y="174" text-anchor="middle">每池两个槽位</text>
             <text class="qty" x="1280" y="222" text-anchor="middle">20</text>
@@ -199,7 +197,7 @@ svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
           <text class="ct" x="1234" y="366" text-anchor="middle">主列表：UI / 呈现屏障（最后）</text>
 
           <!-- 三条规则 -->
-          <text class="t2" x="40" y="450">三条规则，记住就够</text>
+          <text class="t2" x="40" y="450">三条规则</text>
           <rect class="bx grp" x="40" y="468" width="480" height="150" rx="10"/>
           <text class="t2" x="62" y="498">一组 → 一条列表</text>
           <text class="d" x="62" y="524">一组绘制录进一条 VulkanCommandList。</text>
@@ -212,7 +210,7 @@ svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
           <text class="d" x="562" y="546">一个池只归一个线程用，这是并行的前提。</text>
           <text class="d2" x="562" y="576">10 条列表 → 10 个池</text>
 
-          <rect class="bx buf" x="1040" y="468" width="520" height="150" rx="10"/>
+          <rect class="bx" x="1040" y="468" width="520" height="150" rx="10"/>
           <text class="t2" x="1062" y="498">一个池 → 两个缓冲</text>
           <text class="d" x="1062" y="524">VkCommandBuffer 从池里分配，两个轮换。</text>
           <text class="d" x="1062" y="546">命令真正写进缓冲里，不是写进池里。</text>
@@ -231,11 +229,11 @@ svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
 
           <!-- 嵌套 -->
           <rect class="nest" x="40" y="92" width="1000" height="680" rx="14" stroke="#a98bff"/>
-          <text class="t" x="66" y="124" fill="#a98bff">VulkanCommandList —— 我们引擎的类，不是 Vulkan 对象</text>
+          <text class="t" x="66" y="124" fill="#e6ecf4">VulkanCommandList —— 我们引擎的类，不是 Vulkan 对象</text>
           <text class="d" x="66" y="146">一条录制通道。一个线程一帧只录它。</text>
 
-          <rect class="nest" x="80" y="170" width="920" height="570" rx="12" stroke="#f0b429"/>
-          <text class="t2" x="104" y="200" fill="#f0b429">VkCommandPool —— Vulkan 对象，缓冲从它这里分配</text>
+          <rect class="nest vk" x="80" y="170" width="920" height="570" rx="12"/>
+          <text class="t2" x="104" y="200" fill="#c9b8ff">VkCommandPool —— Vulkan 对象，缓冲从它这里分配</text>
           <text class="d" x="104" y="222">列表内部持有 1 个池；池不能同时被两个线程用。</text>
 
           <rect class="bx buf" x="110" y="250" width="410" height="470" rx="10"/>
@@ -267,12 +265,12 @@ svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
 
           <rect class="bx lst" x="1106" y="148" width="424" height="56" rx="9"/>
           <text class="t2" x="1318" y="182" text-anchor="middle">VulkanCommandList（类）</text>
-          <line class="ln" x1="1318" y1="206" x2="1318" y2="240" marker-end="url(#ay)"/>
+          <line class="ln" x1="1318" y1="206" x2="1318" y2="240" marker-end="url(#a)"/>
           <text class="rel" x="1332" y="228">持有 1 个 ↓</text>
 
-          <rect class="bx grp" x="1106" y="244" width="424" height="56" rx="9"/>
-          <text class="t2" x="1318" y="278" text-anchor="middle">VkCommandPool（VK 对象）</text>
-          <line class="ln" x1="1318" y1="302" x2="1318" y2="336" marker-end="url(#ay)"/>
+          <rect class="bx vk" x="1106" y="244" width="424" height="56" rx="9"/>
+          <text class="t2" x="1318" y="278" text-anchor="middle" fill="#c9b8ff">VkCommandPool（VK 对象）</text>
+          <line class="ln" x1="1318" y1="302" x2="1318" y2="336" marker-end="url(#a)"/>
           <text class="rel" x="1332" y="324">分配出 2 个 ↓</text>
 
           <rect class="bx buf" x="1106" y="340" width="200" height="56" rx="9"/>
@@ -312,26 +310,26 @@ svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
 
           <!-- CPU 槽 0 -->
           <text class="l" x="40" y="212">CPU · 槽 0</text>
-          <rect x="180" y="186" width="420" height="52" rx="8" fill="#161c25" stroke="#4cc2ff"/>
+          <rect x="180" y="186" width="420" height="52" rx="8" fill="#171327" stroke="#a98bff"/>
           <text class="ct" x="390" y="218" text-anchor="middle">录帧 N（8~10 个缓冲）</text>
-          <rect x="1060" y="186" width="460" height="52" rx="8" fill="#161c25" stroke="#4cc2ff"/>
+          <rect x="1060" y="186" width="460" height="52" rx="8" fill="#171327" stroke="#a98bff"/>
           <text class="ct" x="1290" y="218" text-anchor="middle">录帧 N+2（等 fence(N) 后重录）</text>
 
           <!-- CPU 槽 1 -->
           <text class="l" x="40" y="312">CPU · 槽 1</text>
-          <rect x="620" y="286" width="420" height="52" rx="8" fill="#161c25" stroke="#4cc2ff"/>
+          <rect x="620" y="286" width="420" height="52" rx="8" fill="#171327" stroke="#a98bff"/>
           <text class="ct" x="830" y="318" text-anchor="middle">录帧 N+1（与 GPU 的 N 重叠）</text>
 
           <!-- GPU -->
           <text class="l" x="40" y="412">GPU</text>
-          <rect x="620" y="386" width="440" height="52" rx="8" fill="#221c33" stroke="#a98bff"/>
+          <rect x="620" y="386" width="440" height="52" rx="8" fill="#141a22" stroke="#2a3340"/>
           <text class="ct" x="840" y="418" text-anchor="middle">执行帧 N</text>
-          <rect x="1060" y="386" width="460" height="52" rx="8" fill="#221c33" stroke="#a98bff"/>
+          <rect x="1060" y="386" width="460" height="52" rx="8" fill="#141a22" stroke="#2a3340"/>
           <text class="ct" x="1290" y="418" text-anchor="middle">执行帧 N+1</text>
 
           <!-- fence 标记 -->
-          <line x1="1044" y1="130" x2="1044" y2="560" stroke="#f0b429" stroke-width="1.6" stroke-dasharray="6 6"/>
-          <text class="l" x="1052" y="170" fill="#f0b429">fence(N) 信号 → 槽 0 可安全 reset</text>
+          <line x1="1044" y1="130" x2="1044" y2="560" stroke="#5f6a78" stroke-width="1.6" stroke-dasharray="6 6"/>
+          <text class="l" x="1052" y="170">fence(N) 信号 → 槽 0 可安全 reset</text>
 
           <!-- 说明卡 -->
           <rect class="bx" x="40" y="600" width="740" height="180" rx="10"/>
@@ -402,7 +400,7 @@ svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
           <!-- 分给录制者 -->
           <line class="ln" x1="220" y1="386" x2="220" y2="416" marker-end="url(#a)"/>
           <text class="l" x="232" y="406">块 0 主线程亲录</text>
-          <line class="ln" x1="972" y1="386" x2="972" y2="416" marker-end="url(#ap)"/>
+          <line class="ln" x1="972" y1="386" x2="972" y2="416" marker-end="url(#a)"/>
           <text class="l" x="984" y="406">块 1..7 提交进队列，worker 谁空谁领</text>
 
           <rect class="bx sys" x="40" y="420" width="360" height="90" rx="10"/>
@@ -410,7 +408,7 @@ svg .rel{fill:#f0b429;font-size:12px;font-weight:650}
           <text class="d2" x="220" y="472" text-anchor="middle">录列表 0（阴影）、列表 1（块 0）、列表 9（天空）</text>
           <text class="d2" x="220" y="492" text-anchor="middle">提交后录主列表（选中叠加）</text>
 
-          <rect class="bx vk" x="416" y="420" width="1144" height="90" rx="10" fill="#161c25" stroke="#a98bff"/>
+          <rect class="bx" x="416" y="420" width="1144" height="90" rx="10"/>
           <text class="t2" x="988" y="450" text-anchor="middle">线程池：3 个 worker（mtThreads − 1）</text>
           <text class="d2" x="988" y="472" text-anchor="middle">块 1..7 一次性提交，先做完的 worker 领下一块 → 负载自动均衡</text>
           <text class="d2" x="988" y="492" text-anchor="middle">每个 worker 只碰自己领到的列表；池、缓冲、uniform 环都是私有 → 并发零锁</text>
