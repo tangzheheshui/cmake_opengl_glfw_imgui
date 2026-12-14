@@ -98,7 +98,7 @@ app/                    -- app 层（编译进 my_app）
   DebugPanel.h/cpp      -- ImGui 渲染调试面板（后端信息 / Pass 开关 / RHI 开关）
 src/                    -- 引擎层（engine 静态库）
   CMakeLists.txt        -- engine 库定义 + Vulkan 检测 + SPIR-V 构建规则
-  rhi/                  -- RHI 抽象层（Vulkan 语义设计，详见 docs/4-RHI接口契约.md）
+  rhi/                  -- RHI 抽象层（Vulkan 语义设计，详见 docs/架构设计.html）
     RhiTypes.h            句柄/描述符/UniformValue（bgfx 风格每-draw uniform 块）
     IRHIDevice.h          设备：资源创建 + beginFrame/endFrame + onResize
     IRHICommandList.h     命令录制：beginRenderPass → bindPipeline → setUniform → draw
@@ -122,39 +122,25 @@ res/
   shaders/                GLSL（GL 后端，无扩展名 vert_xxx/frag_xxx）
   shaders_vk/             GLSL（Vulkan 变体，.vert/.frag → 构建期编译为 .spv）
   textures/ font/ model/  资源
-docs/1-架构设计.md        分几层、每层干什么、边界
-docs/2-类设计与时序图.md  代码怎么组织、怎么协作
-docs/3-ADR.md            关键决策和理由
-docs/4-RHI接口契约.md     RHI 保证什么、不能依赖什么
-docs/5-后端对照与差异.md  OpenGL 和 Vulkan 哪里不同
-docs/6-测试验证与性能基准.md  怎么证明一致、怎么达标
-docs/7-实现进度.md        做到哪了、下一步做什么
-docs/8-Vulkan多线程录制详解.md  Vulkan 帧生命周期与多线程拆批流程（见 README 文档清单）
+docs/架构设计.html        分层、边界、机制设计（浏览器打开）
+docs/架构图解.html        一屏一张大图，一次讲清一个机制（浏览器打开）
 ```
 
-## 文档约定（固定清单）
+## 文档约定（只有两份）
 
-项目文档是**固定清单**，各司其职。AI 写文档时：**禁止新建 .md 文档**，只能写进下面某一份；
-先判断内容属于哪份，写进去，不要另起炉灶。
+docs 下**只保留两份 HTML**，不再维护 .md：
 
 | 文档 | 唯一职责 |
 |------|---------|
-| `README.md`（根目录） | 项目是什么 + 文档清单 + 构建运行 |
-| `docs/1-架构设计.md` | 分几层、每层干什么、边界 |
-| `docs/2-类设计与时序图.md` | 代码怎么组织、怎么协作 |
-| `docs/3-ADR.md` | 关键决策和理由 |
-| `docs/4-RHI接口契约.md` | RHI 保证什么、不能依赖什么 |
-| `docs/5-后端对照与差异.md` | OpenGL 和 Vulkan 哪里不同 |
-| `docs/6-测试验证与性能基准.md` | 怎么证明一致、怎么达标 |
-| `docs/7-实现进度.md` | 做到哪了、下一步做什么 |
+| `docs/架构设计.html` | 系统分几层、每层干什么、边界、关键机制怎么写 |
+| `docs/架构图解.html` | 一屏一张大图，一次讲清一件事（流程 / 包含关系 / 线程与对象） |
 
 写文档的规矩：
 
-1. **大白话优先**：用表格、短句、短列表，不用表情符号和术语堆砌；能画表就画表，别写长段。
-2. **进度唯一**：「做到哪了」只写进 `docs/7-实现进度.md`，其他文档不要各自维护一份进度。
-3. **一事一处**：同一主题只在一份文档展开，跨文档用链接引用，不复制粘贴。
-4. **新增内容归位**：设计决策写进对应文档（架构 → 1，决策 → 3，契约 → 4，差异 → 5，
-   验证 → 6，状态 → 7），不新开文件。
+1. **不新增文档文件**：内容只能写进这两份 HTML，不要新建 .md 或其他文件。
+2. **图解用大图**：一张图一件��，方框 + 箭头，框里写结论，不写长段；宁可多画一张图，不写大段文字。
+3. **设计写进架构设计**，图解放架构图解；两份互相引用用链接。
+4. **大白话优先**：表格、短句、短列表；不用表情符号、不堆术语。
 
 ## 渲染管线
 

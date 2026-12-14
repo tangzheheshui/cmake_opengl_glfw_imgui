@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>渲染系统 · 一张大图</title>
+<title>架构图解 · 一屏一张大图</title>
 <style>
 :root{
   --bg:#0b0e13; --panel:#12161d;
@@ -65,9 +65,9 @@ svg .rel{fill:#f0b429;font-size:11.5px;font-weight:650}
 </defs></svg>
 
 <header>
-  <div class="eyebrow">渲染引擎 · Vulkan 后端</div>
-  <h1>三个对象的关系：<span>列表 持有 池，池 分配 缓冲</span></h1>
-  <p class="sub">不是平级，是三层包含。下面用「100 个对象分到 N 个线程」走一遍：每个线程拿到一条列表，列表里是池，池里是缓冲，缓冲里装着这组对象的绘制命令。</p>
+  <div class="eyebrow">渲染引擎 · 架构图解</div>
+  <h1>架构图解：<span>一屏一张大图，一次讲清一件事</span></h1>
+  <p class="sub"><b>当前图解</b>：命令列表 / 池 / 缓冲的三层包含关系，以及 100 个对象怎么分到 N 个线程。设计背景见 <a href="架构设计.html" style="color:#4cc2ff">架构设计</a>。</p>
   <div class="legend">
     <span><i style="border-color:#3ddc97"></i>CPU 数据</span>
     <span><i style="border-color:#f0b429"></i>池</span>
