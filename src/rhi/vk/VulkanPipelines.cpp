@@ -1,8 +1,8 @@
 //
-//  VkPipelines.cpp
+//  VulkanPipelines.cpp
 //
-#include "VkPipelines.h"
-#include "VkShaderReflect.h"
+#include "VulkanPipelines.h"
+#include "VulkanShaderReflect.h"
 #include "../FormatInfo.h"
 #include "fs/FilePathUtil.h"
 #include <algorithm>
@@ -34,7 +34,7 @@ static bool pipelineCacheHeaderMatches(const std::vector<char>& data,
         && std::memcmp(h.pipelineCacheUUID, props.pipelineCacheUUID, VK_UUID_SIZE) == 0;
 }
 
-void VkPipelines::init(VkDevice device, const VkCaps* caps, std::string shaderRoot,
+void VulkanPipelines::init(VkDevice device, const VulkanCaps* caps, std::string shaderRoot,
                        VkPipelineLayout layout, NameFn nameFn) {
     _device = device;
     _caps   = caps;
@@ -45,7 +45,7 @@ void VkPipelines::init(VkDevice device, const VkCaps* caps, std::string shaderRo
     loadCache();
 }
 
-void VkPipelines::loadCache() {
+void VulkanPipelines::loadCache() {
     // 管线缓存固定写到 shaders_vk/pipeline_cache.bin
     _cachePath = _shaderRoot + "pipeline_cache.bin";
 
@@ -91,7 +91,7 @@ void VkPipelines::loadCache() {
                     _cacheBytes, _cachePath.c_str());
 }
 
-void VkPipelines::saveCache() {
+void VulkanPipelines::saveCache() {
     if (!_cache || _cachePath.empty()) return;
 
     size_t size = 0;
@@ -130,7 +130,7 @@ void VkPipelines::saveCache() {
     ENGINE_LOG_INFO("[VK] pipeline cache saved: %zu bytes -> %s", data.size(), _cachePath.c_str());
 }
 
-void VkPipelines::saveAndDestroy() {
+void VulkanPipelines::saveAndDestroy() {
     if (_cache) {
         saveCache();
         vkDestroyPipelineCache(_device, _cache, nullptr);
@@ -138,7 +138,7 @@ void VkPipelines::saveAndDestroy() {
     }
 }
 
-bool VkPipelines::create(const GraphicsPipelineDesc& desc, VkPipelineRes& res) {
+bool VulkanPipelines::create(const GraphicsPipelineDesc& desc, VulkanPipelineRes& res) {
     // ---- 附件格式：按管线声明烘焙（MRT / MSAA 尚未实现，显式拒绝而非静默降级）----
     // V3-17：0 = 纯深度管线（阴影 Pass）；1 = 普通；>1 为 MRT（未实现）
     if (desc.attachment.colorCount > 1) {
@@ -288,7 +288,7 @@ bool VkPipelines::create(const GraphicsPipelineDesc& desc, VkPipelineRes& res) {
     // M4：render pass 已有深度附件，深度状态由管线描述符驱动
     ds.depthTestEnable  = desc.depth.depthTest  ? VK_TRUE : VK_FALSE;
     ds.depthWriteEnable = desc.depth.depthWrite ? VK_TRUE : VK_FALSE;
-    // B3b Reversed-Z：深度语义反转（近=1/远=0，清屏 0，见 VkCommandList::setUniform），
+    // B3b Reversed-Z：深度语义反转（近=1/远=0，清屏 0，见 VulkanCommandList::setUniform），
     // 比较算子相应改为 GREATER 族；depthLessEqual（天空盒远景）映射 GREATER_OR_EQUAL
     ds.depthCompareOp   = desc.depth.depthLessEqual ? VK_COMPARE_OP_GREATER_OR_EQUAL
                                                     : VK_COMPARE_OP_GREATER;
@@ -313,8 +313,8 @@ bool VkPipelines::create(const GraphicsPipelineDesc& desc, VkPipelineRes& res) {
     dyn.dynamicStateCount = 2;
     dyn.pDynamicStates    = dynamics;
 
-    // V3-3：管线布局（set0 + 4 个纹理槽 + 固定 push 布局）由 VkDescriptors 建好，
-    // 所有管线共用同一份（见 VkDescriptors::createPoolsAndLayouts）
+    // V3-3：管线布局（set0 + 4 个纹理槽 + 固定 push 布局）由 VulkanDescriptors 建好，
+    // 所有管线共用同一份（见 VulkanDescriptors::createPoolsAndLayouts）
 
     VkGraphicsPipelineCreateInfo gpi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     gpi.stageCount          = static_cast<uint32_t>(stages.size());

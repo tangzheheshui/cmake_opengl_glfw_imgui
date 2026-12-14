@@ -83,7 +83,7 @@ public:
     DeviceInfo info() const override;
 
     // B2：结构化设备能力（glGetIntegerv/glGetString 惰性查询，启动时不打印；
-    // 与 VK 端 VkCaps::toCapabilities 同风格的中文 details 表）
+    // 与 VK 端 VulkanCaps::toCapabilities 同风格的中文 details 表）
     DeviceCapabilities capabilities() const override;
 
     BufferHandle   createBuffer(const BufferDesc& desc) override;

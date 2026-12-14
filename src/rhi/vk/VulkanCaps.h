@@ -1,5 +1,5 @@
 //
-//  VkCaps.h
+//  VulkanCaps.h
 //  RHI Vulkan 后端 - 物理设备能力探测（A3）
 //
 //  只在初始化阶段查询一次，缓存结果：
@@ -7,17 +7,17 @@
 //  - 后续 B1（Dynamic Rendering）/ E1（VMA）/ E2（Timeline Semaphore）
 //    按能力决定路径，而不是"猜某扩展存在"
 //
-#ifndef VkCaps_h
-#define VkCaps_h
+#ifndef VulkanCaps_h
+#define VulkanCaps_h
 
-#include "VkCommon.h"
+#include "VulkanCommon.h"
 #include "../RhiTypes.h"
 #include <string>
 #include <vector>
 
 namespace rhi {
 
-struct VkCaps {
+struct VulkanCaps {
     VkPhysicalDeviceProperties       props{};
     VkPhysicalDeviceFeatures         features{};
     VkPhysicalDeviceMemoryProperties memory{};
@@ -35,7 +35,7 @@ struct VkCaps {
     bool hasMemoryBudget       = false;
     bool hasPortabilitySubset  = false;
 
-    static VkCaps query(VkPhysicalDevice pd, VkSurfaceKHR surface);
+    static VulkanCaps query(VkPhysicalDevice pd, VkSurfaceKHR surface);
 
     // 设备扩展是否可用（按名字精确匹配）
     bool hasExtension(const char* name) const;
@@ -47,4 +47,4 @@ struct VkCaps {
 
 } // namespace rhi
 
-#endif /* VkCaps_h */
+#endif /* VulkanCaps_h */

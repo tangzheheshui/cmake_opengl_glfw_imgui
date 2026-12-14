@@ -12,7 +12,7 @@ static uint32_t alignUp(uint32_t v, uint32_t a) {
     return a ? ((v + a - 1) / a) * a : v;
 }
 
-bool FrameUniformRing::init(VkDevice device, VkMemoryAllocator* allocator,
+bool FrameUniformRing::init(VkDevice device, VulkanMemoryAllocator* allocator,
                             uint32_t bytes, uint32_t alignment) {
     _device = device;
     _alloc  = allocator;
@@ -44,7 +44,7 @@ bool FrameUniformRing::createBuffer(uint32_t bytes) {
     if (vkBindBufferMemory(_device, _buffer, _mem.memory, _mem.offset) != VK_SUCCESS) {
         ENGINE_LOG_ERROR("[VK] uniform ring vkBindBufferMemory failed");
         _alloc->free(_mem);
-        _mem = VkMemAlloc{};
+        _mem = VulkanMemAlloc{};
         vkDestroyBuffer(_device, _buffer, nullptr);
         _buffer = VK_NULL_HANDLE;
         return false;
@@ -64,7 +64,7 @@ void FrameUniformRing::destroyBuffer() {
     if (_mem.valid() && _alloc) {
         _alloc->free(_mem);
     }
-    _mem      = VkMemAlloc{};
+    _mem      = VulkanMemAlloc{};
     _mapped   = nullptr;
     _capacity = 0;
     _cursor   = 0;

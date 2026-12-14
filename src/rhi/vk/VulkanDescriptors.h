@@ -1,5 +1,5 @@
 //
-//  VkDescriptors.h
+//  VulkanDescriptors.h
 //  RHI Vulkan 后端 —— 描述符布局与描述符池（V3-3 拆出，V3-14 收窄职责）
 //
 //  归属的东西：
@@ -11,22 +11,22 @@
 //  V3-14：uniform 环搬进各命令列表（每列表每帧槽位一份）。这样两条列表在
 //  不同线程录制时不会抢同一个环游标；这里只负责按给定 buffer 造 set0。
 //
-#ifndef VkDescriptors_h
-#define VkDescriptors_h
+#ifndef VulkanDescriptors_h
+#define VulkanDescriptors_h
 
-#include "VkCommon.h"
+#include "VulkanCommon.h"
 #include <functional>
 #include <vector>
 
 namespace rhi {
 
-class VkDescriptors {
+class VulkanDescriptors {
 public:
     // 对象命名回调（RenderDoc/capture 可读；为空时跳过）
     using NameFn = std::function<void(VkObjectType, uint64_t, const char*)>;
 
     // texSlotCount = 实际可用的采样槽数（<= kMaxTexSlots，由设备能力裁）
-    bool init(VkDevice device, uint32_t minUboAlign, VkMemoryAllocator* alloc,
+    bool init(VkDevice device, uint32_t minUboAlign, VulkanMemoryAllocator* alloc,
               uint32_t texSlotCount, NameFn nameFn);
     void shutdown();
 
@@ -58,7 +58,7 @@ private:
     void growFramePool();
 
     VkDevice           _device = VK_NULL_HANDLE;
-    VkMemoryAllocator* _alloc  = nullptr;
+    VulkanMemoryAllocator* _alloc  = nullptr;
     NameFn             _nameFn;
 
     VkDescriptorSetLayout _frameSetLayout   = VK_NULL_HANDLE;
@@ -82,4 +82,4 @@ private:
 
 } // namespace rhi
 
-#endif /* VkDescriptors_h */
+#endif /* VulkanDescriptors_h */

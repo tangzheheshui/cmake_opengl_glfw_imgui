@@ -1,9 +1,9 @@
 //
-//  VkDeviceResources.cpp —— 缓冲/离屏目标/回读/uniform 块
+//  VulkanDeviceResources.cpp —— 缓冲/离屏目标/回读/uniform 块
 //  （从 VkDevice.cpp 按职责拆出，逻辑不变）
 //
-#include "VkDevice.h"
-#include "VkDeviceInternal.h"
+#include "VulkanDevice.h"
+#include "VulkanDeviceInternal.h"
 #include "../FormatInfo.h"
 #include "log/LogMacros.h"
 #include <algorithm>
@@ -15,7 +15,8 @@ namespace rhi {
 
 BufferHandle VulkanDevice::createBuffer(const BufferDesc& desc) {
     if (_deviceLost) return {};
-    VkBufferRes res;
+    std::lock_guard<std::recursive_mutex> lk(_createMutex);   // 首帧可能由录制线程惰性创建
+    VulkanBufferRes res;
     res.size = desc.size;
 
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -58,17 +59,17 @@ BufferHandle VulkanDevice::createBuffer(const BufferDesc& desc) {
 void VulkanDevice::updateBuffer(BufferHandle buffer, const void* data,
                             uint32_t size, uint32_t offset) {
     if (!_buffers.alive(buffer) || !data) return;
-    VkBufferRes& b = _buffers.get(buffer.id);
+    VulkanBufferRes& b = _buffers.get(buffer.id);
     if (!b.mapped || offset + size > b.size) return;   // 已销毁 / 越界保护
     std::memcpy(static_cast<uint8_t*>(b.mapped) + offset, data, size);
 }
 
 void VulkanDevice::destroyBuffer(BufferHandle h) {
     if (!_buffers.alive(h)) return;
-    VkBufferRes& b = _buffers.get(h.id);
+    VulkanBufferRes& b = _buffers.get(h.id);
     if (!b.buffer) return;
     VkBuffer buf = b.buffer;
-    VkMemAlloc mem = b.memAlloc;
+    VulkanMemAlloc mem = b.memAlloc;
     _buffers.free(h.id);
     _delQueue.push(_frameCount + detail::DeletionQueue::kLagFrames,
                    [this, buf, mem] {
@@ -79,12 +80,12 @@ void VulkanDevice::destroyBuffer(BufferHandle h) {
 
 void VulkanDevice::destroyTexture(TextureHandle h) {
     if (!_textures.alive(h)) return;
-    VkTextureRes& t = _textures.get(h.id);
+    VulkanTextureRes& t = _textures.get(h.id);
     if (!t.image) return;
     VkImage img = t.image;
     VkImageView view = t.view;
     VkSampler sm = t.sampler;
-    VkMemAlloc mem = t.memAlloc;
+    VulkanMemAlloc mem = t.memAlloc;
     _textures.free(h.id);
     _delQueue.push(_frameCount + detail::DeletionQueue::kLagFrames,
                    [this, img, view, sm, mem] {
@@ -97,7 +98,7 @@ void VulkanDevice::destroyTexture(TextureHandle h) {
 
 void VulkanDevice::destroyPipeline(PipelineHandle h) {
     if (!_pipelines.alive(h)) return;
-    VkPipelineRes& p = _pipelines.get(h.id);
+    VulkanPipelineRes& p = _pipelines.get(h.id);
     if (p.pipeline) {
         VkPipeline pipe = p.pipeline;
         // V3-0：管线可能被帧在飞的命令引用，同样延迟销毁
@@ -119,11 +120,12 @@ void VulkanDevice::destroyUniformBlock(UniformBlockHandle h) {
 
 RenderTargetHandle VulkanDevice::createRenderTarget(const RenderTargetDesc& desc) {
     if (_deviceLost) return {};
+    std::lock_guard<std::recursive_mutex> lk(_createMutex);   // 递归：内部调 createTexture
     if (desc.width == 0 || desc.height == 0) {
         ENGINE_LOG_ERROR("[VK] createRenderTarget: zero-sized target");
         return {};
     }
-    VkRenderTargetRes rt;
+    VulkanRenderTargetRes rt;
     rt.width = desc.width;
     rt.height = desc.height;
     rt.hasColor = desc.hasColor;
@@ -267,7 +269,7 @@ RenderTargetHandle VulkanDevice::createRenderTarget(const RenderTargetDesc& desc
     RenderTargetHandle h; h.id = base.id; h.gen = base.gen;
     char name[48];
     std::snprintf(name, sizeof(name), "RHI_RenderTarget_%u", h.id);
-    const VkTextureRes& ct = rt.colorTex.valid() ? textureRes(rt.colorTex) : VkTextureRes{};
+    const VulkanTextureRes& ct = rt.colorTex.valid() ? textureRes(rt.colorTex) : VulkanTextureRes{};
     if (ct.image) {
         setObjName(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<uint64_t>(ct.image), name);
     }
@@ -281,13 +283,13 @@ RenderTargetHandle VulkanDevice::createRenderTarget(const RenderTargetDesc& desc
 
 void VulkanDevice::destroyRenderTarget(RenderTargetHandle h) {
     if (!_renderTargets.alive(h)) return;
-    VkRenderTargetRes& rt = _renderTargets.get(h.id);
+    VulkanRenderTargetRes& rt = _renderTargets.get(h.id);
     if (rt.colorTex.valid()) destroyTexture(rt.colorTex);
     if (rt.depthTex.valid()) destroyTexture(rt.depthTex);
     if (rt.msaaColorImage || rt.msaaColorView) {
         VkImage img = rt.msaaColorImage;
         VkImageView view = rt.msaaColorView;
-        VkMemAlloc mem = rt.msaaColorMem;
+        VulkanMemAlloc mem = rt.msaaColorMem;
         _delQueue.push(_frameCount + detail::DeletionQueue::kLagFrames,
                        [this, img, view, mem] {
                            if (view) vkDestroyImageView(_device, view, nullptr);
@@ -298,7 +300,7 @@ void VulkanDevice::destroyRenderTarget(RenderTargetHandle h) {
     if (rt.depthView || rt.depthImage) {
         VkImageView view = rt.depthView;
         VkImage img = rt.depthImage;
-        VkMemAlloc mem = rt.depthMemAlloc;
+        VulkanMemAlloc mem = rt.depthMemAlloc;
         _delQueue.push(_frameCount + detail::DeletionQueue::kLagFrames,
                        [this, view, img, mem] {
                            if (view) vkDestroyImageView(_device, view, nullptr);
@@ -322,7 +324,7 @@ TextureHandle VulkanDevice::renderTargetDepthTexture(RenderTargetHandle h) const
 bool VulkanDevice::readbackTexture(TextureHandle tex, void* outData, size_t outSize,
                                    const ReadbackDesc& rb) {
     if (!_textures.alive(tex) || !outData) return false;
-    const VkTextureRes& t = _textures.get(tex.id);
+    const VulkanTextureRes& t = _textures.get(tex.id);
     if (!t.image || t.bpp == 0) return false;
 
     // 区域：宽高 0 = 整级（mip 级尺寸按 2^level 收缩）
@@ -338,7 +340,7 @@ bool VulkanDevice::readbackTexture(TextureHandle tex, void* outData, size_t outS
 
     // 回读缓冲（HOST_VISIBLE，行距 0 = 紧凑；E1 子分配，页持久映射免 map）
     VkBuffer dst;
-    VkMemAlloc dstMem;
+    VulkanMemAlloc dstMem;
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size  = bytes;
     bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
@@ -411,9 +413,9 @@ bool VulkanDevice::readbackTexture(TextureHandle tex, void* outData, size_t outS
 }
 
 void VulkanDevice::recordRenderTargetBeginBarriers(VkCommandBuffer cb, RenderTargetHandle rt) {
-    VkRenderTargetRes& r = _renderTargets.get(rt.id);
+    VulkanRenderTargetRes& r = _renderTargets.get(rt.id);
     if (r.colorTex.valid()) {
-        VkTextureRes& t = _textures.get(r.colorTex.id);
+        VulkanTextureRes& t = _textures.get(r.colorTex.id);
         if (t.image && t.layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
             VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             bar.srcAccessMask = (t.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
@@ -453,7 +455,7 @@ void VulkanDevice::recordRenderTargetBeginBarriers(VkCommandBuffer cb, RenderTar
 
     // V3-17：可采样深度（阴影贴图）——SHADER_READ_ONLY / UNDEFINED → 深度附件
     if (r.depthTex.valid()) {
-        VkTextureRes& t = _textures.get(r.depthTex.id);
+        VulkanTextureRes& t = _textures.get(r.depthTex.id);
         if (t.image && t.layout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
             VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             bar.srcAccessMask = (t.layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
@@ -496,11 +498,11 @@ void VulkanDevice::recordRenderTargetBeginBarriers(VkCommandBuffer cb, RenderTar
 }
 
 void VulkanDevice::recordRenderTargetEndBarriers(VkCommandBuffer cb, RenderTargetHandle rt) {
-    VkRenderTargetRes& r = _renderTargets.get(rt.id);
+    VulkanRenderTargetRes& r = _renderTargets.get(rt.id);
 
     // V3-17：可采样深度出 Pass → SHADER_READ_ONLY（阴影贴图随后被采样）
     if (r.depthTex.valid()) {
-        VkTextureRes& dt = _textures.get(r.depthTex.id);
+        VulkanTextureRes& dt = _textures.get(r.depthTex.id);
         if (dt.image && dt.layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
             VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             bar.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
@@ -519,7 +521,7 @@ void VulkanDevice::recordRenderTargetEndBarriers(VkCommandBuffer cb, RenderTarge
     }
 
     if (!r.colorTex.valid()) return;
-    VkTextureRes& t = _textures.get(r.colorTex.id);
+    VulkanTextureRes& t = _textures.get(r.colorTex.id);
     if (!t.image || t.layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) return;
     VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     bar.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;

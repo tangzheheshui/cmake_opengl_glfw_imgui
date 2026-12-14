@@ -1,11 +1,11 @@
 //
-//  VkDeviceInit.cpp —— 实例/设备/surface/初始化
+//  VulkanDeviceInit.cpp —— 实例/设备/surface/初始化
 //  （从 VkDevice.cpp 按职责拆出，逻辑不变）
 //
-#include "VkDevice.h"
-#include "VkDeviceInternal.h"
+#include "VulkanDevice.h"
+#include "VulkanDeviceInternal.h"
 #include "../FormatInfo.h"
-#include "VkCommandList.h"
+#include "VulkanCommandList.h"
 #include "log/LogMacros.h"
 #include <algorithm>
 #include <cstdio>
@@ -64,7 +64,7 @@ VulkanDevice::VulkanDevice(const DeviceDesc& desc, std::string& outError)
     if (!createSurface(outError)) return;
     pickPhysicalDevice();
     // A3: 能力探测（启动日志打印能力表，多机验证的第一手资料）
-    _caps = VkCaps::query(_physicalDevice, _surface);
+    _caps = VulkanCaps::query(_physicalDevice, _surface);
     _caps.log();
     createLogicalDevice();
     _memAlloc.init(_physicalDevice, _device);   // E1：先于任何资源创建
@@ -84,16 +84,16 @@ VulkanDevice::VulkanDevice(const DeviceDesc& desc, std::string& outError)
     createDescriptorObjects();
     // V3-3：管线创建器（含磁盘管线缓存加载）。需要描述符里的全局管线布局
     {
-        VkPipelines::NameFn nameFn = [this](VkObjectType type, uint64_t handle, const char* name) {
+        VulkanPipelines::NameFn nameFn = [this](VkObjectType type, uint64_t handle, const char* name) {
             setObjName(type, handle, name);
         };
         _pipes.init(_device, &_caps, _shaderRootPath, _descs.pipelineLayout(), nameFn);
     }
     createWhiteFallbackTexture();
-    // 白纹理创建完才知道它们的描述符集，这里交给 VkDescriptors 做兜底
+    // 白纹理创建完才知道它们的描述符集，这里交给 VulkanDescriptors 做兜底
     _descs.setFallbackSets(_textures.get(_whiteTex.id).set,
                            _textures.get(_whiteCubeTex.id).set);
-    _commandList = std::make_unique<VkCommandList>(this, true);
+    _commandList = std::make_unique<VulkanCommandList>(this);
     if (!_commandList->initCommandBuffers(_frames.slotCount())) {
         ENGINE_LOG_ERROR("[VK] primary command list init failed");
     }
@@ -113,32 +113,32 @@ VulkanDevice::~VulkanDevice() {
     _delQueue.flushAll();
     destroySwapchainObjects();
     _frames.shutdown();
-    _extraLists.clear();       // 附加列表释放自己的命令缓冲
+    _workLists.clear();       // 工作列表释放自己的命令缓冲
     _commandList.reset();
     if (_commandPool)       vkDestroyCommandPool(_device, _commandPool, nullptr);
     // E1：先走子分配器统计/告警，资源对象内存在随行销毁
-    _buffers.forEach([&](VkBufferRes& b) {
+    _buffers.forEach([&](VulkanBufferRes& b) {
         if (b.buffer) vkDestroyBuffer(_device, b.buffer, nullptr);
         _memAlloc.free(b.memAlloc);   // E1：内存归分配器（防双重释放）
     });
-    _textures.forEach([&](VkTextureRes& t) {
+    _textures.forEach([&](VulkanTextureRes& t) {
         if (t.sampler) vkDestroySampler(_device, t.sampler, nullptr);
         if (t.view)    vkDestroyImageView(_device, t.view, nullptr);
         if (t.image)   vkDestroyImage(_device, t.image, nullptr);
         _memAlloc.free(t.memAlloc);   // E1
     });
     // V3-0：离屏 RT 的深度附件兜底回收（宿主未调 destroyRenderTarget 的槽位；
-    // 颜色附件是 VkTextureRes，已在上方 _textures 循环销毁）
-    _renderTargets.forEach([&](VkRenderTargetRes& rt) {
+    // 颜色附件是 VulkanTextureRes，已在上方 _textures 循环销毁）
+    _renderTargets.forEach([&](VulkanRenderTargetRes& rt) {
         if (rt.depthView)  vkDestroyImageView(_device, rt.depthView, nullptr);
         if (rt.depthImage) vkDestroyImage(_device, rt.depthImage, nullptr);
         _memAlloc.free(rt.depthMemAlloc);
     });
     // destroySwapchainObjects 只回收 swapchain/renderPass，不回收管线
-    _pipelines.forEach([&](VkPipelineRes& p) {
+    _pipelines.forEach([&](VulkanPipelineRes& p) {
         if (p.pipeline) vkDestroyPipeline(_device, p.pipeline, nullptr);
     });
-    // V3-3：布局/池/帧 uniform 环归 VkDescriptors 回收
+    // V3-3：布局/池/帧 uniform 环归 VulkanDescriptors 回收
     _descs.shutdown();
     _pipes.saveAndDestroy();   // 导出管线缓存并销毁缓存对象（须在 destroy device 之前）
     _memAlloc.shutdown();    // E1：设备销毁前回收页/专用分配（泄漏在此告警）
@@ -167,7 +167,7 @@ bool VulkanDevice::createInstance() {
             ENGINE_LOG_ERROR("[VK] no platform surface extension for window type %d "
                              "(provide DeviceDesc.createSurface or instanceExtensions)",
                              static_cast<int>(_desc.window.type));
-            return;   // _initialized 保持 false
+            return false;   // _initialized 保持 false
         }
         exts = plat;
     }
@@ -447,7 +447,7 @@ void VulkanDevice::createLogicalDevice() {
     if (hasIndexing && hasMaintenance3) {
         devExts.push_back("VK_KHR_maintenance3");   // descriptor_indexing 的依赖
     }
-    // B3a：负高度 viewport（GL 约定 y 向上，见 VkCommandList::beginRenderPass）。
+    // B3a：负高度 viewport（GL 约定 y 向上，见 VulkanCommandList::beginRenderPass）。
     // 实例按 1.0 请求（规避 loader/MVK 版本协商问题），验证层按
     // min(实例, 设备) 版本判定，maintenance1 虽在 1.1 核心化仍需显式启用
     if (hasMaintenance1) {
@@ -539,8 +539,8 @@ void VulkanDevice::createLogicalDevice() {
 }
 
 void VulkanDevice::createSwapchainObjects() {
-    // V3-3：交换链/深度/信号量都交给 VkSwapchain（见 VkSwapchain.cpp）
-    VkSwapchain::NameFn nameFn = [this](VkObjectType type, uint64_t handle, const char* name) {
+    // V3-3：交换链/深度/信号量都交给 VulkanSwapchain（见 VulkanSwapchain.cpp）
+    VulkanSwapchain::NameFn nameFn = [this](VkObjectType type, uint64_t handle, const char* name) {
         setObjName(type, handle, name);
     };
     if (!_swapchain.create(_physicalDevice, _device, _surface, _size.width, _size.height,
@@ -564,16 +564,16 @@ void VulkanDevice::createCommandObjects() {
     ai.commandPool        = _commandPool;
     ai.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     ai.commandBufferCount = 1;
-    // 命令缓冲按帧槽位分配（见 VkFrames::init）
+    // 命令缓冲按帧槽位分配（见 VulkanFrames::init）
     setObjName(VK_OBJECT_TYPE_COMMAND_POOL, reinterpret_cast<uint64_t>(_commandPool), "RHI_CommandPool");
 }
 
 void VulkanDevice::createSyncObjects() {
     // V3-4：帧在飞 = 2。每槽位一套 命令缓冲 + fence + image-available 信号量
-    VkFrames::NameFn nameFn = [this](VkObjectType type, uint64_t handle, const char* name) {
+    VulkanFrames::NameFn nameFn = [this](VkObjectType type, uint64_t handle, const char* name) {
         setObjName(type, handle, name);
     };
-    if (!_frames.init(_device, VkFrames::kDefaultSlots, nameFn)) {
+    if (!_frames.init(_device, VulkanFrames::kDefaultSlots, nameFn)) {
         ENGINE_LOG_ERROR("[VK] frame sync objects init failed");
     }
 }
@@ -581,7 +581,7 @@ void VulkanDevice::createSyncObjects() {
 void VulkanDevice::createDescriptorObjects() {
     const uint32_t minAlign = static_cast<uint32_t>(
         std::max<VkDeviceSize>(256, _caps.props.limits.minUniformBufferOffsetAlignment));
-    VkDescriptors::NameFn nameFn = [this](VkObjectType type, uint64_t handle, const char* name) {
+    VulkanDescriptors::NameFn nameFn = [this](VkObjectType type, uint64_t handle, const char* name) {
         setObjName(type, handle, name);
     };
     // 采样槽数：set0 + N 个纹理槽必须 <= maxBoundDescriptorSets（规范最低保证 4，

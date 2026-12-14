@@ -2,9 +2,9 @@
 //  VulkanDevice.cpp
 //
 #include "log/LogMacros.h"
-#include "VkDevice.h"
-#include "VkDeviceInternal.h"
-#include "VkCommandList.h"
+#include "VulkanDevice.h"
+#include "VulkanDeviceInternal.h"
+#include "VulkanCommandList.h"
 #include "rhi/FormatInfo.h"
 #include <fstream>
 #include <cstring>
@@ -12,7 +12,7 @@
 #include <algorithm>
 #include <filesystem>
 #include "fs/FilePathUtil.h"
-#include "VkShaderReflect.h"
+#include "VulkanShaderReflect.h"
 
 // C1a：平台 surface 建面宏由 CMake 注入（VK_USE_PLATFORM_*）。公共头不出现
 // Vk 类型；此处是全库唯一允许平台分支的位置（后端内部实现细节）。
@@ -172,8 +172,7 @@ bool VulkanDevice::beginFrame() {
         // 现在整块复用是安全的；offset 0 留给"没调 setDrawUniforms 的绘制"。
         // 命令列表各自归零本槽位的 uniform 环并开始录制
         if (_commandList) _commandList->beginFrameSlot(_frames.index());
-        for (auto& l : _extraLists) l->beginFrameSlot(_frames.index());
-        for (auto& l : _secondaryLists) l->beginFrameSlot(_frames.index());
+        for (auto& l : _workLists) l->beginFrameSlot(_frames.index());
     }
     return _frameActive;
 }
@@ -185,20 +184,19 @@ void VulkanDevice::endFrame() {
     // B1：dynamic rendering 无 renderpass finalLayout，present 前手动转回 PRESENT_SRC。
     // 仅在本帧真正渲染过（布局已被转到 COLOR_ATTACHMENT）时需要；空帧已是 PRESENT。
 
-    // V3-6：提交顺序 = 用过的附加列表（按创建顺序）→ 主列表。
+    // V3-6：提交顺序 = 用过的工作列表（按创建顺序）→ 主列表。
     // 主列表最后执行，负责最终呈现屏障（UI 叠加也录在它上面）。
     std::vector<VkCommandBuffer> cbs;
-    cbs.reserve(_extraLists.size() + 1);
-    for (auto& l : _extraLists) {
+    cbs.reserve(_workLists.size() + 1);
+    for (auto& l : _workLists) {
         if (l->used()) cbs.push_back(l->commandBuffer());
     }
     VkCommandBuffer cb = _commandList ? _commandList->commandBuffer() : VK_NULL_HANDLE;
     if (cb == VK_NULL_HANDLE) return;
-    // secondary 已在录制线程 endRenderPass 里 end 命令缓冲（execute 前必须 end）
     recordPresentBarrier(cb);
     VK_CHECK(vkEndCommandBuffer(cb));
     cbs.push_back(cb);
-    for (auto& l : _extraLists) {
+    for (auto& l : _workLists) {
         if (l->used()) VK_CHECK(vkEndCommandBuffer(l->commandBuffer()));
     }
 
@@ -240,7 +238,7 @@ void VulkanDevice::endFrame() {
     if (dumpFrame > 0 && ++frameCount == dumpFrame) {
         vkQueueWaitIdle(_queue);   // 主提交完成；图像处于 PRESENT_SRC，仍 acquired
         VkBuffer readback;
-        VkMemAlloc readbackMem;   // E1：子分配 + 页持久映射
+        VulkanMemAlloc readbackMem;   // E1：子分配 + 页持久映射
         const VkExtent2D scExtent = _swapchain.extent();
         VkDeviceSize bufSize = scExtent.width * scExtent.height * 4;
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -438,40 +436,34 @@ VkCommandBuffer VulkanDevice::commandBuffer() const {
 // V3-6：附加命令列表。一帧内先于主列表提交，语义与"按顺序录在同一列表上"一致。
 // 列表对象由设备持有（一次创建、逐帧复用），不适合每帧新建。
 IRHICommandList* VulkanDevice::createCommandList() {
-    auto list = std::make_unique<VkCommandList>(this, false);
+    auto list = std::make_unique<VulkanCommandList>(this);
     if (!list->initCommandBuffers(_frames.slotCount())) {
-        ENGINE_LOG_WARN_ONCE("[VK] secondary command list init failed; fallback to primary");
+        ENGINE_LOG_WARN_ONCE("[VK] additional command list init failed; fallback to primary");
         return commandList();
     }
-    VkCommandList* raw = list.get();
-    _extraLists.push_back(std::move(list));
+    VulkanCommandList* raw = list.get();
+    _workLists.push_back(std::move(list));
     // 若本帧已 begin（beginFrame 已过才创建），补一次 beginFrameSlot，
     // 否则本帧录制会拿到"未 begin"的命令缓冲（VUID-vkCmd*-commandBuffer-recording）
     if (_frameActive) raw->beginFrameSlot(_frames.index());
     return raw;
 }
 
-// 多线程录制：secondary command buffer（继承主 pass，被主列表 vkCmdExecuteCommands 执行）
-IRHICommandList* VulkanDevice::createSecondaryCommandList() {
-    auto list = std::make_unique<VkCommandList>(this, /*primary=*/false, /*secondary=*/true);
-    if (!list->initCommandBuffers(_frames.slotCount())) {
-        ENGINE_LOG_WARN_ONCE("[VK] secondary command list init failed; fallback to primary");
-        return commandList();
+// 多线程录制：附加命令列表池（每条独立主级列表，按创建顺序提交）。
+// 设备持有池，pass 借用：ensure 扩到 count，再按下标借。复用 createCommandList
+// 的创建逻辑（含本帧已 begin 时的 beginFrameSlot 补丁）。
+void VulkanDevice::ensureWorkCommandLists(int count) {
+    while (static_cast<int>(_workLists.size()) < count) {
+        createCommandList();
     }
-    VkCommandList* raw = list.get();
-    _secondaryLists.push_back(std::move(list));
-    return raw;
 }
 
-std::vector<VkCommandBuffer> VulkanDevice::usedSecondaryBuffers() const {
-    std::vector<VkCommandBuffer> out;
-    for (auto& l : _secondaryLists) {
-        if (l->used()) out.push_back(l->commandBuffer());
-    }
-    return out;
+IRHICommandList* VulkanDevice::workCommandList(int index) {
+    if (index < 0 || index >= static_cast<int>(_workLists.size())) return commandList();
+    return _workLists[static_cast<size_t>(index)].get();
 }
 
-// 附加列表销毁：从列表集合摘除，对象（含命令缓冲）等 GPU 用完再释放。
+// 工作列表销毁：从列表集合摘除，对象（含命令缓冲）等 GPU 用完再释放。
 // 放在延迟队列里是为了覆盖"销毁发生在录制中途/本帧尚未提交"的情况。
 void VulkanDevice::destroyCommandList(IRHICommandList* list) {
     if (!list) return;
@@ -479,10 +471,10 @@ void VulkanDevice::destroyCommandList(IRHICommandList* list) {
         ENGINE_LOG_WARN_ONCE("[VK] destroyCommandList: primary list is device-owned, ignored");
         return;
     }
-    for (auto it = _extraLists.begin(); it != _extraLists.end(); ++it) {
+    for (auto it = _workLists.begin(); it != _workLists.end(); ++it) {
         if (it->get() != list) continue;
-        VkCommandList* raw = it->release();
-        _extraLists.erase(it);
+        VulkanCommandList* raw = it->release();
+        _workLists.erase(it);
         _delQueue.push(_frameCount + detail::DeletionQueue::kLagFrames,
                        [raw] { delete raw; });
         return;
@@ -491,10 +483,11 @@ void VulkanDevice::destroyCommandList(IRHICommandList* list) {
 }
 
 
-// V3-3：管线创建/缓存交给 VkPipelines；设备只保留句柄表
+// V3-3：管线创建/缓存交给 VulkanPipelines；设备只保留句柄表
 PipelineHandle VulkanDevice::createPipeline(const GraphicsPipelineDesc& desc) {
     if (_deviceLost) return {};
-    VkPipelineRes res;
+    std::lock_guard<std::recursive_mutex> lk(_createMutex);   // 首帧可能由录制线程惰性创建
+    VulkanPipelineRes res;
     if (!_pipes.create(desc, res)) {
         return {};
     }
@@ -503,7 +496,7 @@ PipelineHandle VulkanDevice::createPipeline(const GraphicsPipelineDesc& desc) {
     return h;
 }
 
-// V3-3：描述符/绑定资源统一交给 VkDescriptors（布局、池、帧 uniform 环）
+// V3-3：描述符/绑定资源统一交给 VulkanDescriptors（布局、池、帧 uniform 环）
 
 
 

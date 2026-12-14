@@ -1,12 +1,12 @@
 //
-//  VkFrames.cpp
+//  VulkanFrames.cpp
 //
-#include "VkFrames.h"
+#include "VulkanFrames.h"
 #include <cstdio>
 
 namespace rhi {
 
-bool VkFrames::init(VkDevice device, uint32_t slots, NameFn nameFn) {
+bool VulkanFrames::init(VkDevice device, uint32_t slots, NameFn nameFn) {
     _device = device;
     if (!nameFn) nameFn = [](VkObjectType, uint64_t, const char*) {};
     if (slots < 1) slots = 1;
@@ -38,7 +38,7 @@ bool VkFrames::init(VkDevice device, uint32_t slots, NameFn nameFn) {
     return true;
 }
 
-void VkFrames::shutdown() {
+void VulkanFrames::shutdown() {
     for (Slot& s : _slots) {
         if (s.fence)          vkDestroyFence(_device, s.fence, nullptr);
         if (s.imageAvailable) vkDestroySemaphore(_device, s.imageAvailable, nullptr);
@@ -48,12 +48,12 @@ void VkFrames::shutdown() {
     _slots.clear();
 }
 
-bool VkFrames::wait() {
+bool VulkanFrames::wait() {
     VkResult r = vkWaitForFences(_device, 1, &current().fence, VK_TRUE, UINT64_MAX);
     return r == VK_SUCCESS;
 }
 
-bool VkFrames::resetFence() {
+bool VulkanFrames::resetFence() {
     return vkResetFences(_device, 1, &current().fence) == VK_SUCCESS;
 }
 

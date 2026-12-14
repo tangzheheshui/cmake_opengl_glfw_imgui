@@ -5,7 +5,7 @@
 #include "RHIFactory.h"
 #include "gl/GLDevice.h"
 #ifdef ENGINE_HAS_VULKAN
-#include "vk/VkDevice.h"
+#include "vk/VulkanDevice.h"
 #endif
 #include <memory>
 

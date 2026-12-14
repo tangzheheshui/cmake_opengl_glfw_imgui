@@ -16,7 +16,6 @@
 #include "object/Text.h"
 #include "model/model.h"
 #include "Light.h"
-#include "taskQueue.h"
 #include "camera/camera.h"
 #include "fs/FilePathUtil.h"
 
@@ -61,12 +60,9 @@ void buildScene(const std::string& rootPath, bool useVulkan) {
     line_y->setColor({0, 1, 0});
     line_z->setColor({0, 0, 1});
 
-    const auto start = std::chrono::high_resolution_clock::now();
-
     // 鸭子群
     auto objDuck = std::make_shared<Model>();
     objDuck->LoadFile(engine::fs::utf8FromPath(engine::fs::pathFromUtf8(rootPath) / "res" / "model" / "duck.dae"));
-    TaskQueue::instance().pushTask([start](){});
     objDuck->setCount(4);
     objDuck->setPosition(0, {0, 0, 2});
     objDuck->setScale(0, 0.01);

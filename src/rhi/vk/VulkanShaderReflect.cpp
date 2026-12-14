@@ -1,5 +1,5 @@
 //
-//  VkShaderReflect.cpp —— B6: SPIR-V 最小反射器（见头文件说明）
+//  VulkanShaderReflect.cpp —— B6: SPIR-V 最小反射器（见头文件说明）
 //
 //  枚举值实测校准依据（glslangValidator 产物，vert_model.spv/vert_rhi_smoke.spv）：
 //    OpName=5 OpMemberName=6 OpDecorate=71 OpMemberDecorate=72
@@ -11,7 +11,7 @@
 //
 
 #include "log/LogMacros.h"
-#include "VkShaderReflect.h"
+#include "VulkanShaderReflect.h"
 
 #include <algorithm>
 #include <functional>

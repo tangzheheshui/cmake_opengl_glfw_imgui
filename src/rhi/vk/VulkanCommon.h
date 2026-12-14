@@ -1,9 +1,9 @@
 //
-//  VkCommon.h
-//  RHI Vulkan 后端 - 内部公共定义（仅 VulkanDevice/VkCommandList/factory 使用）
+//  VulkanCommon.h
+//  RHI Vulkan 后端 - 内部公共定义（仅 VulkanDevice/VulkanCommandList/factory 使用）
 //
-#ifndef VkCommon_h
-#define VkCommon_h
+#ifndef VulkanCommon_h
+#define VulkanCommon_h
 
 #include <vulkan/vulkan.h>
 // windows.h（经 vulkan_win32.h 引入）里 wingdi.h 有打印机 API `DeviceCapabilities`，
@@ -12,7 +12,7 @@
 #undef DeviceCapabilities
 #include "../RhiTypes.h"
 #include "log/LogMacros.h"
-#include "VkMemoryAllocator.h"
+#include "VulkanMemoryAllocator.h"
 #include <cstdlib>
 #include <vector>
 
@@ -42,16 +42,16 @@ namespace rhi {
     } while (0)
 
 // 后端内部 Buffer 资源（M3：HOST_VISIBLE + 持久映射，适合小数据量）
-struct VkBufferRes {
+struct VulkanBufferRes {
     VkBuffer       buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     void*          mapped = nullptr;
     uint32_t       size   = 0;
-    VkMemAlloc     memAlloc;   // E1：子分配上下文（free 用；专用/页内皆可）
+    VulkanMemAlloc     memAlloc;   // E1：子分配上下文（free 用；专用/页内皆可）
 };
 
 // 后端内部纹理资源（M4：DEVICE_LOCAL + staging 一次性上传，无 mipmap）
-struct VkTextureRes {
+struct VulkanTextureRes {
     VkImage        image   = VK_NULL_HANDLE;
     VkDeviceMemory memory  = VK_NULL_HANDLE;
     VkImageView    view    = VK_NULL_HANDLE;
@@ -63,7 +63,7 @@ struct VkTextureRes {
     // B4：布局跟踪（dynamic rendering 无自动布局转换；上传后 = SHADER_READ_ONLY，
     // 作 RT 颜色附件时 COLOR_ATTACHMENT ↔ SHADER_READ_ONLY 往返，回读时 TRANSFER_SRC）
     VkImageLayout  layout  = VK_IMAGE_LAYOUT_UNDEFINED;
-    VkMemAlloc     memAlloc;   // E1
+    VulkanMemAlloc     memAlloc;   // E1
     // V3-2：纹理自带一个描述符集（binding0 = 这张纹理的 sampler+view），
     // 创建期写一次，绘制期只做 vkCmdBindDescriptorSets，不再逐 draw 更新描述符。
     VkDescriptorSet set    = VK_NULL_HANDLE;
@@ -72,12 +72,12 @@ struct VkTextureRes {
 // B4：离屏渲染目标。颜色附件复用纹理机制（SAMPLED|COLOR_ATTACHMENT，
 // 采样/描述符/bindTexture 全部通用）；深度附件独立 image/view
 // （storeOp=DONT_CARE + 每次 begin CLEAR，跨 Pass 不保内容）。
-struct VkRenderTargetRes {
+struct VulkanRenderTargetRes {
     TextureHandle  colorTex;                            // 颜色附件 / MSAA 的 resolve 目标
     TextureHandle  depthTex;                            // 可采样深度（纯深度目标用）
     // V3-22：MSAA——多采样颜色附件（不能采样），渲染时 resolve 到 colorTex
     VkImage        msaaColorImage = VK_NULL_HANDLE;
-    VkMemAlloc     msaaColorMem;
+    VulkanMemAlloc     msaaColorMem;
     VkImageView    msaaColorView  = VK_NULL_HANDLE;
     VkImageLayout  msaaColorLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     uint32_t       samples        = 1;
@@ -86,7 +86,7 @@ struct VkRenderTargetRes {
     Format         depthFormat = Format::Depth32F;      // 深度附件格式（无深度时无效）
     VkImage        depthImage  = VK_NULL_HANDLE;
     VkDeviceMemory depthMemory = VK_NULL_HANDLE;
-    VkMemAlloc     depthMemAlloc;                       // E1
+    VulkanMemAlloc     depthMemAlloc;                       // E1
     VkImageView    depthView   = VK_NULL_HANDLE;
     uint32_t       width  = 0;
     uint32_t       height = 0;
@@ -110,12 +110,12 @@ struct VkPipelineUniformInfo {
     bool     isMat4 = false;   // mat4 成员 setUniform 时做 Reversed-Z 修正
 };
 
-struct VkPipelineRes {
+struct VulkanPipelineRes {
     VkPipeline       pipeline = VK_NULL_HANDLE;
     // v2 对象级销毁：destroyPipeline 后槽位保留（句柄 id 不复用），
     // swapchain 重建时跳过 dead 槽位，不"复活"已销毁的管线。
     bool             alive    = true;
-    // M3 固定 push constant 布局的填充缓冲（见 VkCommandList）
+    // M3 固定 push constant 布局的填充缓冲（见 VulkanCommandList）
     //  [0,64)  mat4 uMatrixMVP（顶点）
     //  [64,80) vec4 uColor   （片元，Vec3 写入时 alpha 填 1）
     float pushConstants[32] = {};
@@ -146,4 +146,4 @@ constexpr uint32_t kMaxTexSlots = 8;
 
 } // namespace rhi
 
-#endif /* VkCommon_h */
+#endif /* VulkanCommon_h */

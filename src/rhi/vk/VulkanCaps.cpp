@@ -1,8 +1,8 @@
 //
-//  VkCaps.cpp
+//  VulkanCaps.cpp
 //  RHI Vulkan 后端 - 物理设备能力探测（A3）
 //
-#include "VkCaps.h"
+#include "VulkanCaps.h"
 #include <cstdio>
 #include <cstring>
 
@@ -45,8 +45,8 @@ static std::string formatStr(VkFormat f) {
 
 static std::string yesNo(bool v) { return v ? "yes" : "no"; }
 
-VkCaps VkCaps::query(VkPhysicalDevice pd, VkSurfaceKHR surface) {
-    VkCaps c;
+VulkanCaps VulkanCaps::query(VkPhysicalDevice pd, VkSurfaceKHR surface) {
+    VulkanCaps c;
     vkGetPhysicalDeviceProperties(pd, &c.props);
     vkGetPhysicalDeviceFeatures(pd, &c.features);
     vkGetPhysicalDeviceMemoryProperties(pd, &c.memory);
@@ -84,14 +84,14 @@ VkCaps VkCaps::query(VkPhysicalDevice pd, VkSurfaceKHR surface) {
     return c;
 }
 
-bool VkCaps::hasExtension(const char* name) const {
+bool VulkanCaps::hasExtension(const char* name) const {
     for (auto& e : extensions) {
         if (std::strcmp(e.c_str(), name) == 0) return true;
     }
     return false;
 }
 
-std::vector<DeviceCapability> VkCaps::toCapabilities() const {
+std::vector<DeviceCapability> VulkanCaps::toCapabilities() const {
     std::vector<DeviceCapability> out;
     auto add = [&out](const std::string& n, const std::string& v) {
         out.push_back({n, v});
@@ -181,7 +181,7 @@ std::vector<DeviceCapability> VkCaps::toCapabilities() const {
     return out;
 }
 
-void VkCaps::log() const {
+void VulkanCaps::log() const {
     ENGINE_LOG_INFO("[VK] ---- device capabilities ----");
     for (auto& cap : toCapabilities()) {
         ENGINE_LOG_INFO("[VK]   %s: %s", cap.name.c_str(), cap.value.c_str());

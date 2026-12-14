@@ -18,7 +18,7 @@
 #ifndef FrameUniformRing_h
 #define FrameUniformRing_h
 
-#include "../vk/VkMemoryAllocator.h"
+#include "../vk/VulkanMemoryAllocator.h"
 #include <cstdint>
 
 namespace rhi {
@@ -26,7 +26,7 @@ namespace detail {
 
 class FrameUniformRing {
 public:
-    bool init(VkDevice device, VkMemoryAllocator* allocator,
+    bool init(VkDevice device, VulkanMemoryAllocator* allocator,
               uint32_t bytes, uint32_t alignment);
     void shutdown();
 
@@ -51,9 +51,9 @@ private:
     void destroyBuffer();
 
     VkDevice           _device = VK_NULL_HANDLE;
-    VkMemoryAllocator* _alloc  = nullptr;
+    VulkanMemoryAllocator* _alloc  = nullptr;
     VkBuffer           _buffer = VK_NULL_HANDLE;
-    VkMemAlloc         _mem;
+    VulkanMemAlloc         _mem;
     void*              _mapped   = nullptr;
     uint32_t           _capacity = 0;
     uint32_t           _cursor   = 0;

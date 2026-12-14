@@ -1,9 +1,9 @@
 //
-//  VkDeviceTexture.cpp —— 纹理创建与上传
+//  VulkanDeviceTexture.cpp —— 纹理创建与上传
 //  （从 VkDevice.cpp 按职责拆出，逻辑不变）
 //
-#include "VkDevice.h"
-#include "VkDeviceInternal.h"
+#include "VulkanDevice.h"
+#include "VulkanDeviceInternal.h"
 #include "../FormatInfo.h"
 #include "log/LogMacros.h"
 #include <algorithm>
@@ -29,7 +29,8 @@ static bool formatBlitSupported(VkPhysicalDevice pd, VkFormat f) {
 
 TextureHandle VulkanDevice::createTexture(const TextureDesc& desc) {
     if (_deviceLost) return {};
-    VkTextureRes t;
+    std::lock_guard<std::recursive_mutex> lk(_createMutex);   // 首帧可能由录制线程惰性创建
+    VulkanTextureRes t;
     t.width = desc.width; t.height = desc.height;
     const uint32_t layerCount = desc.cubemap ? 6u : 1u;
     const FormatInfo& fi = FormatInfo::of(desc.format);
@@ -114,7 +115,7 @@ TextureHandle VulkanDevice::createTexture(const TextureDesc& desc) {
         // 拷贝命令延迟录制；staging 的销毁在 GPU 执行完成后由完成回调执行。
         // E1：HOST_VISIBLE 子分配（页持久映射，免 map/unmap）
         VkBuffer staging;
-        VkMemAlloc stagingMem;
+        VulkanMemAlloc stagingMem;
         VkBufferCreateInfo sbi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         sbi.size  = bytes;
         sbi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;

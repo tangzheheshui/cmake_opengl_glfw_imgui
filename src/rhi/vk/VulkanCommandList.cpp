@@ -1,21 +1,19 @@
 //
-//  VkCommandList.cpp
+//  VulkanCommandList.cpp
 //
 #include "log/LogMacros.h"
-#include "VkCommandList.h"
-#include "VkDevice.h"
+#include "VulkanCommandList.h"
+#include "VulkanDevice.h"
 #include "../FormatInfo.h"
 #include <thread>
 
 namespace rhi {
 
-VkCommandList::VkCommandList(VulkanDevice* device, bool primary, bool secondary)
-    : _device(device)
-    , _primary(primary)
-    , _secondary(secondary) {
+VulkanCommandList::VulkanCommandList(VulkanDevice* device)
+    : _device(device) {
 }
 
-VkCommandList::~VkCommandList() {
+VulkanCommandList::~VulkanCommandList() {
     for (auto& r : _rings) r.shutdown();
     _rings.clear();
     // 命令缓冲随命令池一起销毁（池是这条列表私有的）
@@ -26,7 +24,7 @@ VkCommandList::~VkCommandList() {
     _cmdBuffers.clear();
 }
 
-bool VkCommandList::initCommandBuffers(uint32_t slots) {
+bool VulkanCommandList::initCommandBuffers(uint32_t slots) {
     if (slots < 1) slots = 1;
 
     // 每条列表一个私有命令池（多线程录制要求：同一个池不能跨线程并发录制）
@@ -42,8 +40,7 @@ bool VkCommandList::initCommandBuffers(uint32_t slots) {
     _cmdBuffers.resize(slots, VK_NULL_HANDLE);
     VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     ai.commandPool        = _pool;
-    ai.level              = _secondary ? VK_COMMAND_BUFFER_LEVEL_SECONDARY
-                                       : VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    ai.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     ai.commandBufferCount = slots;
     if (vkAllocateCommandBuffers(_device->vkDeviceHandle(), &ai, _cmdBuffers.data()) != VK_SUCCESS) {
         ENGINE_LOG_ERROR("[VK] command list buffers alloc failed");
@@ -69,7 +66,7 @@ bool VkCommandList::initCommandBuffers(uint32_t slots) {
 }
 
 // 调试期检查：一条命令列表同时只能被一个线程录制（多线程录制 = 每线程一条列表）
-void VkCommandList::claimThread() {
+void VulkanCommandList::claimThread() {
 #ifndef NDEBUG
     const std::thread::id me = std::this_thread::get_id();
     if (!_ownerSet) {
@@ -82,7 +79,7 @@ void VkCommandList::claimThread() {
 }
 
 // V3-12：本 Pass 实际附件格式（beginRenderPass 时算一次，bindPipeline 比对）
-void VkCommandList::recordPassFormats(bool hasColor, Format colorFormat,
+void VulkanCommandList::recordPassFormats(bool hasColor, Format colorFormat,
                                       bool hasDepth, Format depthFormat, uint32_t samples) {
     _passHasColor    = hasColor;
     _passColorFormat = colorFormat;
@@ -92,28 +89,12 @@ void VkCommandList::recordPassFormats(bool hasColor, Format colorFormat,
     _formatMismatch  = false;
 }
 
-void VkCommandList::beginFrameSlot(uint32_t slot) {
+void VulkanCommandList::beginFrameSlot(uint32_t slot) {
     if (slot >= _cmdBuffers.size()) return;
     _slot = slot;
     _used = false;
     if (vkResetCommandBuffer(_cmdBuffers[slot], 0) != VK_SUCCESS) return;
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-
-    // secondary command buffer：继承主 pass 的 dynamic rendering 状态
-    VkCommandBufferInheritanceRenderingInfo inhRender{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO};
-    VkCommandBufferInheritanceInfo inh{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
-    if (_secondary) {
-        const VkFormat colorFmt = _device->swapchainFormat();
-        const VkFormat depthFmt = _device->depthFormat();
-        const uint32_t samples  = _device->msaaSamples();
-        inhRender.colorAttachmentCount    = 1;
-        inhRender.pColorAttachmentFormats = &colorFmt;
-        inhRender.depthAttachmentFormat   = depthFmt;
-        inhRender.rasterizationSamples    = static_cast<VkSampleCountFlagBits>(samples);
-        inh.pNext = &inhRender;
-        bi.flags            = VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
-        bi.pInheritanceInfo = &inh;
-    }
 
     if (vkBeginCommandBuffer(_cmdBuffers[slot], &bi) != VK_SUCCESS) {
         ENGINE_LOG_ERROR("[VK] command list begin failed (slot %u)", slot);
@@ -140,22 +121,11 @@ void VkCommandList::beginFrameSlot(uint32_t slot) {
     _curPipeline = PipelineHandle{};
 }
 
-void VkCommandList::beginRenderPass(const RenderPassDesc& desc) {
+void VulkanCommandList::beginRenderPass(const RenderPassDesc& desc) {
     _used = true;
-    if (_secondary) {
-        // secondary 继承主 pass 的 rendering 状态，这里只标记，不 beginRendering。
-        // 但附件格式要继承（供 bindPipeline 的格式校验比对）
-        Format colorF = Format::BGRA8_SRGB;
-        Format depthF = Format::Depth32F;
-        FormatInfo::fromVkFormat(static_cast<uint32_t>(_device->swapchainFormat()), colorF);
-        FormatInfo::fromVkFormat(static_cast<uint32_t>(_device->depthFormat()), depthF);
-        recordPassFormats(true, colorF, true, depthF, _device->msaaSamples());
-        _inRenderPass = true;
-        return;
-    }
     // B4：离屏 RenderTarget 分支（dynamic rendering 附件来自 RT 资源）
     if (desc.renderTarget.valid()) {
-        const VkRenderTargetRes& rt = _device->renderTargetRes(desc.renderTarget);
+        const VulkanRenderTargetRes& rt = _device->renderTargetRes(desc.renderTarget);
         // V3-18：纯深度目标没有颜色纹理，只要有深度附件就是合法目标
         const bool hasAnyAttachment = rt.colorTex.valid() || rt.depthTex.valid() || rt.depthView;
         if (!rt.alive || !hasAnyAttachment) {
@@ -266,7 +236,7 @@ void VkCommandList::beginRenderPass(const RenderPassDesc& desc) {
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments    = &colorAtt;
     ri.pDepthAttachment     = &depthAtt;
-    // 方案 C：多线程拆批用多个 primary（各自独立 render pass），不 execute secondary
+    // 多线程拆批用多个独立 primary 列表（各自独立 dynamic rendering），不 execute secondary
     ri.flags = 0;
 
     _device->recordBeginPassBarriers(commandBuffer(), desc.clearColor, desc.clearDepth);
@@ -295,22 +265,8 @@ void VkCommandList::beginRenderPass(const RenderPassDesc& desc) {
     vkCmdSetScissor(commandBuffer(), 0, 1, &scissor);
 }
 
-void VkCommandList::endRenderPass() {
+void VulkanCommandList::endRenderPass() {
     if (!_inRenderPass) return;
-    // secondary 不拥有 render pass：只标记结束（命令缓冲的真正 end 在 endFrame）
-    if (_secondary) {
-        // secondary 不拥有 render pass：结束命令缓冲（execute 前必须 end）
-        _inRenderPass = false;
-        vkEndCommandBuffer(commandBuffer());
-        return;
-    }
-    // 主列表：先执行已录制的 secondary command buffer（多线程录制的内容）
-    {
-        const std::vector<VkCommandBuffer>& secs = _device->usedSecondaryBuffers();
-        if (!secs.empty()) {
-            vkCmdExecuteCommands(commandBuffer(), static_cast<uint32_t>(secs.size()), secs.data());
-        }
-    }
     // B4：离屏 RT 收尾 → 颜色附件转回 SHADER_READ_ONLY（采样/回读就绪）
     // V3-0：屏障必须记录在 vkCmdEndRendering 之后——rendering 实例内禁止
     // 图像布局转换（验证层 6 条 error 的来源），实例外记录即合法
@@ -323,13 +279,13 @@ void VkCommandList::endRenderPass() {
     _inRenderPass = false;
 }
 
-void VkCommandList::bindPipeline(PipelineHandle pipeline) {
+void VulkanCommandList::bindPipeline(PipelineHandle pipeline) {
     if (!pipeline.valid()) return;
     _used = true;
     _curPipeline = pipeline;
     // V3-12：管线声明的附件格式必须与本 Pass 实际附件一致，否则本 Pass 不画
     {
-        const VkPipelineRes& pr = _device->pipelineRes(pipeline);
+        const VulkanPipelineRes& pr = _device->pipelineRes(pipeline);
         const bool depthOk = !_passHasDepth || pr.depthFormat == _passDepthFormat;
         const bool samplesOk = pr.samples == _passSamples;
         // 颜色附件数必须与 Pass 一致：纯深度 Pass 只能接纯深度管线
@@ -353,7 +309,7 @@ void VkCommandList::bindPipeline(PipelineHandle pipeline) {
     vkCmdBindPipeline(commandBuffer(),
                       VK_PIPELINE_BIND_POINT_GRAPHICS,
                       _device->pipelineRes(pipeline).pipeline);
-    const VkPipelineRes& p = _device->pipelineRes(pipeline);
+    const VulkanPipelineRes& p = _device->pipelineRes(pipeline);
     std::memcpy(_pushData, p.pushConstants, sizeof(_pushData));   // 以管线初始值打底
     _pushDirty = true;
 }
@@ -372,7 +328,7 @@ static void applyReversedZCorrection(float* m16) {
     }
 }
 
-void VkCommandList::setUniform(const char* name, const UniformValue& value) {
+void VulkanCommandList::setUniform(const char* name, const UniformValue& value) {
     // B6：优先查当前管线的反射表（创建期从 SPIR-V 反射出 名字→偏移/类型）。
     // 命中即写，不再依赖字符串→偏移硬编码（漏配即静默丢失的坑由此消灭）。
     if (_curPipeline.valid()) {
@@ -438,7 +394,7 @@ void VkCommandList::setUniform(const char* name, const UniformValue& value) {
     }
 }
 
-void VkCommandList::bindVertexBuffer(BufferHandle buffer, uint32_t binding) {
+void VulkanCommandList::bindVertexBuffer(BufferHandle buffer, uint32_t binding) {
     if (!buffer.valid()) return;
     if (binding == 0) _curVertexBuffer = buffer;
     VkBuffer vb = _device->bufferRes(buffer).buffer;
@@ -446,14 +402,14 @@ void VkCommandList::bindVertexBuffer(BufferHandle buffer, uint32_t binding) {
     vkCmdBindVertexBuffers(commandBuffer(), binding, 1, &vb, &offset);
 }
 
-void VkCommandList::bindIndexBuffer(BufferHandle buffer) {
+void VulkanCommandList::bindIndexBuffer(BufferHandle buffer) {
     if (!buffer.valid()) return;
     _curIndexBuffer = buffer;
     vkCmdBindIndexBuffer(commandBuffer(), _device->bufferRes(buffer).buffer,
                          0, VK_INDEX_TYPE_UINT32);
 }
 
-void VkCommandList::bindTexture(TextureHandle texture, uint32_t slot, const char* /*samplerName*/) {
+void VulkanCommandList::bindTexture(TextureHandle texture, uint32_t slot, const char* /*samplerName*/) {
     claimThread();
     // V3-2：只记录槽位。纹理在创建期已写好自己的描述符集（sampler + view 不变），
     // draw 时直接绑 set1..4 —— 这里不再 vkUpdateDescriptorSets。
@@ -461,7 +417,7 @@ void VkCommandList::bindTexture(TextureHandle texture, uint32_t slot, const char
     _texSlots[slot] = texture;
 }
 
-void VkCommandList::setDrawUniforms(UniformBlockHandle /*block*/, const void* data, uint32_t size) {
+void VulkanCommandList::setDrawUniforms(UniformBlockHandle /*block*/, const void* data, uint32_t size) {
     _used = true;
     claimThread();
     // V3-2：数据追加进帧内 uniform 环（256B 对齐），draw 时作为 set0 的动态偏移。
@@ -491,7 +447,7 @@ void VkCommandList::setDrawUniforms(UniformBlockHandle /*block*/, const void* da
 // E6 骨骼动画：矩阵数组整块追加进帧内环（set0/binding1 的动态偏移）。
 // UBO range 固定 kBoneDataSize，不足部分补零——着色器按容量读，读到邻块
 // 数据会闪现别处的骨骼。与 setDrawUniforms 同一环同一生命周期。
-void VkCommandList::setBoneData(const void* data, uint32_t size) {
+void VulkanCommandList::setBoneData(const void* data, uint32_t size) {
     _used = true;
     claimThread();
     if (!data || size == 0) return;
@@ -514,7 +470,7 @@ void VkCommandList::setBoneData(const void* data, uint32_t size) {
     if (off != UINT32_MAX) _boneOffset = off;
 }
 
-void VkCommandList::setViewport(float x, float y, float w, float h) {
+void VulkanCommandList::setViewport(float x, float y, float w, float h) {
     // B3a：本后端统一用负高度 viewport 实现 GL 约定的 y 向上
     // （beginRenderPass 传入 y=+height / h=-height；maintenance1，Vulkan 1.1 核心）。
     // ImGui 侧用自己的正高度 viewport 录制（动态状态，逐命令生效，互不影响）。
@@ -526,12 +482,12 @@ void VkCommandList::setViewport(float x, float y, float w, float h) {
 
 // C2：裁剪矩形。VK 帧缓冲坐标即左上原点，与契约一致，直接透传。
 // （负高度 viewport 只翻转光栅化 y，scissor 仍在帧缓冲坐标系）
-void VkCommandList::setScissor(int x, int y, int w, int h) {
+void VulkanCommandList::setScissor(int x, int y, int w, int h) {
     VkRect2D sc{{x, y}, {static_cast<uint32_t>(w), static_cast<uint32_t>(h)}};
     vkCmdSetScissor(commandBuffer(), 0, 1, &sc);
 }
 
-void VkCommandList::applyPushConstants() {
+void VulkanCommandList::applyPushConstants() {
     if (_pushDirty && _curPipeline.valid()) {
         vkCmdPushConstants(commandBuffer(), _device->pipelineLayout(),
                            VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -543,7 +499,7 @@ void VkCommandList::applyPushConstants() {
 // V3-2：一次绑 N 个描述符集（set0..N），set0 两个动态偏移（帧数据 + 骨骼数组，E6）。
 // 纹理槽没绑时用白纹理兜底（避免描述符未定义）。
 // 相邻绘制常共用同一组纹理 + 同一块 uniform，缓存命中就跳过绑定命令。
-void VkCommandList::bindDescriptorState() {
+void VulkanCommandList::bindDescriptorState() {
     claimThread();
     const uint32_t texSlots = _device->texSlotCount();
     VkDescriptorSet sets[1 + kMaxTexSlots];
@@ -569,7 +525,7 @@ void VkCommandList::bindDescriptorState() {
     _lastBoneOffset = _boneOffset;
 }
 
-void VkCommandList::draw(uint32_t vertexCount, uint32_t firstVertex) {
+void VulkanCommandList::draw(uint32_t vertexCount, uint32_t firstVertex) {
     if (!_inRenderPass || !_curPipeline.valid() || _formatMismatch) return;
     claimThread();
     _used = true;
@@ -578,7 +534,7 @@ void VkCommandList::draw(uint32_t vertexCount, uint32_t firstVertex) {
     vkCmdDraw(commandBuffer(), vertexCount, 1, firstVertex, 0);
 }
 
-void VkCommandList::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex) {
+void VulkanCommandList::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex) {
     if (!_inRenderPass || !_curPipeline.valid() || !_curIndexBuffer.valid()) return;
     if (_formatMismatch) return;
     claimThread();
@@ -588,10 +544,10 @@ void VkCommandList::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uin
     vkCmdDrawIndexed(commandBuffer(), indexCount, instanceCount, firstIndex, 0, 0);
 }
 
-void VkCommandList::pushDebugLabel(const char*) {}
-void VkCommandList::popDebugLabel() {}
+void VulkanCommandList::pushDebugLabel(const char*) {}
+void VulkanCommandList::popDebugLabel() {}
 
-uint64_t VkCommandList::nativeCommandBuffer() const {
+uint64_t VulkanCommandList::nativeCommandBuffer() const {
     return reinterpret_cast<uint64_t>(commandBuffer());
 }
 

@@ -1,5 +1,5 @@
 //
-//  VkMemoryAllocator.h —— E1: VkDeviceMemory 子分配器（最小可用版）
+//  VulkanMemoryAllocator.h —— E1: VkDeviceMemory 子分配器（最小可用版）
 //
 //  背景：此前每资源一次 vkAllocateMemory，maxMemoryAllocationCount（典型 4096）
 //  在 CAD 上万 buffer 场景必然爆掉。本分配器做两级：
@@ -12,15 +12,15 @@
 //  不做：去碎片（Defragmentation）、预算查询、跨队列——随 E2 需要再加。
 //
 
-#ifndef VkMemoryAllocator_h
-#define VkMemoryAllocator_h
+#ifndef VulkanMemoryAllocator_h
+#define VulkanMemoryAllocator_h
 
 #include <vulkan/vulkan.h>
 #include <vector>
 
 namespace rhi {
 
-struct VkMemAlloc {
+struct VulkanMemAlloc {
     VkDeviceMemory memory   = VK_NULL_HANDLE;
     VkDeviceSize   offset   = 0;
     void*          mapped   = nullptr;        // HOST_VISIBLE 时非空（页/专用持久映射，已含 offset）
@@ -31,15 +31,15 @@ struct VkMemAlloc {
     bool           valid() const { return memory != VK_NULL_HANDLE; }
 };
 
-class VkMemoryAllocator {
+class VulkanMemoryAllocator {
 public:
     void init(VkPhysicalDevice pd, VkDevice device);
     void shutdown();   // 释放全部页/专用分配；仍有存活分配时告警（泄漏）
 
     /// 按 requirements 分配（调用方先 vkGet*MemoryRequirements）
-    VkMemAlloc alloc(const VkMemoryRequirements& req, VkMemoryPropertyFlags props);
+    VulkanMemAlloc alloc(const VkMemoryRequirements& req, VkMemoryPropertyFlags props);
 
-    void free(const VkMemAlloc& a);
+    void free(const VulkanMemAlloc& a);
 
     // 统计（调试面板/日志）
     size_t liveAllocations() const { return _liveCount; }
@@ -68,9 +68,9 @@ private:
         VkDeviceSize   size   = 0;
     };
 
-    VkMemAlloc allocDedicated(uint32_t memTypeIndex, const VkMemoryRequirements& req,
+    VulkanMemAlloc allocDedicated(uint32_t memTypeIndex, const VkMemoryRequirements& req,
                               bool hostVisible);
-    VkMemAlloc allocFromPage(uint32_t memTypeIndex, const VkMemoryRequirements& req,
+    VulkanMemAlloc allocFromPage(uint32_t memTypeIndex, const VkMemoryRequirements& req,
                              bool hostVisible);
     uint32_t resolveMemoryType(uint32_t typeBits, VkMemoryPropertyFlags props) const;
 
@@ -83,4 +83,4 @@ private:
 
 } // namespace rhi
 
-#endif // VkMemoryAllocator_h
+#endif // VulkanMemoryAllocator_h

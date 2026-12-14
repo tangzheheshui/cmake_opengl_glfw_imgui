@@ -116,7 +116,7 @@ DeviceInfo GLDevice::info() const {
     return di;
 }
 
-// B2：结构化设备能力，与 VK 端（VulkanDevice::capabilities + VkCaps）对齐。
+// B2：结构化设备能力，与 VK 端（VulkanDevice::capabilities + VulkanCaps）对齐。
 // 惰性查询：调用时才 glGetIntegerv/glGetString（要求当前线程有本上下文），
 // 启动时不打印——调试面板「设备能力」折叠区按需展示。
 DeviceCapabilities GLDevice::capabilities() const {
@@ -183,7 +183,7 @@ DeviceCapabilities GLDevice::capabilities() const {
                                           &defaultEnc);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
 
-    // ---- details 人类可读表（风格与 VK 端 VkCaps::toCapabilities 一致）----
+    // ---- details 人类可读表（风格与 VK 端 VulkanCaps::toCapabilities 一致）----
     const GLubyte* renderer = glGetString(GL_RENDERER);
     const GLubyte* vendor   = glGetString(GL_VENDOR);
     const GLubyte* version  = glGetString(GL_VERSION);

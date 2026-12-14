@@ -1,11 +1,11 @@
 //
-//  VkDeviceInternal.h
+//  VulkanDeviceInternal.h
 //  后端内部共享小工具（多个 VkDevice*.cpp 用）
 //
-#ifndef VkDeviceInternal_h
-#define VkDeviceInternal_h
+#ifndef VulkanDeviceInternal_h
+#define VulkanDeviceInternal_h
 
-#include "VkCommon.h"
+#include "VulkanCommon.h"
 
 namespace rhi {
 
@@ -28,4 +28,4 @@ static inline VkFormat findSupportedDepthFormat(VkPhysicalDevice pd) {
 
 } // namespace rhi
 
-#endif /* VkDeviceInternal_h */
+#endif /* VulkanDeviceInternal_h */

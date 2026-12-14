@@ -1,21 +1,21 @@
 //
-//  VkMemoryAllocator.cpp —— E1: VkDeviceMemory 子分配器（见头文件说明）
+//  VulkanMemoryAllocator.cpp —— E1: VkDeviceMemory 子分配器（见头文件说明）
 //
 
 #include "log/LogMacros.h"
-#include "VkMemoryAllocator.h"
+#include "VulkanMemoryAllocator.h"
 
 #include <algorithm>
 #include <cstring>
 
 namespace rhi {
 
-void VkMemoryAllocator::init(VkPhysicalDevice pd, VkDevice device) {
+void VulkanMemoryAllocator::init(VkPhysicalDevice pd, VkDevice device) {
     _pd = pd;
     _device = device;
 }
 
-void VkMemoryAllocator::shutdown() {
+void VulkanMemoryAllocator::shutdown() {
     if (_liveCount != 0) {
         ENGINE_LOG_WARN("[VK][mem] shutdown with %zu live allocations (leak)",
                         _liveCount);
@@ -43,7 +43,7 @@ void VkMemoryAllocator::shutdown() {
     _liveCount = 0;
 }
 
-uint32_t VkMemoryAllocator::resolveMemoryType(uint32_t typeBits,
+uint32_t VulkanMemoryAllocator::resolveMemoryType(uint32_t typeBits,
                                               VkMemoryPropertyFlags props) const {
     VkPhysicalDeviceMemoryProperties memProps;
     vkGetPhysicalDeviceMemoryProperties(_pd, &memProps);
@@ -56,7 +56,7 @@ uint32_t VkMemoryAllocator::resolveMemoryType(uint32_t typeBits,
     return 0xFFFFFFFFu;
 }
 
-VkMemAlloc VkMemoryAllocator::alloc(const VkMemoryRequirements& req,
+VulkanMemAlloc VulkanMemoryAllocator::alloc(const VkMemoryRequirements& req,
                                     VkMemoryPropertyFlags props) {
     const uint32_t type = resolveMemoryType(req.memoryTypeBits, props);
     if (type == 0xFFFFFFFFu) {
@@ -72,7 +72,7 @@ VkMemAlloc VkMemoryAllocator::alloc(const VkMemoryRequirements& req,
     return allocFromPage(type, req, hostVisible);
 }
 
-VkMemAlloc VkMemoryAllocator::allocDedicated(uint32_t memTypeIndex,
+VulkanMemAlloc VulkanMemoryAllocator::allocDedicated(uint32_t memTypeIndex,
                                              const VkMemoryRequirements& req,
                                              bool hostVisible) {
     VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -84,7 +84,7 @@ VkMemAlloc VkMemoryAllocator::allocDedicated(uint32_t memTypeIndex,
                          static_cast<unsigned long long>(req.size));
         return {};
     }
-    VkMemAlloc a;
+    VulkanMemAlloc a;
     a.memory  = mem;
     a.offset  = 0;
     a.size    = req.size;
@@ -98,7 +98,7 @@ VkMemAlloc VkMemoryAllocator::allocDedicated(uint32_t memTypeIndex,
     return a;
 }
 
-VkMemAlloc VkMemoryAllocator::allocFromPage(uint32_t memTypeIndex,
+VulkanMemAlloc VulkanMemoryAllocator::allocFromPage(uint32_t memTypeIndex,
                                             const VkMemoryRequirements& req,
                                             bool hostVisible) {
     const VkDeviceSize aligned =
@@ -115,7 +115,7 @@ VkMemAlloc VkMemoryAllocator::allocFromPage(uint32_t memTypeIndex,
             const VkDeviceSize pad = alignedOff - fb.offset;
             if (pad + aligned > fb.size) continue;
 
-            VkMemAlloc a;
+            VulkanMemAlloc a;
             a.memory  = p.memory;
             a.offset  = alignedOff;
             a.mapped  = p.mapped
@@ -167,7 +167,7 @@ VkMemAlloc VkMemoryAllocator::allocFromPage(uint32_t memTypeIndex,
     return allocFromPage(memTypeIndex, req, hostVisible);
 }
 
-void VkMemoryAllocator::free(const VkMemAlloc& a) {
+void VulkanMemoryAllocator::free(const VulkanMemAlloc& a) {
     if (!a.valid()) return;
 
     if (a.pageMem == VK_NULL_HANDLE) {

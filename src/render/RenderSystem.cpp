@@ -113,6 +113,7 @@ void RenderSystem::renderFrame() {
     rhi::RenderPassDesc rpLoad;
     rpLoad.clearColor = false;
     rpLoad.clearDepth = false;
+    m_scenePass.setThreadPool(threadPool());   // 线程池由 RenderSystem 持有，pass 借用
     m_scenePass.record(cmd, m_rhiDevice, mCurScene.get(), &m_settings);
     drawOverlay(cmd, rpLoad);
 
@@ -133,6 +134,17 @@ void RenderSystem::renderFrame() {
 // 过渡别名：保留一个迭代（旧主循环入口），内部转调统一帧流程
 void RenderSystem::draw() {
     renderFrame();
+}
+
+// 多线程录制的线程池：mtThreads>1 时懒建，按需扩到 mtThreads-1 个工作线程
+//（主线程自己录一批，不空闲等）。线程池归 RenderSystem，各 pass 只借用。
+ThreadPool* RenderSystem::threadPool() {
+    const int need = m_settings.mtThreads > 1 ? m_settings.mtThreads - 1 : 0;
+    if (need <= 0) return nullptr;
+    if (!m_threadPool || m_threadPool->threadCount() < need) {
+        m_threadPool = std::make_unique<ThreadPool>(need);
+    }
+    return m_threadPool.get();
 }
 
 // RHI_AUTOTEST=1：自动化交互自检（选中 → 换材质 → 点空白取消选中）

@@ -1,25 +1,23 @@
 //
-//  VkCommandList.h
+//  VulkanCommandList.h
 //  RHI Vulkan 后端 - 命令录制实现（直译器）
 //
-#ifndef VkCommandList_h
-#define VkCommandList_h
+#ifndef VulkanCommandList_h
+#define VulkanCommandList_h
 
 #include "../IRHICommandList.h"
 #include "../detail/FrameUniformRing.h"
-#include "VkCommon.h"
+#include "VulkanCommon.h"
 #include <thread>
 
 namespace rhi {
 
 class VulkanDevice;
 
-class VkCommandList final : public IRHICommandList {
+class VulkanCommandList final : public IRHICommandList {
 public:
-    // primary=true 是设备的主列表（每帧最后提交）；false 是 createCommandList()
-    // 拿到的附加列表（先于主列表提交）。
-    explicit VkCommandList(VulkanDevice* device, bool primary = true, bool secondary = false);
-    ~VkCommandList() override;
+    explicit VulkanCommandList(VulkanDevice* device);
+    ~VulkanCommandList() override;
 
     void beginRenderPass(const RenderPassDesc& desc) override;
     void endRenderPass() override;
@@ -49,7 +47,7 @@ public:
     // 每帧开头：重置并开始录制本槽位命令缓冲，同时把绑定缓存/uniform 偏移/
     // 采样槽按帧归零（新命令缓冲里旧绑定不再有效）。
     void beginFrameSlot(uint32_t slot);
-    // 本帧是否录过东西（没录过的附加列表不提交）
+    // 本帧是否录过东西（没录过的工作列表不提交）
     bool used() const { return _used; }
     void markUsed() { _used = true; }
     uint32_t slot() const { return _slot; }
@@ -69,8 +67,6 @@ private:
     // pipeline layout 由 VulkanDevice 持有（所有管线共用，固定 push 布局），
     // 通过 _device->pipelineLayout() 访问
 
-    bool _primary = true;
-    bool _secondary = false;   // secondary command buffer：继承主 pass，多线程录制用
     // V3-14：每条列表自己的命令池。Vulkan 规定同一个命令池不能跨线程并发录制，
     // 多线程录制的前提就是"一线程一列表一命令池"。
     VkCommandPool _pool = VK_NULL_HANDLE;
@@ -120,4 +116,4 @@ private:
 
 } // namespace rhi
 
-#endif /* VkCommandList_h */
+#endif /* VulkanCommandList_h */

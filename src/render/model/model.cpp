@@ -9,7 +9,6 @@
 #include "model.h"
 #include "RenderSystem.h"
 #include "rhi/IRHIDevice.h"
-#include "core/taskQueue.h"
 #include "fs/FilePathUtil.h"
 #include "Utf8IOSystem.h"
 #include <chrono>

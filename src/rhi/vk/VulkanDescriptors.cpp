@@ -1,13 +1,13 @@
 //
-//  VkDescriptors.cpp
+//  VulkanDescriptors.cpp
 //
-#include "VkDescriptors.h"
+#include "VulkanDescriptors.h"
 #include <cstring>
 
 namespace rhi {
 
-bool VkDescriptors::init(VkDevice device, uint32_t minUboAlign,
-                         VkMemoryAllocator* alloc, uint32_t texSlotCount, NameFn nameFn) {
+bool VulkanDescriptors::init(VkDevice device, uint32_t minUboAlign,
+                         VulkanMemoryAllocator* alloc, uint32_t texSlotCount, NameFn nameFn) {
     _device = device;
     _alloc  = alloc;
     _nameFn = std::move(nameFn);
@@ -21,7 +21,7 @@ bool VkDescriptors::init(VkDevice device, uint32_t minUboAlign,
     return true;
 }
 
-void VkDescriptors::createPoolsAndLayouts(uint32_t texSlotCount) {
+void VulkanDescriptors::createPoolsAndLayouts(uint32_t texSlotCount) {
     // ---- set0：帧数据（动态偏移 UBO）----
     // binding0 = 绘制数据（DrawUniforms，256B）；binding1 = 骨骼矩阵数组
     // （E6 骨骼动画，kBoneDataSize）。普通绘制不声明 binding1（合法），
@@ -76,7 +76,7 @@ void VkDescriptors::createPoolsAndLayouts(uint32_t texSlotCount) {
             reinterpret_cast<uint64_t>(_pipelineLayout), "RHI_PipelineLayout");
 }
 
-void VkDescriptors::growTexturePool() {
+void VulkanDescriptors::growTexturePool() {
     VkDescriptorPoolSize poolSize{};
     poolSize.type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     poolSize.descriptorCount = _poolCapSampler;
@@ -94,7 +94,7 @@ void VkDescriptors::growTexturePool() {
                     _texPools.size() - 1, _poolCapSets, _poolCapSampler);
 }
 
-void VkDescriptors::growFramePool() {
+void VulkanDescriptors::growFramePool() {
     // 每 set 两个 DYNAMIC binding（帧数据 + 骨骼数组，E6），descriptorCount 翻倍
     VkDescriptorPoolSize poolSize{};
     poolSize.type            = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
@@ -111,7 +111,7 @@ void VkDescriptors::growFramePool() {
     _nameFn(VK_OBJECT_TYPE_DESCRIPTOR_POOL, reinterpret_cast<uint64_t>(pool), name);
 }
 
-bool VkDescriptors::createFrameSet(VkBuffer ringBuffer, uint32_t tag, VkDescriptorSet& outSet) {
+bool VulkanDescriptors::createFrameSet(VkBuffer ringBuffer, uint32_t tag, VkDescriptorSet& outSet) {
     outSet = VK_NULL_HANDLE;
     if (ringBuffer == VK_NULL_HANDLE) return false;
     if (_framePools.empty()) growFramePool();
@@ -155,7 +155,7 @@ bool VkDescriptors::createFrameSet(VkBuffer ringBuffer, uint32_t tag, VkDescript
     return true;
 }
 
-bool VkDescriptors::createTextureSet(VkSampler sampler, VkImageView view,
+bool VulkanDescriptors::createTextureSet(VkSampler sampler, VkImageView view,
                                      VkDescriptorSet& outSet) {
     outSet = VK_NULL_HANDLE;
     if (_texPools.empty()) growTexturePool();
@@ -185,7 +185,7 @@ bool VkDescriptors::createTextureSet(VkSampler sampler, VkImageView view,
     return true;
 }
 
-void VkDescriptors::shutdown() {
+void VulkanDescriptors::shutdown() {
     for (auto pool : _framePools) {
         if (pool) vkDestroyDescriptorPool(_device, pool, nullptr);
     }

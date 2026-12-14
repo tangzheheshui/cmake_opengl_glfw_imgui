@@ -16,21 +16,22 @@
 #include "../IRHIDevice.h"
 #include "../detail/DeletionQueue.h"
 #include "../detail/HandleTable.h"
-#include "VkDescriptors.h"
-#include "VkFrames.h"
-#include "VkPipelines.h"
-#include "VkSwapchain.h"
-#include "VkCommon.h"
-#include "VkCaps.h"
+#include "VulkanDescriptors.h"
+#include "VulkanFrames.h"
+#include "VulkanPipelines.h"
+#include "VulkanSwapchain.h"
+#include "VulkanCommon.h"
+#include "VulkanCaps.h"
 #include <vector>
 #include <string>
 #include <functional>
 #include <memory>
 #include <thread>
+#include <mutex>
 
 namespace rhi {
 
-class VkCommandList;
+class VulkanCommandList;
 
 class VulkanDevice final : public IRHIDevice {
 public:
@@ -86,11 +87,10 @@ public:
     IRHICommandList* commandList() override;
     // V3-6：附加命令列表（先于主列表提交；GL 后端返回主列表本身）
     IRHICommandList* createCommandList() override;
-    // 多线程录制：创建 secondary command buffer 列表（继承主 pass，被主列表 execute）
-    IRHICommandList* createSecondaryCommandList() override;
-    // 主列表 execute 用的：已录制的 secondary command buffer 集合
-    std::vector<VkCommandBuffer> usedSecondaryBuffers() const;
-    // V3-9：结束附加列表生命周期（延迟到 GPU 用完再释放）
+    // 多线程录制：附加命令列表池（设备持有，pass 借用）
+    void ensureWorkCommandLists(int count) override;
+    IRHICommandList* workCommandList(int index) override;
+    // V3-9：结束工作列表生命周期（延迟到 GPU 用完再释放）
     void destroyCommandList(IRHICommandList* list) override;
     // 设备级命令池（一次性提交用；命令列表各自持有私有池）
     VkCommandPool commandPool() const { return _commandPool; }
@@ -100,7 +100,7 @@ public:
     uint64_t nativePipeline(PipelineHandle h) const override;
     bool nativeHandles(NativeHandles& out) const override;
 
-    // 内部访问（VkCommandList 使用）
+    // 内部访问（VulkanCommandList 使用）
     const std::string& shaderRootPath() const { return _shaderRootPath; }
     ::VkDevice           vkDeviceHandle() const { return _device; }
     VkExtent2D       swapchainExtent() const { return _swapchain.extent(); }
@@ -111,18 +111,18 @@ public:
     PFN_vkCmdEndRenderingKHR   endRenderingFn() const { return _vkEndRendering; }
 
     // 后端内部资源访问（句柄 id = 下标+1，同 GL 后端约定）
-    const VkBufferRes&   bufferRes(BufferHandle h) const { return _buffers.get(h.id); }
-    const VkPipelineRes& pipelineRes(PipelineHandle h) const { return _pipelines.get(h.id); }
-    const VkTextureRes&  textureRes(TextureHandle h) const { return _textures.get(h.id); }
+    const VulkanBufferRes&   bufferRes(BufferHandle h) const { return _buffers.get(h.id); }
+    const VulkanPipelineRes& pipelineRes(PipelineHandle h) const { return _pipelines.get(h.id); }
+    const VulkanTextureRes&  textureRes(TextureHandle h) const { return _textures.get(h.id); }
     const VkUniformBlockRes& uniformBlockRes(UniformBlockHandle h) const { return _uniformBlocks.get(h.id); }
-    const VkRenderTargetRes& renderTargetRes(RenderTargetHandle h) const { return _renderTargets.get(h.id); }
-    VkTextureRes&       textureResMut(TextureHandle h) { return _textures.get(h.id); }
+    const VulkanRenderTargetRes& renderTargetRes(RenderTargetHandle h) const { return _renderTargets.get(h.id); }
+    VulkanTextureRes&       textureResMut(TextureHandle h) { return _textures.get(h.id); }
     UniformBlockHandle defaultUniformBlock() const { return _defaultUniformBlock; }
     VkPipelineLayout   pipelineLayout() const { return _descs.pipelineLayout(); }
     uint32_t           texSlotCount() const { return _descs.texSlotCount(); }
 
     // ---- V3-14：命令列表按帧槽位自持 uniform 环，设备只提供创建期资源 ----
-    VkMemoryAllocator* memAllocator() { return &_memAlloc; }
+    VulkanMemoryAllocator* memAllocator() { return &_memAlloc; }
     uint32_t           minUboAlignment() const { return _descs.minAlign(); }
     bool createFrameSet(VkBuffer ringBuffer, uint32_t tag, VkDescriptorSet& outSet) {
         return _descs.createFrameSet(ringBuffer, tag, outSet);
@@ -133,7 +133,7 @@ public:
     // image 出图（VUID-vkCmdDraw-None-09600，画面也是未定义内容）。
     VkDescriptorSet textureSet(TextureHandle h) const {
         if (!_textures.alive(h)) return VK_NULL_HANDLE;
-        const VkTextureRes& t = _textures.get(h.id);
+        const VulkanTextureRes& t = _textures.get(h.id);
         if (t.layout == VK_IMAGE_LAYOUT_UNDEFINED) return VK_NULL_HANDLE;
         return t.set;
     }
@@ -158,7 +158,7 @@ public:
     void bindInstanceVertexBuffer(VkCommandBuffer cb, BufferHandle h) const;
 
 private:
-    friend class VkCommandList;
+    friend class VulkanCommandList;
     bool createInstance();   // 失败返回 false（外层置 outError → 触发 GL 自动回退）
     bool createSurface(std::string& outError);   // C1a：externalSurface → 回调 → 平台自建
     void pickPhysicalDevice();
@@ -167,7 +167,7 @@ private:
     void destroySwapchainObjects();
     void createCommandObjects();
     void createSyncObjects();
-    void createDescriptorObjects();  // 描述符布局/池 + 帧 uniform 环（委托 VkDescriptors）
+    void createDescriptorObjects();  // 描述符布局/池 + 帧 uniform 环（委托 VulkanDescriptors）
     // A1: Validation Layer + Debug Utils
     void setupDebugValidation(std::vector<const char*>& exts, std::vector<const char*>& layers);
     void createDebugMessenger();
@@ -202,23 +202,23 @@ private:
     uint32_t         _queueFamily    = 0;
     VkQueue          _queue          = VK_NULL_HANDLE;
 
-    // V3-3：交换链 + 深度附件 + per-image 信号量都归 VkSwapchain
-    VkSwapchain _swapchain;
+    // V3-3：交换链 + 深度附件 + per-image 信号量都归 VulkanSwapchain
+    VulkanSwapchain _swapchain;
 
     VkCommandPool _commandPool = VK_NULL_HANDLE;
     // V3-4：每槽位 命令缓冲 + fence + image-available 信号量
-    VkFrames _frames;
+    VulkanFrames _frames;
 
     // A3: 物理设备能力（初始化时探测一次）
-    VkCaps _caps;
-    // V3-3：管线创建 + 管线缓存归 VkPipelines
-    VkPipelines _pipes;
+    VulkanCaps _caps;
+    // V3-3：管线创建 + 管线缓存归 VulkanPipelines
+    VulkanPipelines _pipes;
 
     // E1：内存子分配器（页内 first-fit + 大额专用），替换逐资源 vkAllocateMemory
-    VkMemoryAllocator _memAlloc;
+    VulkanMemoryAllocator _memAlloc;
 
-    // V3-3：描述符与绑定资源（布局/池/帧 uniform 环）归 VkDescriptors
-    VkDescriptors _descs;
+    // V3-3：描述符与绑定资源（布局/池/帧 uniform 环）归 VulkanDescriptors
+    VulkanDescriptors _descs;
     // A1: 验证层与调试工具
     bool                  _validationEnabled = false;
     bool                  _descriptorIndexing = false;
@@ -227,15 +227,15 @@ private:
     PFN_vkSetDebugUtilsObjectNameEXT _setNameFn = nullptr;
     PFN_vkCreateDebugUtilsMessengerEXT _createDebugMessengerFn = nullptr;
     PFN_vkDestroyDebugUtilsMessengerEXT _destroyDebugMessengerFn = nullptr;
-    detail::HandleTable<VkTextureRes> _textures;
+    detail::HandleTable<VulkanTextureRes> _textures;
     TextureHandle _whiteTex;
     TextureHandle _whiteCubeTex;
-    detail::HandleTable<VkRenderTargetRes> _renderTargets;   // B4：离屏渲染目标
+    detail::HandleTable<VulkanRenderTargetRes> _renderTargets;   // B4：离屏渲染目标
     detail::HandleTable<VkUniformBlockRes> _uniformBlocks;
     UniformBlockHandle _defaultUniformBlock;   // 未显式持有 block 的绘制使用
 
-    // 每槽位 image-available / in-flight fence → 归 VkFrames
-    // 每个 swapchain image 一个 render-done semaphore → 归 VkSwapchain
+    // 每槽位 image-available / in-flight fence → 归 VulkanFrames
+    // 每个 swapchain image 一个 render-done semaphore → 归 VulkanSwapchain
 
     uint32_t _imageIndex     = 0;
     bool     _frameActive    = false;
@@ -247,8 +247,8 @@ private:
     uint64_t _frameCount     = 0;
     detail::DeletionQueue _delQueue;
 
-    detail::HandleTable<VkBufferRes>   _buffers;
-    detail::HandleTable<VkPipelineRes> _pipelines;
+    detail::HandleTable<VulkanBufferRes>   _buffers;
+    detail::HandleTable<VulkanPipelineRes> _pipelines;
     // V3-13：延迟纹理上传回调里的句柄占位（分配完成后回填，避免预测 id）
     std::vector<std::shared_ptr<TextureHandle>> _deferredTexHandles;
 
@@ -269,9 +269,14 @@ private:
     PFN_vkCmdBeginRenderingKHR _vkBeginRendering = nullptr;
     PFN_vkCmdEndRenderingKHR   _vkEndRendering = nullptr;
 
-    std::unique_ptr<VkCommandList> _commandList;
-    std::vector<std::unique_ptr<VkCommandList>> _extraLists;   // V3-6 附加列表
-    std::vector<std::unique_ptr<VkCommandList>> _secondaryLists;   // 多线程录制 secondary 列表
+    std::unique_ptr<VulkanCommandList> _commandList;
+    std::vector<std::unique_ptr<VulkanCommandList>> _workLists;   // V3-6 工作列表（多线程录制的并行列表池）
+
+    // 资源创建锁：稳态下资源都在主线程建；但首帧的新对象可能由录制 worker
+    // 惰性创建（画到才建），而 VulkanMemoryAllocator / 句柄表不加锁 → 必须串行化。
+    // 只有创建期付代价（每资源一次），绘制期零开销。recursive：createRenderTarget
+    // 内部会调 createTexture。
+    std::recursive_mutex _createMutex;
 
     std::string _adapterName;
 };

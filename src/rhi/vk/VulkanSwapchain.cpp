@@ -1,15 +1,15 @@
 //
-//  VkSwapchain.cpp
+//  VulkanSwapchain.cpp
 //
-#include "VkSwapchain.h"
+#include "VulkanSwapchain.h"
 #include <algorithm>
 #include <cstdio>
 
 namespace rhi {
 
-bool VkSwapchain::create(VkPhysicalDevice pd, VkDevice device, VkSurfaceKHR surface,
+bool VulkanSwapchain::create(VkPhysicalDevice pd, VkDevice device, VkSurfaceKHR surface,
                          uint32_t fbWidth, uint32_t fbHeight, VkFormat depthFmt,
-                         uint32_t msaaSamples, VkMemoryAllocator* alloc, NameFn nameFn) {
+                         uint32_t msaaSamples, VulkanMemoryAllocator* alloc, NameFn nameFn) {
     destroy();
     _pd     = pd;
     _device = device;
@@ -195,7 +195,7 @@ bool VkSwapchain::create(VkPhysicalDevice pd, VkDevice device, VkSurfaceKHR surf
 }
 
 // 多采样颜色/深度附件：大小与交换链一致，渲染时 resolve 进交换链图。
-bool VkSwapchain::createMsaa() {
+bool VulkanSwapchain::createMsaa() {
     VkSampleCountFlagBits samples = static_cast<VkSampleCountFlagBits>(_msaaSamples);
 
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -250,7 +250,7 @@ bool VkSwapchain::createMsaa() {
     return true;
 }
 
-void VkSwapchain::destroyMsaa() {
+void VulkanSwapchain::destroyMsaa() {
     if (_msaaColorView)  vkDestroyImageView(_device, _msaaColorView, nullptr);
     if (_msaaColorImage) vkDestroyImage(_device, _msaaColorImage, nullptr);
     if (_msaaColorMem.valid()) _alloc->free(_msaaColorMem);
@@ -259,13 +259,13 @@ void VkSwapchain::destroyMsaa() {
     if (_msaaDepthMem.valid()) _alloc->free(_msaaDepthMem);
     _msaaColorView = VK_NULL_HANDLE; _msaaColorImage = VK_NULL_HANDLE;
     _msaaDepthView = VK_NULL_HANDLE; _msaaDepthImage = VK_NULL_HANDLE;
-    _msaaColorMem = VkMemAlloc{}; _msaaDepthMem = VkMemAlloc{};
+    _msaaColorMem = VulkanMemAlloc{}; _msaaDepthMem = VulkanMemAlloc{};
     _msaaColorLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     _msaaDepthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
 // 每帧进 Pass 前建访问链：首帧从 UNDEFINED 转入附件布局，之后同布局链式访问。
-void VkSwapchain::recordMsaaBeginBarriers(VkCommandBuffer cb) {
+void VulkanSwapchain::recordMsaaBeginBarriers(VkCommandBuffer cb) {
     if (_msaaColorImage == VK_NULL_HANDLE) return;
 
     VkImageMemoryBarrier color{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -301,7 +301,7 @@ void VkSwapchain::recordMsaaBeginBarriers(VkCommandBuffer cb) {
     _msaaDepthLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
 }
 
-void VkSwapchain::destroy() {
+void VulkanSwapchain::destroy() {
     if (_device == VK_NULL_HANDLE) return;
     destroyMsaa();
     for (auto s : _renderDone) if (s) vkDestroySemaphore(_device, s, nullptr);
@@ -326,7 +326,7 @@ void VkSwapchain::destroy() {
     _depthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
-bool VkSwapchain::acquire(VkSemaphore imageAvailable, uint32_t& imageIndex) {
+bool VulkanSwapchain::acquire(VkSemaphore imageAvailable, uint32_t& imageIndex) {
     if (!_swapchain) return false;
     VkResult r = vkAcquireNextImageKHR(_device, _swapchain, UINT64_MAX,
                                        imageAvailable, VK_NULL_HANDLE, &imageIndex);
@@ -341,7 +341,7 @@ bool VkSwapchain::acquire(VkSemaphore imageAvailable, uint32_t& imageIndex) {
     return true;
 }
 
-VkResult VkSwapchain::present(VkQueue queue, uint32_t imageIndex, VkSemaphore renderDone) {
+VkResult VulkanSwapchain::present(VkQueue queue, uint32_t imageIndex, VkSemaphore renderDone) {
     if (!_swapchain) return VK_SUCCESS;
     VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     pi.waitSemaphoreCount = 1;
@@ -356,7 +356,7 @@ VkResult VkSwapchain::present(VkQueue queue, uint32_t imageIndex, VkSemaphore re
     return r;
 }
 
-void VkSwapchain::recordBeginPassBarriers(VkCommandBuffer cb, uint32_t imageIndex,
+void VulkanSwapchain::recordBeginPassBarriers(VkCommandBuffer cb, uint32_t imageIndex,
                                           bool clearColor, bool clearDepth) {
     if (imageIndex >= _layouts.size()) return;
     VkImageLayout colorOld = _layouts[imageIndex];
@@ -397,7 +397,7 @@ void VkSwapchain::recordBeginPassBarriers(VkCommandBuffer cb, uint32_t imageInde
 
 // B1：present 前把当前 image 转回 PRESENT_SRC（仅当本帧渲染过）。
 // 本帧未渲染（acquire 后跳过，layout 仍 UNDEFINED）也必须转换——present 要求 PRESENT_SRC。
-void VkSwapchain::recordPresentBarrier(VkCommandBuffer cb, uint32_t imageIndex) {
+void VulkanSwapchain::recordPresentBarrier(VkCommandBuffer cb, uint32_t imageIndex) {
     if (imageIndex >= _layouts.size()) return;
     const VkImageLayout cur = _layouts[imageIndex];
     if (cur != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL

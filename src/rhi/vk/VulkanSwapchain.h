@@ -1,5 +1,5 @@
 //
-//  VkSwapchain.h
+//  VulkanSwapchain.h
 //  RHI Vulkan 后端 —— 交换链（V3-3 从 VulkanDevice 拆出）
 //
 //  归属的东西：
@@ -10,16 +10,16 @@
 //  dynamic rendering 下没有 renderpass/framebuffer，随交换链重建的只有这些。
 //  设备只保留帧状态（当前 image 下标、是否重建），具体资源都在这里。
 //
-#ifndef VkSwapchain_h
-#define VkSwapchain_h
+#ifndef VulkanSwapchain_h
+#define VulkanSwapchain_h
 
-#include "VkCommon.h"
+#include "VulkanCommon.h"
 #include <functional>
 #include <vector>
 
 namespace rhi {
 
-class VkSwapchain {
+class VulkanSwapchain {
 public:
     using NameFn = std::function<void(VkObjectType, uint64_t, const char*)>;
 
@@ -27,7 +27,7 @@ public:
     // msaaSamples > 1 时额外创建多采样颜色/深度附件（渲染时 resolve 进交换链图）
     bool create(VkPhysicalDevice pd, VkDevice device, VkSurfaceKHR surface,
                 uint32_t fbWidth, uint32_t fbHeight, VkFormat depthFmt,
-                uint32_t msaaSamples, VkMemoryAllocator* alloc, NameFn nameFn);
+                uint32_t msaaSamples, VulkanMemoryAllocator* alloc, NameFn nameFn);
     void destroy();
 
     // 取下一张可渲染的 image。OUT_OF_DATE 时置重建标志并返回 false。
@@ -82,28 +82,28 @@ private:
     VkFormat       _depthFormat = VK_FORMAT_UNDEFINED;
     VkImage        _depthImage  = VK_NULL_HANDLE;
     VkDeviceMemory _depthMemory = VK_NULL_HANDLE;
-    VkMemAlloc     _depthMemAlloc;
+    VulkanMemAlloc     _depthMemAlloc;
     VkImageView    _depthView   = VK_NULL_HANDLE;
     VkImageLayout  _depthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
     // MSAA（msaaSamples > 1 时有效）：多采样颜色/深度，渲染时 resolve 到交换链图
     uint32_t       _msaaSamples = 1;
     VkImage        _msaaColorImage = VK_NULL_HANDLE;
-    VkMemAlloc     _msaaColorMem;
+    VulkanMemAlloc     _msaaColorMem;
     VkImageView    _msaaColorView  = VK_NULL_HANDLE;
     VkImageLayout  _msaaColorLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VkImage        _msaaDepthImage = VK_NULL_HANDLE;
-    VkMemAlloc     _msaaDepthMem;
+    VulkanMemAlloc     _msaaDepthMem;
     VkImageView    _msaaDepthView  = VK_NULL_HANDLE;
     VkImageLayout  _msaaDepthLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     void destroyMsaa();
     bool createMsaa();
 
-    VkMemoryAllocator* _alloc = nullptr;
+    VulkanMemoryAllocator* _alloc = nullptr;
     NameFn _nameFn;
     bool   _needsRecreate = false;
 };
 
 } // namespace rhi
 
-#endif /* VkSwapchain_h */
+#endif /* VulkanSwapchain_h */
