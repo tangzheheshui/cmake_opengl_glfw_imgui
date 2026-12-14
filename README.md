@@ -22,6 +22,6 @@ cmake --preset mac-clang && cmake --build --preset mac-clang
 两份 HTML，浏览器打开：
 
 - [架构设计](docs/架构设计.html) —— 分几层、每层干什么、边界与关键机制
-- [架构图解](docs/架构图解.html) —— 一屏一张大图：命令列表 / 池 / 缓冲的关系、100 个对象怎么分到 N 个线程
+- [架构图解](docs/架构图解.html) —— 左侧目录 + 全屏大图：一帧总览 / 列表·池·缓冲 / 帧槽位 / 100 对象分线程（目录可收起，快捷键 `[`）
 
 构建与运行细节见 [CLAUDE.md](CLAUDE.md)。
