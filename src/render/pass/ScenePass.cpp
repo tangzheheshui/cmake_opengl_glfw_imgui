@@ -156,10 +156,10 @@ void ScenePass::drawSceneTile(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device
 }
 
 // ---- 多线程拆批 ----
-// 列表布局：[0]=阴影 | [1..opChunks]=不透明块 | opChunks+1=天空 | 其后=透明块
-// 提交顺序 = 列表创建顺序 → 阴影 → 不透明 → 天空 → 透明，与串行路径顺序一致。
-// 主线程认领块 0（带清屏 + 地面），其余块交线程池；主线程不空等。
-// 透明无论多少都必须录（量大才拆块）；天空盒独立一条列表，不依赖透明是否拆批。
+// 列表布局：[0..opChunks-1] = 不透明块 | 其后 = 透明块
+// 一个列表只承载「一块」的工作：块 0 的列表开头顺带录阴影深度，最后一块的列表末尾顺带录天空盒。
+// 这样「组数 == 列表数」，不额外开列表；提交顺序 = 创建顺序，顺序与串行一致。
+// 主线程认领块 0（带清屏 + 地面 + 阴影），其余块交线程池；主线程不空等。
 void ScenePass::drawSceneMultiThreaded(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, Scene* scene, RenderSettings* settings,
                                        const std::shared_ptr<Camera>& tileCam, const Matrix& tileVP,
                                        const std::vector<std::shared_ptr<BaseDraw>>& opaque,
@@ -181,29 +181,37 @@ void ScenePass::drawSceneMultiThreaded(rhi::IRHICommandList* cmd, rhi::IRHIDevic
 
     const auto tMT0 = std::chrono::high_resolution_clock::now();
 
-    const int skyIdx = 1 + opChunks;          // 天空盒独占一条（夹在不透明与透明之间）
-    const int trBase = skyIdx + 1;
+    const int trBase = opChunks;                       // 透明块紧接在不透明块之后
     device->ensureWorkCommandLists(trBase + trChunks);
-    m_shadowPass->record(device->workCommandList(0), device, scene, settings);
 
     std::vector<double> mtBatchMs(trBase + trChunks, 0.0);
 
-    // 录一个块：beginRenderPass →（可选地面）→ 一段 draw → endRenderPass
+    // 录一个块：开头（可选）阴影 Pass → 场景 Pass（可含清屏/地面）→ 末尾（可选）天空盒
     auto recordChunk = [&](rhi::IRHICommandList* list, int statIdx, size_t sIdx, size_t eIdx,
                            const std::vector<std::shared_ptr<BaseDraw>>& objs,
-                           bool clear, bool ground) {
+                           bool clear, bool ground, bool shadow, bool sky) {
         const auto tb = std::chrono::high_resolution_clock::now();
+        if (shadow) m_shadowPass->record(list, device, scene, settings);   // 深度图先画
         list->beginRenderPass(clear ? rpClear : rpLoad);
         if (ground) drawGround(list, device, tileVP, *settings);
         for (size_t i = sIdx; i < eIdx; ++i) objs[i]->draw(list, tileVP);
         list->endRenderPass();
+        if (sky) {
+            if (settings->drawSkyPass) {
+                if (auto skyBox = scene->GetSkyBox()) {
+                    list->beginRenderPass(rpLoad);
+                    skyBox->drawSky(list, tileCam->GetViewMatrix(), tileCam->GetProjectMatrix());
+                    list->endRenderPass();
+                }
+            }
+        }
         mtBatchMs[statIdx] = std::chrono::duration<double, std::milli>(
             std::chrono::high_resolution_clock::now() - tb).count();
     };
 
     // 相位录制：块 ck → 列表 listBase+ck；块 0 由主线程直接录（不空等），其余交池子
     auto recordPhase = [&](int listBase, const std::vector<std::shared_ptr<BaseDraw>>& objs,
-                           int chunkCount, bool clearFirst, bool ground) {
+                           int chunkCount, bool clearFirst, bool ground, bool shadow, bool sky) {
         const size_t n = objs.size();
         const size_t per = (n + chunkCount - 1) / chunkCount;
         for (int ck = 0; ck < chunkCount; ++ck) {
@@ -213,34 +221,28 @@ void ScenePass::drawSceneMultiThreaded(rhi::IRHICommandList* cmd, rhi::IRHIDevic
             if (sIdx >= eIdx && !prelude) continue;
             rhi::IRHICommandList* list = device->workCommandList(listBase + ck);
             const bool clear = clearFirst && ck == 0;
+            const bool doShadow = shadow && ck == 0;                 // 阴影并入第一块
+            const bool doSky    = sky && ck == chunkCount - 1;       // 天空并入最后一块
             if (ck == 0) {
-                recordChunk(list, listBase + ck, sIdx, eIdx, objs, clear, ground);
+                recordChunk(list, listBase + ck, sIdx, eIdx, objs, clear, ground, doShadow, doSky);
             } else {
-                m_threadPool->submit([&recordChunk, &objs, list, listBase, ck, sIdx, eIdx, clear, ground] {
-                    recordChunk(list, listBase + ck, sIdx, eIdx, objs, clear, ground);
+                m_threadPool->submit([&recordChunk, &objs, list, listBase, ck, sIdx, eIdx, clear, ground, doShadow, doSky] {
+                    recordChunk(list, listBase + ck, sIdx, eIdx, objs, clear, ground, doShadow, doSky);
                 });
             }
         }
     };
 
-    // 波 1：不透明（块 0 = 清屏 + 地面，主线程亲录）
-    recordPhase(1, opaque, opChunks, /*clearFirst=*/true, /*ground=*/true);
+    // 波 1：不透明（块 0 = 阴影 + 清屏 + 地面；最后一块末尾带天空盒），主线程亲录块 0
+    recordPhase(0, opaque, opChunks, /*clearFirst=*/true, /*ground=*/true,
+                /*shadow=*/true, /*sky=*/true);
     m_threadPool->waitAll();
     const auto tWait1 = std::chrono::high_resolution_clock::now();
 
-    // 天空盒：独立列表，恒录（只要有天空盒），不依赖透明是否拆批
-    if (settings->drawSkyPass) {
-        if (auto skyBox = scene->GetSkyBox()) {
-            rhi::IRHICommandList* skyList = device->workCommandList(skyIdx);
-            skyList->beginRenderPass(rpLoad);
-            skyBox->drawSky(skyList, tileCam->GetViewMatrix(), tileCam->GetProjectMatrix());
-            skyList->endRenderPass();
-        }
-    }
-
     // 波 2：透明——无论多少都录；量大才拆成多块（深度 LOAD、不写深度）
     if (trChunks > 0) {
-        recordPhase(trBase, transparent, trChunks, /*clearFirst=*/false, /*ground=*/false);
+        recordPhase(trBase, transparent, trChunks, /*clearFirst=*/false, /*ground=*/false,
+                    /*shadow=*/false, /*sky=*/false);
     }
 
     // 主列表（提交最后 = 全局最后执行）：选中叠加层
