@@ -113,8 +113,8 @@ void RenderSystem::renderFrame() {
     rhi::RenderPassDesc rpLoad;
     rpLoad.clearColor = false;
     rpLoad.clearDepth = false;
-    m_scenePass.setThreadPool(threadPool());   // 线程池由 RenderSystem 持有，pass 借用
-    m_scenePass.record(cmd, m_rhiDevice, mCurScene.get(), &m_settings);
+    // 线程池是帧级服务：RenderSystem 唯一持有，各 pass 经 record() 参数借用（不存储）
+    m_scenePass.record(cmd, m_rhiDevice, mCurScene.get(), &m_settings, threadPool());
     drawOverlay(cmd, rpLoad);
 
     m_rhiDevice->endFrame();
@@ -136,11 +136,12 @@ void RenderSystem::draw() {
     renderFrame();
 }
 
-// 多线程录制的线程池：mtThreads>1 时懒建，按需扩到 mtThreads-1 个工作线程
-//（主线程自己录一批，不空闲等）。线程池归 RenderSystem，各 pass 只借用。
+// 多线程录制的线程池：mtThreads 个工作线程（不再 n-1——主线程只提交+等待，
+// 池内 N 个线程就是 N 路并行录制）。唯一持有点是 RenderSystem；
+// 各 pass 经 Pass::record 的 pool 参数借用，不存储、不归属任何单个 pass。
 ThreadPool* RenderSystem::threadPool() {
-    const int need = m_settings.mtThreads > 1 ? m_settings.mtThreads - 1 : 0;
-    if (need <= 0) return nullptr;
+    const int need = m_settings.mtThreads;
+    if (need <= 1) return nullptr;
     if (!m_threadPool || m_threadPool->threadCount() < need) {
         m_threadPool = std::make_unique<ThreadPool>(need);
     }

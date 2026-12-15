@@ -105,7 +105,7 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
       <div class="nitem on" data-p="s1"><span class="n">01</span><span><span class="nt">一帧总览</span><span class="nd">100 个对象 → 一次提交</span></span></div>
       <div class="nitem" data-p="s2"><span class="n">02</span><span><span class="nt">列表 / 池 / 缓冲</span><span class="nd">三层包含关系</span></span></div>
       <div class="nitem" data-p="s3"><span class="n">03</span><span><span class="nt">两个缓冲与帧槽位</span><span class="nd">为什么是 2 个</span></span></div>
-      <div class="nitem" data-p="s4"><span class="n">04</span><span><span class="nt">100 个对象分线程</span><span class="nd">块 → 工作列表 → 池</span></span></div>
+      <div class="nitem" data-p="s4"><span class="n">04</span><span><span class="nt">100 个对象分线程</span><span class="nd">任务 → 工作列表 → 池</span></span></div>
       <div class="nitem" data-p="s5"><span class="n">05</span><span><span class="nt">GL 与 VK 共用一套</span><span class="nd">一份业务代码，两种执行</span></span></div>
     </nav>
     <div class="navfoot">设计背景见 <a href="架构设计.html">架构设计</a></div>
@@ -143,18 +143,18 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
           <line class="ln" x1="472" y1="175" x2="492" y2="175" marker-end="url(#a)"/>
           <g>
             <rect class="bx grp" x="496" y="100" width="200" height="150" rx="10"/>
-            <text class="t2" x="596" y="130" text-anchor="middle">分 8 组</text>
-            <text class="d2" x="596" y="152" text-anchor="middle">每组 ≈11 个</text>
+            <text class="t2" x="596" y="130" text-anchor="middle">分 12 个任务</text>
+            <text class="d2" x="596" y="152" text-anchor="middle">8 块 + 阴影/地面/天空/叠加</text>
             <text class="d2" x="596" y="174" text-anchor="middle">只为分线程</text>
-            <text class="qty" x="596" y="222" text-anchor="middle">8</text>
+            <text class="qty" x="596" y="222" text-anchor="middle">12</text>
           </g>
           <line class="ln" x1="700" y1="175" x2="720" y2="175" marker-end="url(#a)"/>
           <g>
             <rect class="bx lst" x="724" y="100" width="200" height="150" rx="10"/>
             <text class="t2" x="824" y="130" text-anchor="middle">工作列表</text>
             <text class="d2" x="824" y="152" text-anchor="middle">VulkanCommandList</text>
-            <text class="d2" x="824" y="174" text-anchor="middle">一组一条</text>
-            <text class="qty" x="824" y="222" text-anchor="middle">8</text>
+            <text class="d2" x="824" y="174" text-anchor="middle">一任务一条</text>
+            <text class="qty" x="824" y="222" text-anchor="middle">12</text>
           </g>
           <line class="ln" x1="928" y1="175" x2="948" y2="175" marker-end="url(#a)"/>
           <g>
@@ -162,7 +162,7 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
             <text class="t2" x="1052" y="130" text-anchor="middle" fill="#c9b8ff">命令池</text>
             <text class="d2" x="1052" y="152" text-anchor="middle">VkCommandPool</text>
             <text class="d2" x="1052" y="174" text-anchor="middle">每条列表一个</text>
-            <text class="qty" x="1052" y="222" text-anchor="middle">8</text>
+            <text class="qty" x="1052" y="222" text-anchor="middle">12</text>
           </g>
           <line class="ln" x1="1156" y1="175" x2="1176" y2="175" marker-end="url(#a)"/>
           <g>
@@ -170,7 +170,7 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
             <text class="t2" x="1280" y="130" text-anchor="middle" fill="#c9b8ff">命令缓冲</text>
             <text class="d2" x="1280" y="152" text-anchor="middle">VkCommandBuffer</text>
             <text class="d2" x="1280" y="174" text-anchor="middle">每池两个槽位</text>
-            <text class="qty" x="1280" y="222" text-anchor="middle">16</text>
+            <text class="qty" x="1280" y="222" text-anchor="middle">24</text>
           </g>
           <line class="ln" x1="1384" y1="175" x2="1404" y2="175" marker-end="url(#a)"/>
           <g>
@@ -183,7 +183,7 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
           <!-- 提交顺序 -->
           <text class="t2" x="40" y="316">提交顺序：工作列表按创建顺序 → 主列表最后</text>
           <rect class="bx lst" x="40" y="334" width="1180" height="52" rx="8"/>
-          <text class="ct" x="630" y="366" text-anchor="middle">工作列表 0 … N-1（本帧全部场景绘制，一块一条）</text>
+          <text class="ct" x="630" y="366" text-anchor="middle">工作列表 0 … N-1（本帧全部场景绘制，一任务一条）</text>
           <line class="ln" x1="1224" y1="360" x2="1252" y2="360" marker-end="url(#a)"/>
           <rect class="bx gpu" x="1256" y="334" width="300" height="52" rx="8"/>
           <text class="ct" x="1406" y="366" text-anchor="middle">主列表：UI / 呈现屏障（最后）</text>
@@ -191,22 +191,22 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
           <!-- 三条规则 -->
           <text class="t2" x="40" y="450">三条规则</text>
           <rect class="bx grp" x="40" y="468" width="480" height="150" rx="10"/>
-          <text class="t2" x="62" y="498">一组 → 一条列表</text>
-          <text class="d" x="62" y="524">一组绘制录进一条 VulkanCommandList。</text>
-          <text class="d" x="62" y="546">组不是 VK 对象，只是分线程的标签。</text>
-          <text class="d2" x="62" y="576">8 组 → 8 条</text>
+          <text class="t2" x="62" y="498">一任务 → 一条列表</text>
+          <text class="d" x="62" y="524">一个任务录进一条 VulkanCommandList。</text>
+          <text class="d" x="62" y="546">任务 = 整段 Pass 或一块区间，不是 VK 对象。</text>
+          <text class="d2" x="62" y="576">12 任务 → 12 条</text>
 
           <rect class="bx lst" x="540" y="468" width="480" height="150" rx="10"/>
           <text class="t2" x="562" y="498">一条列表 → 一个池</text>
           <text class="d" x="562" y="524">VulkanCommandList 自带一个 VkCommandPool。</text>
           <text class="d" x="562" y="546">一个池只归一个线程用，这是并行的前提。</text>
-          <text class="d2" x="562" y="576">8 条列表 → 8 个池</text>
+          <text class="d2" x="562" y="576">12 条列表 → 12 个池</text>
 
           <rect class="bx" x="1040" y="468" width="520" height="150" rx="10"/>
           <text class="t2" x="1062" y="498">一个池 → 两个缓冲</text>
           <text class="d" x="1062" y="524">VkCommandBuffer 从池里分配，两个轮换。</text>
           <text class="d" x="1062" y="546">命令真正写进缓冲里，不是写进池里。</text>
-          <text class="d2" x="1062" y="576">8 个池 → 16 个缓冲；每帧只交其中 8 个</text>
+          <text class="d2" x="1062" y="576">12 个池 → 24 个缓冲；每帧只交其中 12 个</text>
 
           <text class="d" x="40" y="700">持有链：VkDevice → N × VulkanCommandList → N × VkCommandPool → 2N × VkCommandBuffer</text>
         </svg>
@@ -302,7 +302,7 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
           <!-- CPU 槽 0 -->
           <text class="l" x="40" y="212">CPU · 槽 0</text>
           <rect x="180" y="186" width="420" height="52" rx="8" fill="#171327" stroke="#a98bff"/>
-          <text class="ct" x="390" y="218" text-anchor="middle">录帧 N（8~10 个缓冲）</text>
+          <text class="ct" x="390" y="218" text-anchor="middle">录帧 N（十几条列表，一任务一条）</text>
           <rect x="1060" y="186" width="460" height="52" rx="8" fill="#171327" stroke="#a98bff"/>
           <text class="ct" x="1290" y="218" text-anchor="middle">录帧 N+2（等 fence(N) 后重录）</text>
 
@@ -335,7 +335,7 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
           <text class="d" x="844" y="660">命令缓冲按「帧在飞」分：每条列表 2 个。</text>
           <text class="d" x="844" y="684">render-done 信号量按「交换链图数」分：通常 3 个。</text>
           <text class="d" x="844" y="708">两个数字不同来源，不要混。</text>
-          <text class="d2" x="844" y="740">提交时只交本帧槽位的那 8~10 个缓冲，一次 vkQueueSubmit。</text>
+          <text class="d2" x="844" y="740">提交时只交本帧槽位的那一批缓冲（每条列表一个），一次 vkQueueSubmit。</text>
         </svg>
       </section>
 
@@ -343,7 +343,7 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
       <section class="screen" id="s4">
         <svg viewBox="0 0 1600 820" preserveAspectRatio="xMidYMid meet">
           <text class="h" x="40" y="40">100 个对象，怎么分到 N 个线程</text>
-          <text class="d" x="40" y="64">切块只为分线程；每块一条工作列表，列表自带池，池里两个缓冲。</text>
+          <text class="d" x="40" y="64">一帧 = 一份任务列表，顺序即执行顺序；串行逐个内联，并行每个任务一条工作列表交池子。</text>
 
           <!-- 顶部：切 -->
           <rect class="bx cpu" x="40" y="90" width="260" height="96" rx="10"/>
@@ -352,85 +352,94 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
           <line class="ln" x1="304" y1="138" x2="336" y2="138" marker-end="url(#a)"/>
           <rect class="bx cpu" x="340" y="90" width="240" height="96" rx="10"/>
           <text class="t2" x="460" y="120" text-anchor="middle">剔除后 88</text>
-          <text class="d2" x="460" y="142" text-anchor="middle">视锥外砍掉</text>
+          <text class="d2" x="460" y="142" text-anchor="middle">透明排序也在这一步</text>
           <line class="ln" x1="584" y1="138" x2="616" y2="138" marker-end="url(#a)"/>
           <rect class="bx grp" x="620" y="90" width="300" height="96" rx="10"/>
-          <text class="t2" x="770" y="120" text-anchor="middle">分 8 组（mtThreads×2）</text>
-          <text class="d2" x="770" y="142" text-anchor="middle">每组 ≈11 个；块不是 VK 对象</text>
+          <text class="t2" x="770" y="120" text-anchor="middle">不透明分 8 块（2×线程数）</text>
+          <text class="d2" x="770" y="142" text-anchor="middle">块 = 纯区间，不是 VK 对象</text>
 
-          <!-- 8 个块 -->
+          <!-- 一帧的任务列表 -->
+          <text class="t2" x="40" y="226">一帧的任务列表（顺序 = 执行顺序）</text>
           <g>
-            <rect class="bx grp" x="40" y="220" width="360" height="74" rx="9"/>
-            <text class="t2" x="220" y="246" text-anchor="middle">块 0　≈11 个</text>
-            <text class="d2" x="220" y="268" text-anchor="middle">含阴影 + 清屏 + 地面 → 列表 0</text>
-            <rect class="bx lst" x="416" y="220" width="360" height="74" rx="9"/>
-            <text class="t2" x="596" y="246" text-anchor="middle">块 1</text>
-            <text class="d2" x="596" y="268" text-anchor="middle">→ 列表 1</text>
-            <rect class="bx lst" x="792" y="220" width="360" height="74" rx="9"/>
-            <text class="t2" x="972" y="246" text-anchor="middle">块 2</text>
-            <text class="d2" x="972" y="268" text-anchor="middle">→ 列表 2</text>
-            <rect class="bx lst" x="1168" y="220" width="392" height="74" rx="9"/>
-            <text class="t2" x="1364" y="246" text-anchor="middle">块 3</text>
-            <text class="d2" x="1364" y="268" text-anchor="middle">→ 列表 3</text>
-          </g>
-          <g>
-            <rect class="bx lst" x="40" y="306" width="360" height="74" rx="9"/>
-            <text class="t2" x="220" y="332" text-anchor="middle">块 4</text>
-            <text class="d2" x="220" y="354" text-anchor="middle">→ 列表 4</text>
-            <rect class="bx lst" x="416" y="306" width="360" height="74" rx="9"/>
-            <text class="t2" x="596" y="332" text-anchor="middle">块 5</text>
-            <text class="d2" x="596" y="354" text-anchor="middle">→ 列表 5</text>
-            <rect class="bx lst" x="792" y="306" width="360" height="74" rx="9"/>
-            <text class="t2" x="972" y="332" text-anchor="middle">块 6</text>
-            <text class="d2" x="972" y="354" text-anchor="middle">→ 列表 6</text>
-            <rect class="bx lst" x="1168" y="306" width="392" height="74" rx="9"/>
-            <text class="t2" x="1364" y="332" text-anchor="middle">块 7</text>
-            <text class="d2" x="1364" y="354" text-anchor="middle">→ 列表 7</text>
+            <rect class="bx grp" x="40" y="240" width="130" height="70" rx="9"/>
+            <text class="t2" x="105" y="270" text-anchor="middle">阴影</text>
+            <text class="d2" x="105" y="292" text-anchor="middle">独立深度 Pass</text>
+            <rect class="bx grp" x="180" y="240" width="160" height="70" rx="9"/>
+            <text class="t2" x="260" y="270" text-anchor="middle">清屏+地面</text>
+            <text class="d2" x="260" y="292" text-anchor="middle">帧内唯一 clear</text>
+            <rect class="bx lst" x="350" y="240" width="96" height="70" rx="9"/>
+            <text class="t2" x="398" y="270" text-anchor="middle">块 0</text>
+            <text class="d2" x="398" y="292" text-anchor="middle">≈11 个</text>
+            <rect class="bx lst" x="456" y="240" width="96" height="70" rx="9"/>
+            <text class="t2" x="504" y="270" text-anchor="middle">块 1</text>
+            <text class="d2" x="504" y="292" text-anchor="middle">≈11 个</text>
+            <rect class="bx lst" x="562" y="240" width="96" height="70" rx="9"/>
+            <text class="t2" x="610" y="270" text-anchor="middle">块 2</text>
+            <text class="d2" x="610" y="292" text-anchor="middle">≈11 个</text>
+            <rect class="bx lst" x="668" y="240" width="96" height="70" rx="9"/>
+            <text class="t2" x="716" y="270" text-anchor="middle">块 3</text>
+            <text class="d2" x="716" y="292" text-anchor="middle">≈11 个</text>
+            <rect class="bx lst" x="774" y="240" width="96" height="70" rx="9"/>
+            <text class="t2" x="822" y="270" text-anchor="middle">块 4</text>
+            <text class="d2" x="822" y="292" text-anchor="middle">≈11 个</text>
+            <rect class="bx lst" x="880" y="240" width="96" height="70" rx="9"/>
+            <text class="t2" x="928" y="270" text-anchor="middle">块 5</text>
+            <text class="d2" x="928" y="292" text-anchor="middle">≈11 个</text>
+            <rect class="bx lst" x="986" y="240" width="96" height="70" rx="9"/>
+            <text class="t2" x="1034" y="270" text-anchor="middle">块 6</text>
+            <text class="d2" x="1034" y="292" text-anchor="middle">≈11 个</text>
+            <rect class="bx lst" x="1092" y="240" width="96" height="70" rx="9"/>
+            <text class="t2" x="1140" y="270" text-anchor="middle">块 7</text>
+            <text class="d2" x="1140" y="292" text-anchor="middle">≈11 个</text>
+            <rect class="bx grp" x="1198" y="240" width="130" height="70" rx="9"/>
+            <text class="t2" x="1263" y="270" text-anchor="middle">天空</text>
+            <text class="d2" x="1263" y="292" text-anchor="middle">普通任务</text>
+            <rect class="bx grp" x="1338" y="240" width="170" height="70" rx="9"/>
+            <text class="t2" x="1423" y="270" text-anchor="middle">选中叠加</text>
+            <text class="d2" x="1423" y="292" text-anchor="middle">最后 = 全局最后</text>
           </g>
 
           <!-- 分给录制者 -->
-          <line class="ln" x1="220" y1="386" x2="220" y2="416" marker-end="url(#a)"/>
-          <text class="l" x="232" y="406">块 0 主线程亲录</text>
-          <line class="ln" x1="972" y1="386" x2="972" y2="416" marker-end="url(#a)"/>
-          <text class="l" x="984" y="406">块 1..7 提交进队列，worker 谁空谁领</text>
+          <line class="ln" x1="800" y1="316" x2="800" y2="346" marker-end="url(#a)"/>
+          <text class="l" x="812" y="336">12 个任务一次性提交进队列，谁空谁领</text>
 
-          <rect class="bx sys" x="40" y="420" width="360" height="90" rx="10"/>
-          <text class="t2" x="220" y="450" text-anchor="middle">主线程</text>
-          <text class="d2" x="220" y="472" text-anchor="middle">录列表 0（块 0，含阴影）与主列表</text>
-          <text class="d2" x="220" y="492" text-anchor="middle">提交后录主列表（选中叠加）</text>
+          <rect class="bx sys" x="40" y="350" width="420" height="110" rx="10"/>
+          <text class="t2" x="250" y="380" text-anchor="middle">主线程：只当提交者</text>
+          <text class="d2" x="250" y="404" text-anchor="middle">12 个任务全部交池子，然后 waitAll 一次</text>
+          <text class="d2" x="250" y="426" text-anchor="middle">不再亲录某一块；拾取 / UI 录主列表（最后提交）</text>
+          <text class="d2" x="250" y="448" text-anchor="middle">池内 N 个线程就是 N 路并行录制</text>
 
-          <rect class="bx" x="416" y="420" width="1144" height="90" rx="10"/>
-          <text class="t2" x="988" y="450" text-anchor="middle">线程池：3 个 worker（mtThreads − 1）</text>
-          <text class="d2" x="988" y="472" text-anchor="middle">块 1..7 一次性提交，先做完的 worker 领下一块 → 负载自动均衡</text>
-          <text class="d2" x="988" y="492" text-anchor="middle">每个 worker 只碰自己领到的列表；池、缓冲、uniform 环都是私有 → 并发零锁</text>
+          <rect class="bx" x="480" y="350" width="1080" height="110" rx="10"/>
+          <text class="t2" x="1020" y="380" text-anchor="middle">线程池：4 个 worker（mtThreads）</text>
+          <text class="d2" x="1020" y="404" text-anchor="middle">先做完的 worker 领下一个任务 → 负载自动均衡</text>
+          <text class="d2" x="1020" y="426" text-anchor="middle">每个任务独占一条工作列表；池、缓冲、uniform 环都是私有 → 并发零锁</text>
+          <text class="d2" x="1020" y="448" text-anchor="middle">线程池归 RenderSystem，是所有 pass 公用的帧级服务，经 record() 参数借用</text>
 
           <!-- 提交条 -->
-          <line class="ln" x1="800" y1="514" x2="800" y2="546" marker-end="url(#a)"/>
-          <text class="l" x="812" y="536">一帧结束：各列表取本帧槽位的缓冲，按创建顺序排好</text>
+          <line class="ln" x1="800" y1="466" x2="800" y2="496" marker-end="url(#a)"/>
+          <text class="l" x="812" y="486">一帧结束：各列表取本帧槽位的缓冲，按任务顺序排好</text>
 
-          <rect class="bx grp" x="40" y="552" width="150" height="56" rx="8"/><text class="ct" x="115" y="586" text-anchor="middle">列表 0 · 块0</text>
-          <rect class="bx lst" x="200" y="552" width="150" height="56" rx="8"/><text class="ct" x="275" y="586" text-anchor="middle">列表 1 · 块1</text>
-          <rect class="bx lst" x="360" y="552" width="150" height="56" rx="8"/><text class="ct" x="435" y="586" text-anchor="middle">列表 2 · 块2</text>
-          <rect class="bx lst" x="520" y="552" width="150" height="56" rx="8"/><text class="ct" x="595" y="586" text-anchor="middle">列表 3 · 块3</text>
-          <rect class="bx lst" x="680" y="552" width="150" height="56" rx="8"/><text class="ct" x="755" y="586" text-anchor="middle">列表 4 · 块4</text>
-          <rect class="bx lst" x="840" y="552" width="150" height="56" rx="8"/><text class="ct" x="915" y="586" text-anchor="middle">列表 5 · 块5</text>
-          <rect class="bx lst" x="1000" y="552" width="150" height="56" rx="8"/><text class="ct" x="1075" y="586" text-anchor="middle">列表 6 · 块6</text>
-          <rect class="bx lst" x="1160" y="552" width="150" height="56" rx="8"/><text class="ct" x="1235" y="586" text-anchor="middle">列表 7 · 块7</text>
-          <line class="ln" x1="1316" y1="580" x2="1348" y2="580" marker-end="url(#a)"/>
-          <rect class="bx gpu" x="1352" y="552" width="208" height="56" rx="8"/><text class="ct" x="1456" y="586" text-anchor="middle">一次 vkQueueSubmit</text>
+          <rect class="bx grp" x="40" y="502" width="420" height="56" rx="8"/>
+          <text class="ct" x="250" y="536" text-anchor="middle">12 条工作列表（任务 0 … 11，一任务一条）</text>
+          <line class="ln" x1="464" y1="530" x2="492" y2="530" marker-end="url(#a)"/>
+          <rect class="bx gpu" x="496" y="502" width="300" height="56" rx="8"/>
+          <text class="ct" x="646" y="536" text-anchor="middle">一次 vkQueueSubmit</text>
+          <line class="ln" x1="800" y1="530" x2="828" y2="530" marker-end="url(#a)"/>
+          <rect class="bx" x="832" y="502" width="720" height="56" rx="8"/>
+          <text class="ct" x="1192" y="536" text-anchor="middle">GPU 按提交顺序执行 → 与串行逐个录完全一致</text>
 
           <!-- 底部说明 -->
           <rect class="bx" x="40" y="648" width="760" height="132" rx="10"/>
           <text class="t2" x="64" y="678">数量关系</text>
-          <text class="d" x="64" y="704">8 组 → 8 条工作列表 → 8 个池 → 16 个缓冲</text>
-          <text class="d" x="64" y="728">每帧只提交本帧槽位的 8 个；另外 8 个属于上一帧/下一帧。</text>
-          <text class="d2" x="64" y="756">块 0 由主线程亲录，避免主线程在 waitAll 期间空等。</text>
+          <text class="d" x="64" y="704">12 任务 → 12 条工作列表 → 12 个池 → 24 个缓冲</text>
+          <text class="d" x="64" y="728">每帧只提交本帧槽位的 12 个；另外 12 个属于上一帧/下一帧。</text>
+          <text class="d2" x="64" y="756">串行走同一份任务列表，逐个内联录主命令列表（GL、关 MT、多视口 tile）。</text>
 
           <rect class="bx" x="840" y="648" width="720" height="132" rx="10"/>
-          <text class="t2" x="864" y="678">为什么不是「几个线程就几条列表」</text>
-          <text class="d" x="864" y="704">块数 = 线程数×2：任务多一点，快的线程能多领，负载更均衡。</text>
-          <text class="d" x="864" y="728">若线程拿到不相邻的块，合并列表会打乱提交顺序（透明会乱）。</text>
-          <text class="d2" x="864" y="756">所以一条列表只承载一块；顺序 = 列表创建顺序。</text>
+          <text class="t2" x="864" y="678">为什么全是任务</text>
+          <text class="d" x="864" y="704">阴影 / 清屏地面 / 天空 / 叠加不再搭在块上；块是纯区间，无特殊标志。</text>
+          <text class="d" x="864" y="728">透明排序在剔除阶段已算好：列表顺序即绘制顺序，一次 waitAll 够。</text>
+          <text class="d2" x="864" y="756">块数 = 线程数×2：任务多一点，快的线程能多领，负载更均衡。</text>
         </svg>
       </section>
 

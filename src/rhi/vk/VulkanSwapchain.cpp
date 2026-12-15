@@ -357,25 +357,30 @@ VkResult VulkanSwapchain::present(VkQueue queue, uint32_t imageIndex, VkSemaphor
 }
 
 void VulkanSwapchain::recordBeginPassBarriers(VkCommandBuffer cb, uint32_t imageIndex,
-                                          bool clearColor, bool clearDepth) {
+                                          bool clearColor, bool clearDepth, bool swapchainAcquire) {
     if (imageIndex >= _layouts.size()) return;
-    VkImageLayout colorOld = _layouts[imageIndex];
     (void)clearColor;   // 布局切换只看当前布局；clear 由 loadOp 决定
-    // 首帧（UNDEFINED）或上一帧呈现后（PRESENT_SRC）都要转到附件布局
-    if (colorOld != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
-        VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-        bar.srcAccessMask = 0;
-        bar.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        bar.oldLayout = colorOld;
-        bar.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        bar.image = _images[imageIndex];
-        bar.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
-                             0, nullptr, 0, nullptr, 1, &bar);
-        _layouts[imageIndex] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    // PRESENT→COLOR 获取转换只由本帧任务顺序上第一个 swapchain pass 记录
+    //（RenderPassDesc::firstSwapchainUse）。多线程录制下各任务并发录制，
+    // 不能用共享布局状态判断"谁是第一个"——并发读会录出多条重复转换。
+    if (swapchainAcquire) {
+        const VkImageLayout colorOld = _layouts[imageIndex];
+        // 首帧（UNDEFINED）或上一帧呈现后（PRESENT_SRC）都要转到附件布局
+        if (colorOld != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+            VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            bar.srcAccessMask = 0;
+            bar.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            bar.oldLayout = colorOld;
+            bar.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            bar.image = _images[imageIndex];
+            bar.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+                                 0, nullptr, 0, nullptr, 1, &bar);
+            _layouts[imageIndex] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        }
     }
     if (_depthLayout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL || clearDepth) {
         VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};

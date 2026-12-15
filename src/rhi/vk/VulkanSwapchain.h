@@ -58,8 +58,10 @@ public:
     }
 
     // ---- Pass 边界布局转换（dynamic rendering 无自动转换）----
+    // swapchainAcquire：本帧第一个 swapchain pass 才为 true（PRESENT→COLOR 获取转换）；
+    // 其余 pass 不碰颜色布局状态（多线程并发录制下共享状态不可作判断依据）。
     void recordBeginPassBarriers(VkCommandBuffer cb, uint32_t imageIndex,
-                                 bool clearColor, bool clearDepth);
+                                 bool clearColor, bool clearDepth, bool swapchainAcquire);
     void recordPresentBarrier(VkCommandBuffer cb, uint32_t imageIndex);
 
     // ---- 重建标志 ----

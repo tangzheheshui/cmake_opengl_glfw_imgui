@@ -76,7 +76,7 @@ void ShadowPass::ensureResources(rhi::IRHIDevice* device) {
 
 // ---- 录制阴影深度图 ----
 void ShadowPass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
-                        Scene* scene, RenderSettings* settings) {
+                        Scene* scene, RenderSettings* settings, ThreadPool* /*pool*/) {
     if (!settings->drawShadowPass || !cmd || !scene) return;
     ensureResources(device);
     if (!m_shadowRT.valid() || !m_shadowPipeline.valid()) return;

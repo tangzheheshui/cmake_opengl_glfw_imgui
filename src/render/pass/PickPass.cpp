@@ -81,7 +81,7 @@ void PickPass::ensureResources(rhi::IRHIDevice* device) {
 
 // ---- 每帧：渲染 ID 图 → 回读解码 ----
 void PickPass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
-                      Scene* scene, RenderSettings* settings) {
+                      Scene* scene, RenderSettings* settings, ThreadPool* /*pool*/) {
     const bool selfTest = settings->pickTest;
     static int  selfTestFrame = 0;
     if (!device || !cmd) return;

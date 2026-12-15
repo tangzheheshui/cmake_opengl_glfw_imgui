@@ -76,7 +76,7 @@ public:
     // ---- RHI（引擎层，与 UI 解耦）----
     RenderSettings& settings() { return m_settings; }            // 渲染设置（UI 层可读写）
     rhi::IRHIDevice* rhiDevice() { return m_rhiDevice; }         // 只读借用（可能为空）
-    ThreadPool* threadPool();   // 多线程录制的线程池：RenderSystem 持有，pass 借用（mtThreads>1 懒建）
+    ThreadPool* threadPool();   // 帧级录制线程池：RenderSystem 唯一持有，pass 经 record() 参数借用（mtThreads>1 懒建）
     // V3-19：阴影贴图 + 光空间矩阵（MeshPass 主场景着色器采样用）
     rhi::TextureHandle shadowTexture() const { return m_shadowPass.shadowTexture(); }
     // E4：LOD 距离判定用——当前场景相机位置（无场景时退回全局相机）
@@ -121,7 +121,7 @@ private:
     RenderSettings m_settings;
     rhi::IRHIDevice* m_rhiDevice = nullptr;   // 借用或自持（见 InitDesc 两种模式）
     std::unique_ptr<rhi::IRHIDevice> m_ownedDevice;   // 模式 2：引擎自建并销毁
-    std::unique_ptr<ThreadPool> m_threadPool;         // 多线程录制线程池（按 mtThreads 懒建/扩）
+    std::unique_ptr<ThreadPool> m_threadPool;         // 帧级录制线程池（mtThreads 个工作线程，懒建/扩；唯一持有点）
     // 窗口→帧缓冲坐标换算（拾取；InitDesc 提供逻辑尺寸）
     uint32_t m_frameW = 0, m_frameH = 0;
     uint32_t m_windowW = 0, m_windowH = 0;

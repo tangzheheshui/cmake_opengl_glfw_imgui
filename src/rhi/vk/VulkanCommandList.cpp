@@ -239,7 +239,7 @@ void VulkanCommandList::beginRenderPass(const RenderPassDesc& desc) {
     // 多线程拆批用多个独立 primary 列表（各自独立 dynamic rendering），不 execute secondary
     ri.flags = 0;
 
-    _device->recordBeginPassBarriers(commandBuffer(), desc.clearColor, desc.clearDepth);
+    _device->recordBeginPassBarriers(commandBuffer(), desc);
     if (msaa) _device->recordMsaaBeginBarriers(commandBuffer());
     _device->beginRenderingFn()(commandBuffer(), &ri);
     _inRenderPass = true;

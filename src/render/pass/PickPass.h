@@ -20,8 +20,9 @@ public:
     void requestPick(double x, double y, bool isHover = false);
     // 悬停光标位置（节流判断用，onMouseMove 转发）
     void setHover(double x, double y) { m_hoverLastX = x; m_hoverLastY = y; }
-    // 每帧：第 N 帧渲染 ID 图、第 N+1 帧回读解码对象 ID
-    void record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, Scene* scene, RenderSettings* settings) override;
+    // 每帧：第 N 帧渲染 ID 图、第 N+1 帧回读解码对象 ID（拾取自身 RT 独立，不拆批，忽略 pool）
+    void record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, Scene* scene,
+                RenderSettings* settings, ThreadPool* pool = nullptr) override;
     // 释放拾取 RT（shutdown 时调用，设备销毁前）
     void shutdown(rhi::IRHIDevice* device);
 

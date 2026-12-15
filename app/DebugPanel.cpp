@@ -46,7 +46,7 @@ void DebugPanel::draw(RenderSettings& settings, const rhi::IRHIDevice* device) {
             int mt = settings.mtThreads;
             ImGui::SliderInt("多线程录制线程", &mt, 0, 8);
             settings.mtThreads = mt;
-            ImGui::TextDisabled("多线程需不透明对象 >64 且 Vulkan 后端");
+            ImGui::TextDisabled("池内工作线程数，0/1=串行；需 Vulkan 且对象 >64，主线程只提交+等待");
         }
         ImGui::EndMenu();
     }

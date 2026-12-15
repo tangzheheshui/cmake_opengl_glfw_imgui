@@ -78,7 +78,7 @@ DYLD_LIBRARY_PATH=/opt/homebrew/lib ./build/app/Debug/my_app --backend=vulkan
 | `--clip=N` | 剖切平面 |
 | `--debug-log` | stdout 无缓冲 + 崩溃 backtrace |
 | `--stress=N` | N 只鸭子压测（纯 draw call 压力） |
-| `--mt=N` / `--mt-stats` | 多线程录制线程数 / 分段计时（性能数据需关验证层） |
+| `--mt=N` / `--mt-stats` | 多线程录制工作线程数（N 个池线程，主线程只提交+等待）/ 分段计时（性能数据需关验证层） |
 | `--frame-stats` | 每 60 帧输出 cull+sort / record 耗时 |
 | `--anim-demo` / `--anim` / `--anim-static` | 骨骼动画：加载 / 播放 / 静态 bind pose |
 | `--pick-test` | 第 40 帧自动拾取一次（自检） |
@@ -159,7 +159,12 @@ GL 的 sRGB 编码、视口换算、深度语义（纯深度 Pass 走 Reversed-Z
 Pass 边界处理；业务层只调 RHI 接口。
 
 **多线程录制只对 Vulkan 成立**：GL 单上下文同一时刻只能一个线程持有，GL 路径固定串行
-（`drawSceneTile` 的门禁要求 `backend == Vulkan`）；同一份业务代码，GL 只是不拆批，画面一致。
+（`drawSceneTile` 的门禁要求 `backend == Vulkan` 且对象 >64）；同一份业务代码，GL 只是不拆批，画面一致。
+录制走**任务模型**：一帧场景 = 一份平坦任务列表（①阴影 ②清屏+地面 ③不透明块×k ④天空
+⑤透明块×m ⑥选中叠加），顺序即执行顺序；所有绘制同等对待，无特殊标志。串行 = 同一份列表
+逐个内联；并行 = 全部任务交线程池（每任务一条 work 命令列表，VK 一次 submit 内按提交顺序执行），
+主线程只 submit + waitAll 一次。线程池是帧级服务：**RenderSystem 唯一持有**（mtThreads 个
+工作线程，不再 n-1），各 pass 经 `Pass::record` 的 `pool` 参数借用，不存储、不归属单个 pass。
 
 ### RHI 使用模式
 

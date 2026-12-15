@@ -47,13 +47,16 @@ FrameStats g_stats;
 
 // ---- 主入口：录制一帧主场景 ----
 void ScenePass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
-                       Scene* scene, RenderSettings* settings) {
+                       Scene* scene, RenderSettings* settings, ThreadPool* pool) {
     if (!cmd || !device || !scene || !settings) return;
 
-    // 首个场景 pass：清颜色+深度；后续 pass：load 保留
+    // 首个场景 pass：清颜色+深度；后续 pass：load 保留。
+    // firstSwapchainUse：清屏+地面任务是本帧任务顺序上第一个 swapchain pass，
+    // PRESENT→COLOR 获取转换由它独占记录（多线程并发录制下不能靠共享状态抢）。
     rhi::RenderPassDesc rpClear;
     rpClear.clearColor = true;
     rpClear.clearDepth = true;
+    rpClear.firstSwapchainUse = true;
     rpClear.clearColorValue[0] = color::srgbToLinear(0.2f);
     rpClear.clearColorValue[1] = color::srgbToLinear(0.3f);
     rpClear.clearColorValue[2] = color::srgbToLinear(0.3f);
@@ -68,7 +71,7 @@ void ScenePass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
 
     if (!emptyScene) {
         if (auto cam = scene->GetActiveCamera()) {
-            drawSceneViews(cmd, device, scene, settings, cam, rpClear, rpLoad);
+            drawSceneViews(cmd, device, scene, settings, cam, rpClear, rpLoad, pool);
         }
     }
 }
@@ -76,13 +79,14 @@ void ScenePass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
 // ---- 多视口：settings.viewportCount 2 左右 / 4 四分，逐 tile 重绘 ----
 void ScenePass::drawSceneViews(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, Scene* scene,
                                RenderSettings* settings, const std::shared_ptr<Camera>& cam,
-                               const rhi::RenderPassDesc& rpClear, const rhi::RenderPassDesc& rpLoad) {
+                               const rhi::RenderPassDesc& rpClear, const rhi::RenderPassDesc& rpLoad,
+                               ThreadPool* pool) {
     const uint32_t multiView = settings->viewportCount;
     const auto fb = device->framebufferSize();
     const int fw = static_cast<int>(fb.width), fh = static_cast<int>(fb.height);
 
     if (multiView <= 1 || fw <= 0 || fh <= 0) {
-        drawSceneTile(cmd, device, scene, settings, cam, cam->GetVPMatrix(), rpClear, rpLoad, /*allowMt=*/true);
+        drawSceneTile(cmd, device, scene, settings, cam, cam->GetVPMatrix(), rpClear, rpLoad, pool);
         return;
     }
 
@@ -104,18 +108,22 @@ void ScenePass::drawSceneViews(rhi::IRHICommandList* cmd, rhi::IRHIDevice* devic
             cmd->setViewport(static_cast<float>(tx), static_cast<float>(ty + th),
                              static_cast<float>(tw), -static_cast<float>(th));
             cmd->setScissor(tx, ty, tw, th);
-            drawSceneTile(cmd, device, scene, settings, tileCam, tileVP, rpClear, rpLoad, /*allowMt=*/false);
+            drawSceneTile(cmd, device, scene, settings, tileCam, tileVP, rpClear, rpLoad, /*pool=*/nullptr);
         }
     }
     cmd->setViewport(0, static_cast<float>(fh), static_cast<float>(fw), -static_cast<float>(fh));
     cmd->setScissor(0, 0, fw, fh);
 }
 
-// ---- 单个 tile 的场景内容：剔除+排序 → 分透明/不透明 → 单线程或多线程拆批 ----
+// ---- 单个 tile：剔除+排序 → 建任务 → 分发（串行内联 / 线程池并行）----
+// 任务列表（顺序 = 执行顺序；VK 同一次 submit 内命令缓冲按提交顺序执行）：
+//   ①阴影深度 ②清屏+地面 ③不透明块×k ④天空 ⑤透明块×m ⑥选中叠加
+// 所有绘制同等对待：阴影/地面/天空/叠加都是普通任务，块是纯区间，无特殊标志；
+// 串行与并行走同一份列表——串行逐个内联录主命令列表，并行全部交池子。
 void ScenePass::drawSceneTile(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, Scene* scene,
                               RenderSettings* settings, const std::shared_ptr<Camera>& tileCam,
                               const Matrix& tileVP, const rhi::RenderPassDesc& rpClear,
-                              const rhi::RenderPassDesc& rpLoad, bool allowMt) {
+                              const rhi::RenderPassDesc& rpLoad, ThreadPool* pool) {
     g_stats.on = settings->frameStats;
     const auto tCull0 = std::chrono::high_resolution_clock::now();
 
@@ -132,158 +140,116 @@ void ScenePass::drawSceneTile(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device
             opaque.push_back(obj);
     }
 
-    const int mtThreads = settings->mtThreads;
-    // M1：门禁按总对象数——X-ray 模式全场景透明也要能拆批。
-    // m_threadPool 必须非空：线程池没注入时走串行分支，不能进 MT 路径（否则整帧不画）
-    if (mtThreads > 1 && m_threadPool && allowMt
+    // M1：门禁按总对象数——X-ray 模式全场景透明也要能拆批。pool 非空即 mtThreads>1。
+    const bool mt = pool
         && device->backend() == rhi::Backend::Vulkan
-        && opaque.size() + transparent.size() > 64) {
-        drawSceneMultiThreaded(cmd, device, scene, settings, tileCam, tileVP, opaque, transparent, drawList, rpClear, rpLoad);
+        && opaque.size() + transparent.size() > 64;
+    const int workers = mt ? settings->mtThreads : 1;   // 并行 = 池的全部工作线程（主线程只提交+等待）
+
+    const bool mtStats = settings->mtStats;
+    std::vector<SceneTask> tasks;
+    std::vector<double>    chunkMs;   // 逐任务耗时（池线程各写各的槽；mtStats 才计时）
+
+    // 计时包装：mtStats 开启时把任务耗时写进 slot 槽
+    auto timed = [mtStats, &chunkMs](int slot, SceneTask t) -> SceneTask {
+        if (!mtStats) return t;
+        return [t, slot, &chunkMs](rhi::IRHICommandList* list) {
+            const auto b = std::chrono::high_resolution_clock::now();
+            t(list);
+            chunkMs[slot] = std::chrono::duration<double, std::milli>(
+                std::chrono::high_resolution_clock::now() - b).count();
+        };
+    };
+
+    int slot = 0;
+    // ① 阴影深度（drawShadowPass 关闭时内部空转）
+    tasks.push_back(timed(slot++, [this, device, scene, settings](rhi::IRHICommandList* list) {
+        m_shadowPass->record(list, device, scene, settings);
+    }));
+    // ② 清屏 + 地面：帧内唯一一次 clear 随地面任务走（地面被关时仅清屏）
+    tasks.push_back(timed(slot++, [this, device, tileVP, rpClear, settings](rhi::IRHICommandList* list) {
+        list->beginRenderPass(rpClear);
+        drawGround(list, device, tileVP, *settings);
+        list->endRenderPass();
+    }));
+
+    // ③⑤ 列表切块：并行按 2×线程数切（细粒度 → 池子动态领取，负载均衡），串行整段一块
+    auto emitChunks = [&](const std::vector<std::shared_ptr<BaseDraw>>& objs, bool split) {
+        const int n = static_cast<int>(objs.size());
+        if (n == 0) return;
+        const int chunks = split ? std::min(workers * 2, n) : 1;
+        const size_t per = (static_cast<size_t>(n) + chunks - 1) / chunks;
+        for (int c = 0; c < chunks; ++c) {
+            const size_t s = static_cast<size_t>(c) * per;
+            const size_t e = std::min(s + per, static_cast<size_t>(n));
+            if (s >= e) continue;
+            tasks.push_back(timed(slot++, [this, &objs, s, e, tileVP, rpLoad](rhi::IRHICommandList* list) {
+                list->beginRenderPass(rpLoad);
+                for (size_t i = s; i < e; ++i) objs[i]->draw(list, tileVP);
+                list->endRenderPass();
+            }));
+        }
+    };
+    emitChunks(opaque, mt);
+
+    // ④ 天空盒（普通任务；排序契约：不透明之后、透明之前）
+    if (settings->drawSkyPass) {
+        if (auto sky = scene->GetSkyBox()) {
+            tasks.push_back(timed(slot++, [sky, tileCam, rpLoad](rhi::IRHICommandList* list) {
+                list->beginRenderPass(rpLoad);
+                sky->drawSky(list, tileCam->GetViewMatrix(), tileCam->GetProjectMatrix());
+                list->endRenderPass();
+            }));
+        }
+    }
+
+    // ⑤ 透明块：量大才拆（小量整段一块）；排序在剔除阶段已完成，列表顺序即绘制顺序
+    emitChunks(transparent, mt && transparent.size() > 64);
+
+    // ⑥ 选中叠加：最后一个任务 = 全局最后执行（不再依赖主命令列表兜底）
+    tasks.push_back(timed(slot++, [this, scene, settings, tileVP, rpLoad, &drawList](rhi::IRHICommandList* list) {
+        list->beginRenderPass(rpLoad);
+        drawSelectionOverlay(list, scene, settings, tileVP, drawList);
+        list->endRenderPass();
+    }));
+
+    chunkMs.assign(tasks.size(), 0.0);
+    const auto tRec0 = std::chrono::high_resolution_clock::now();
+
+    // 分发：串行 = 主命令列表逐个内联（GL / 关 MT / 多视口 tile）；并行 = 全部交池子，一次等待。
+    // 没有"主线程亲录块 0"、没有两个波次：透明排序已算好，列表顺序即绘制顺序。
+    if (mt) {
+        device->ensureWorkCommandLists(static_cast<int>(tasks.size()));
+        for (size_t i = 0; i < tasks.size(); ++i)
+            pool->submit([run = tasks[i], list = device->workCommandList(static_cast<int>(i))] {
+                run(list);
+            });
+        pool->waitAll();
     } else {
-        m_shadowPass->record(cmd, device, scene, settings);
-        cmd->beginRenderPass(rpClear);
-        cmd->pushDebugLabel("RhiScene");
-        drawGround(cmd, device, tileVP, *settings);
-        for (auto& obj : opaque) obj->draw(cmd, tileVP);
-        drawSceneTail(cmd, scene, settings, tileCam, tileVP, transparent, drawList);
-        cmd->endRenderPass();
+        for (auto& t : tasks) t(cmd);
     }
 
     const auto tRec1 = std::chrono::high_resolution_clock::now();
     g_stats.accum(std::chrono::duration<double, std::milli>(tCull1 - tCull0).count(),
                   std::chrono::duration<double, std::milli>(tRec1 - tCull1).count(),
                   drawList.size());
-}
-
-// ---- 多线程拆批 ----
-// 列表布局：[0..opChunks-1] = 不透明块 | 其后 = 透明块
-// 一个列表只承载「一块」的工作：块 0 的列表开头顺带录阴影深度，最后一块的列表末尾顺带录天空盒。
-// 这样「组数 == 列表数」，不额外开列表；提交顺序 = 创建顺序，顺序与串行一致。
-// 主线程认领块 0（带清屏 + 地面 + 阴影），其余块交线程池；主线程不空等。
-void ScenePass::drawSceneMultiThreaded(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device, Scene* scene, RenderSettings* settings,
-                                       const std::shared_ptr<Camera>& tileCam, const Matrix& tileVP,
-                                       const std::vector<std::shared_ptr<BaseDraw>>& opaque,
-                                       const std::vector<std::shared_ptr<BaseDraw>>& transparent,
-                                       const std::vector<std::shared_ptr<BaseDraw>>& drawList,
-                                       const rhi::RenderPassDesc& rpClear, const rhi::RenderPassDesc& rpLoad) {
-    if (!m_threadPool) return;   // 门禁已保证非空（防御）
-
-    const bool mtStats = settings->mtStats;
-    const int mtThreads = settings->mtThreads;
-    constexpr int kChunksPerThread = 2;   // 每线程切块数：细粒度 → 池子动态领取，负载均衡
-
-    // 块数：线程数×2，但不超过对象数（小场景不白建空列表）
-    const int opChunks = std::min<int>(mtThreads * kChunksPerThread,
-                                       std::max<int>(1, static_cast<int>(opaque.size())));
-    const bool trSplit = transparent.size() > 64;   // 透明量大才拆，小量整段一块
-    const int trChunks = transparent.empty() ? 0
-                        : (trSplit ? mtThreads * kChunksPerThread : 1);
-
-    const auto tMT0 = std::chrono::high_resolution_clock::now();
-
-    const int trBase = opChunks;                       // 透明块紧接在不透明块之后
-    device->ensureWorkCommandLists(trBase + trChunks);
-
-    std::vector<double> mtBatchMs(trBase + trChunks, 0.0);
-
-    // 录一个块：开头（可选）阴影 Pass → 场景 Pass（可含清屏/地面）→ 末尾（可选）天空盒
-    auto recordChunk = [&](rhi::IRHICommandList* list, int statIdx, size_t sIdx, size_t eIdx,
-                           const std::vector<std::shared_ptr<BaseDraw>>& objs,
-                           bool clear, bool ground, bool shadow, bool sky) {
-        const auto tb = std::chrono::high_resolution_clock::now();
-        if (shadow) m_shadowPass->record(list, device, scene, settings);   // 深度图先画
-        list->beginRenderPass(clear ? rpClear : rpLoad);
-        if (ground) drawGround(list, device, tileVP, *settings);
-        for (size_t i = sIdx; i < eIdx; ++i) objs[i]->draw(list, tileVP);
-        list->endRenderPass();
-        if (sky) {
-            if (settings->drawSkyPass) {
-                if (auto skyBox = scene->GetSkyBox()) {
-                    list->beginRenderPass(rpLoad);
-                    skyBox->drawSky(list, tileCam->GetViewMatrix(), tileCam->GetProjectMatrix());
-                    list->endRenderPass();
-                }
-            }
-        }
-        mtBatchMs[statIdx] = std::chrono::duration<double, std::milli>(
-            std::chrono::high_resolution_clock::now() - tb).count();
-    };
-
-    // 相位录制：块 ck → 列表 listBase+ck；块 0 由主线程直接录（不空等），其余交池子
-    auto recordPhase = [&](int listBase, const std::vector<std::shared_ptr<BaseDraw>>& objs,
-                           int chunkCount, bool clearFirst, bool ground, bool shadow, bool sky) {
-        const size_t n = objs.size();
-        const size_t per = (n + chunkCount - 1) / chunkCount;
-        for (int ck = 0; ck < chunkCount; ++ck) {
-            const size_t sIdx = static_cast<size_t>(ck) * per;
-            const size_t eIdx = std::min(sIdx + per, n);
-            const bool prelude = (ck == 0) && ground;   // 块 0 即使没对象也要录清屏/地面
-            if (sIdx >= eIdx && !prelude) continue;
-            rhi::IRHICommandList* list = device->workCommandList(listBase + ck);
-            const bool clear = clearFirst && ck == 0;
-            const bool doShadow = shadow && ck == 0;                 // 阴影并入第一块
-            const bool doSky    = sky && ck == chunkCount - 1;       // 天空并入最后一块
-            if (ck == 0) {
-                recordChunk(list, listBase + ck, sIdx, eIdx, objs, clear, ground, doShadow, doSky);
-            } else {
-                m_threadPool->submit([&recordChunk, &objs, list, listBase, ck, sIdx, eIdx, clear, ground, doShadow, doSky] {
-                    recordChunk(list, listBase + ck, sIdx, eIdx, objs, clear, ground, doShadow, doSky);
-                });
-            }
-        }
-    };
-
-    // 波 1：不透明（块 0 = 阴影 + 清屏 + 地面；最后一块末尾带天空盒），主线程亲录块 0
-    recordPhase(0, opaque, opChunks, /*clearFirst=*/true, /*ground=*/true,
-                /*shadow=*/true, /*sky=*/true);
-    m_threadPool->waitAll();
-    const auto tWait1 = std::chrono::high_resolution_clock::now();
-
-    // 波 2：透明——无论多少都录；量大才拆成多块（深度 LOAD、不写深度）
-    if (trChunks > 0) {
-        recordPhase(trBase, transparent, trChunks, /*clearFirst=*/false, /*ground=*/false,
-                    /*shadow=*/false, /*sky=*/false);
-    }
-
-    // 主列表（提交最后 = 全局最后执行）：选中叠加层
-    cmd->beginRenderPass(rpLoad);
-    drawSelectionOverlay(cmd, scene, settings, tileVP, drawList);
-    cmd->endRenderPass();
-
-    m_threadPool->waitAll();
-    const auto tWait = std::chrono::high_resolution_clock::now();
 
     if (mtStats) {
         static int mtFrames = 0;
-        static double acc[6] = {};
-        acc[0] += std::chrono::duration<double, std::milli>(tWait1 - tMT0).count();
-        acc[1] += std::chrono::duration<double, std::milli>(tWait - tWait1).count();
-        acc[2] += std::chrono::duration<double, std::milli>(tWait - tMT0).count();
+        static double accWall = 0;
+        accWall += std::chrono::duration<double, std::milli>(tRec1 - tRec0).count();
         if (++mtFrames % 60 == 0) {
             char line[320]; int off = 0;
             off += std::snprintf(line + off, sizeof(line) - off,
-                                 "[MTSTAT] wave1=%.2fms wave2=%.2fms total=%.2fms chunks=[",
-                                 acc[0] / 60.0, acc[1] / 60.0, acc[2] / 60.0);
-            for (size_t i = 1; i < mtBatchMs.size() && off < (int)sizeof(line) - 16; ++i)
-                if (mtBatchMs[i] > 0.0)
-                    off += std::snprintf(line + off, sizeof(line) - off, " %.2f", mtBatchMs[i]);
+                                 "[MTSTAT] wall=%.2fms tasks=%d chunks=[",
+                                 accWall / 60.0, static_cast<int>(tasks.size()));
+            for (size_t i = 0; i < chunkMs.size() && off < static_cast<int>(sizeof(line)) - 16; ++i)
+                if (chunkMs[i] > 0.0)
+                    off += std::snprintf(line + off, sizeof(line) - off, " %.2f", chunkMs[i]);
             ENGINE_LOG_INFO("%s ]", line);
-            acc[0] = acc[1] = acc[2] = 0;
+            accWall = 0;
         }
     }
-}
-
-// ---- 场景尾段（单线程路径）：天空盒 + 透明 + 选中叠加层 ----
-void ScenePass::drawSceneTail(rhi::IRHICommandList* cmd, Scene* scene, RenderSettings* settings,
-                              const std::shared_ptr<Camera>& tileCam, const Matrix& tileVP,
-                              const std::vector<std::shared_ptr<BaseDraw>>& transparent,
-                              const std::vector<std::shared_ptr<BaseDraw>>& drawList) {
-    if (settings->drawSkyPass) {
-        if (auto sky = scene->GetSkyBox())
-            sky->drawSky(cmd, tileCam->GetViewMatrix(), tileCam->GetProjectMatrix());
-    }
-    for (auto& obj : transparent) obj->draw(cmd, tileVP);
-    drawSelectionOverlay(cmd, scene, settings, tileVP, drawList);
 }
 
 // ---- 选中叠加层（描边/线框；透明之后全局最后）----

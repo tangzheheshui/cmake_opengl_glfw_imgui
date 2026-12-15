@@ -61,7 +61,7 @@ struct RenderSettings {
 
     // ---- 渲染开关（面板控制）----
     uint32_t viewportCount = 1;    // 多视口 1/2/4
-    int      mtThreads     = 0;    // 多线程录制线程数（0=关）
+    int      mtThreads     = 0;    // 多线程录制工作线程数（0/1=串行；N=池内 N 个线程并行，主线程只提交+等待）
     bool     frameStats    = false; // 帧统计开关
     bool     cullStats     = false; // 剔除统计
     bool     mtStats       = false; // 多线程计时开关

@@ -312,6 +312,10 @@ struct RenderPassDesc {
     float    depthClearValue = 1.0f;
     uint32_t viewportWidth = 0;   // 0 = 使用窗口大小
     uint32_t viewportHeight = 0;
+    // 本帧第一个使用 swapchain 颜色附件的 pass 置位（VK 在此记录 PRESENT→COLOR
+    // 获取转换）。多线程录制下各任务并发录制，获取转换必须由任务顺序上确定的
+    // 一个 pass 负责，不能靠共享布局状态抢（会录出多条重复转换）。GL 忽略此标志。
+    bool     firstSwapchainUse = false;
 };
 
 // ---- 每次绘制的 uniform 更新（bgfx 风格小数据块）----

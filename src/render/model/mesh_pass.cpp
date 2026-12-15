@@ -73,10 +73,15 @@ bool MeshPass::draw(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matMod
 // ================= M4.2: RHI 绘制路径 =================
 #include <glm/gtc/type_ptr.hpp>
 
+// 多线程录制：惰性 GPU 资源首次创建的共享锁。
+// 约定：快路径（资源已建）免锁；未建才加锁 + double-check。
+// 阴影与主场景现在并发录同一批对象（阴影是普通任务进池子），
+// 同一 MeshPass 的蒙皮/LOD/blend/阴影管线变体都可能被两条路径同时首次创建。
+static std::mutex s_rhiResMutex;
+
 void MeshPass::ensureGpuResources(rhi::IRHIDevice* device) {
     if (m_rhiBuilt) return;
-    // 多线程录制：首次创建走共享缓存，加锁避免 s_geomCache/s_texCache 竞争
-    static std::mutex s_rhiResMutex;
+    // 首次创建走共享缓存，加锁避免 s_geomCache/s_texCache 竞争
     std::lock_guard<std::mutex> lock(s_rhiResMutex);
     if (m_rhiBuilt) return;   // double-check
     // setPbrTexture 在构造之后才加贴图，这里按当前材质重新判断是否走贴图着色器
@@ -196,6 +201,9 @@ bool MeshPass::ensureInstanceCapacity(rhi::IRHIDevice* device, size_t instanceCo
 // 动画资源必须等 drawImpl 携带骨骼矩阵时再建，不能挂在 m_rhiBuilt 一次性开关里。
 bool MeshPass::ensureAnimResources(rhi::IRHIDevice* device) {
     if (m_rhiPipelineAnim.valid() && m_rhiVBAnim.valid()) return true;
+    // 多线程录制：阴影任务与不透明块任务并发首录同一模型（快路径免锁，未建才锁）
+    std::lock_guard<std::mutex> lock(s_rhiResMutex);
+    if (m_rhiPipelineAnim.valid() && m_rhiVBAnim.valid()) return true;   // double-check
     const auto& md = m_mesh_data;
     const size_t vn = md->positions.size();
     if (vn == 0 || md->indices.empty()) return false;
@@ -313,19 +321,25 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
     // E6：动画模型从动画 desc 建自己的 blend 变体。
     const bool transparent = (opacity < 0.999f);
     if (transparent && !anim && !m_rhiPipelineBlend.valid()) {
-        rhi::GraphicsPipelineDesc bdesc = _lastPipelineDesc;
-        bdesc.blend.blendEnable = true;
-        bdesc.depth.depthWrite  = false;
-        m_rhiPipelineBlend = device->createPipeline(bdesc);
-        if (!m_rhiPipelineBlend.valid()) {
-            ENGINE_LOG_WARN_ONCE("[RHI] blend pipeline creation failed; falls back to opaque");
+        std::lock_guard<std::mutex> lock(s_rhiResMutex);
+        if (!m_rhiPipelineBlend.valid()) {   // double-check
+            rhi::GraphicsPipelineDesc bdesc = _lastPipelineDesc;
+            bdesc.blend.blendEnable = true;
+            bdesc.depth.depthWrite  = false;
+            m_rhiPipelineBlend = device->createPipeline(bdesc);
+            if (!m_rhiPipelineBlend.valid()) {
+                ENGINE_LOG_WARN_ONCE("[RHI] blend pipeline creation failed; falls back to opaque");
+            }
         }
     }
     if (transparent && anim && !m_rhiPipelineAnimBlend.valid()) {
-        rhi::GraphicsPipelineDesc bdesc = _animPipelineDesc;
-        bdesc.blend.blendEnable = true;
-        bdesc.depth.depthWrite  = false;
-        m_rhiPipelineAnimBlend = device->createPipeline(bdesc);
+        std::lock_guard<std::mutex> lock(s_rhiResMutex);
+        if (!m_rhiPipelineAnimBlend.valid()) {   // double-check
+            rhi::GraphicsPipelineDesc bdesc = _animPipelineDesc;
+            bdesc.blend.blendEnable = true;
+            bdesc.depth.depthWrite  = false;
+            m_rhiPipelineAnimBlend = device->createPipeline(bdesc);
+        }
     }
     rhi::PipelineHandle pipe;
     if (anim) {
@@ -538,6 +552,8 @@ static void clusterDecimate(const MeshData& md, float gridScale,
 
 bool MeshPass::ensureLodGeometry(rhi::IRHIDevice* device) {
     if (m_lodBuilt) return m_rhiVB1.valid() && m_rhiIB1.valid();
+    std::lock_guard<std::mutex> lock(s_rhiResMutex);
+    if (m_lodBuilt) return m_rhiVB1.valid() && m_rhiIB1.valid();   // double-check
     m_lodBuilt = true;
     const auto& md = m_mesh_data;
     if (!md || md->indices.empty()) return false;
@@ -793,30 +809,33 @@ bool MeshPass::drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowP
         // 蒙皮资源不可用：退回 bind pose（静态 VB），仍可投影
     } else if (hasBones()) {
         if (!m_rhiShadowPipelineAnim.valid()) {
-            rhi::GraphicsPipelineDesc sdesc;
-            sdesc.shaders = {
-                { rhi::ShaderStage::Vertex,   "vert_shadow_rhi_anim" },
-                { rhi::ShaderStage::Fragment, "frag_shadow_rhi" },
-            };
-            sdesc.vertexLayout.stride = 16 * sizeof(float);
-            sdesc.vertexLayout.instanceStride = sizeof(Matrix);
-            sdesc.vertexLayout.attributes = {
-                { 0, rhi::VertexFormat::Float3, 0,  false },
-                { 1, rhi::VertexFormat::Float3, 12, false },
-                { 2, rhi::VertexFormat::Float2, 24, false },
-                { 3, rhi::VertexFormat::Float4, 32, false },
-                { 4, rhi::VertexFormat::Float4, 48, false },
-                { 5, rhi::VertexFormat::Float4, 0,  true },
-                { 6, rhi::VertexFormat::Float4, 16, true },
-                { 7, rhi::VertexFormat::Float4, 32, true },
-                { 8, rhi::VertexFormat::Float4, 48, true },
-            };
-            sdesc.primitive = rhi::PrimitiveType::Triangles;
-            sdesc.cull      = rhi::CullMode::Back;
-            sdesc.depth     = { true, true };
-            sdesc.attachment.colorCount  = 0;
-            sdesc.attachment.depthFormat = rhi::Format::Depth32F;
-            m_rhiShadowPipelineAnim = device->createPipeline(sdesc);
+            std::lock_guard<std::mutex> lock(s_rhiResMutex);
+            if (!m_rhiShadowPipelineAnim.valid()) {   // double-check
+                rhi::GraphicsPipelineDesc sdesc;
+                sdesc.shaders = {
+                    { rhi::ShaderStage::Vertex,   "vert_shadow_rhi_anim" },
+                    { rhi::ShaderStage::Fragment, "frag_shadow_rhi" },
+                };
+                sdesc.vertexLayout.stride = 16 * sizeof(float);
+                sdesc.vertexLayout.instanceStride = sizeof(Matrix);
+                sdesc.vertexLayout.attributes = {
+                    { 0, rhi::VertexFormat::Float3, 0,  false },
+                    { 1, rhi::VertexFormat::Float3, 12, false },
+                    { 2, rhi::VertexFormat::Float2, 24, false },
+                    { 3, rhi::VertexFormat::Float4, 32, false },
+                    { 4, rhi::VertexFormat::Float4, 48, false },
+                    { 5, rhi::VertexFormat::Float4, 0,  true },
+                    { 6, rhi::VertexFormat::Float4, 16, true },
+                    { 7, rhi::VertexFormat::Float4, 32, true },
+                    { 8, rhi::VertexFormat::Float4, 48, true },
+                };
+                sdesc.primitive = rhi::PrimitiveType::Triangles;
+                sdesc.cull      = rhi::CullMode::Back;
+                sdesc.depth     = { true, true };
+                sdesc.attachment.colorCount  = 0;
+                sdesc.attachment.depthFormat = rhi::Format::Depth32F;
+                m_rhiShadowPipelineAnim = device->createPipeline(sdesc);
+            }
         }
         if (m_rhiShadowPipelineAnim.valid()) {
             shadowPipeline = m_rhiShadowPipelineAnim;
