@@ -147,7 +147,7 @@ public:
     VkImageView msaaDepthView() const { return _swapchain.msaaDepthView(); }
     void recordMsaaBeginBarriers(VkCommandBuffer cb) { _swapchain.recordMsaaBeginBarriers(cb); }
     // beginRenderPass 前的图像布局屏障（color → COLOR_ATTACHMENT / depth 首帧转换）
-    void recordBeginPassBarriers(VkCommandBuffer cb, bool clearColor, bool clearDepth);
+    void recordBeginPassBarriers(VkCommandBuffer cb, const RenderPassDesc& desc);
     // B4：离屏 RT 的布局屏障（命令列表在 RT 分支调用）
     void recordRenderTargetBeginBarriers(VkCommandBuffer cb, RenderTargetHandle rt);
     void recordRenderTargetEndBarriers(VkCommandBuffer cb, RenderTargetHandle rt);
@@ -182,6 +182,9 @@ private:
     VkFormat findDepthFormat() const;
     // 一次性提交：临时命令缓冲上执行录制回调并等待完成（纹理上传等初始化用）
     void submitOneTime(std::function<void(VkCommandBuffer)> record, std::function<void()> onComplete = nullptr);
+
+    // --dump-frame=N：整帧回读导出 PPM（一次性调试设施，同步等待；endFrame 末尾调用）
+    void dumpFrameReadback();
 
     bool beginFrameInternal();       // 失败（swapchain 过期）返回 false，本帧跳过
 

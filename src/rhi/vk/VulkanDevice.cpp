@@ -232,103 +232,105 @@ void VulkanDevice::endFrame() {
 
     // ---- --dump-frame=N：第 N 帧回读整帧 PPM（渲染链路验证）----
     // 必须在 present 之前执行：此时图像仍处于 acquired 状态，布局转换合法。
-    // 单帧调试路径，允许同步 vkQueueWaitIdle。
-    static int frameCount = 0;
-    const int dumpFrame = _desc.dumpFrame;   // --dump-frame=N：第 N 帧回读整帧 PPM
-    if (dumpFrame > 0 && ++frameCount == dumpFrame) {
-        vkQueueWaitIdle(_queue);   // 主提交完成；图像处于 PRESENT_SRC，仍 acquired
-        VkBuffer readback;
-        VulkanMemAlloc readbackMem;   // E1：子分配 + 页持久映射
-        const VkExtent2D scExtent = _swapchain.extent();
-        VkDeviceSize bufSize = scExtent.width * scExtent.height * 4;
-        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bci.size  = bufSize;
-        bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-        bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        VK_CHECK(vkCreateBuffer(_device, &bci, nullptr, &readback));
-        VkMemoryRequirements req;
-        vkGetBufferMemoryRequirements(_device, readback, &req);
-        readbackMem = _memAlloc.alloc(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
-                                          | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        VK_CHECK(vkBindBufferMemory(_device, readback, readbackMem.memory, readbackMem.offset));
-
-        // 主命令缓冲已完成，可 reset 后复用录制回读
-        VkCommandBuffer cb = _commandList ? _commandList->commandBuffer() : VK_NULL_HANDLE;
-        if (cb == VK_NULL_HANDLE) return;
-        VK_CHECK(vkResetCommandBuffer(cb, 0));
-        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-        VK_CHECK(vkBeginCommandBuffer(cb, &bi));
-        VkImageMemoryBarrier toTransfer{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-        toTransfer.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-        toTransfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        toTransfer.oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-        toTransfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        toTransfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        toTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        toTransfer.image = _swapchain.image(_imageIndex);
-        toTransfer.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                             0, nullptr, 0, nullptr, 1, &toTransfer);
-        VkBufferImageCopy region{};
-        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.imageExtent = {scExtent.width, scExtent.height, 1};
-        vkCmdCopyImageToBuffer(cb, _swapchain.image(_imageIndex),
-                               VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &region);
-        // 拷贝后必须恢复 PRESENT_SRC，才能交给 present
-        VkImageMemoryBarrier toPresent{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-        toPresent.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        toPresent.dstAccessMask = 0;
-        toPresent.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        toPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-        toPresent.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        toPresent.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        toPresent.image = _swapchain.image(_imageIndex);
-        toPresent.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0,
-                             0, nullptr, 0, nullptr, 1, &toPresent);
-        VK_CHECK(vkEndCommandBuffer(cb));
-        VkSubmitInfo s2{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        s2.commandBufferCount = 1;
-        s2.pCommandBuffers = &cb;
-        VK_CHECK(vkQueueSubmit(_queue, 1, &s2, VK_NULL_HANDLE));
-        VK_CHECK(vkQueueWaitIdle(_queue));
-
-        // E1：页持久映射，直接取指针
-        const uint8_t* px = static_cast<const uint8_t*>(readbackMem.mapped);
-        uint32_t cx = scExtent.width / 2, cy = scExtent.height * 2 / 5;
-        const size_t off = (static_cast<size_t>(cy) * scExtent.width + cx) * 4;
-        // swapchain 格式可能是 BGRA：打印原始字节 + 两种解释
-        ENGINE_LOG_INFO("[VKPROBE] center bytes = %d,%d,%d,%d (format=%d)",
-                    px[off], px[off+1], px[off+2], px[off+3], (int)_swapchain.format());
-        std::fflush(stdout);
-        {   // 导出整帧 PPM（跨平台临时目录）
-            std::error_code ec;
-            auto tmpDir = std::filesystem::temp_directory_path(ec);
-            if (ec) tmpDir = ".";
-            // A4: 保持 path 对象直接打开（临时目录可能含中文用户名，Windows ACP fopen 会失败）
-            FILE* fp = engine::fs::openWrite(tmpDir / "frame_vk.ppm");
-            if (fp) {
-                std::fprintf(fp, "P6\n%u %u\n255\n", scExtent.width, scExtent.height);
-                // B3a 完成后 3D 内容已是正立，按屏幕行序直接导出
-                for (uint32_t y = 0; y < scExtent.height; ++y) {
-                    const uint8_t* row = px + static_cast<size_t>(y) * scExtent.width * 4;
-                    for (uint32_t x = 0; x < scExtent.width; ++x) {
-                        const uint8_t* px4 = row + static_cast<size_t>(x) * 4;
-                        const uint8_t rgb[3] = { px4[2], px4[1], px4[0] };   // BGRA → RGB 真色
-                        fwrite(rgb, 1, 3, fp);
-                    }
-                }
-                fclose(fp);
-            }
-        }
-        vkDestroyBuffer(_device, readback, nullptr);
-        _memAlloc.free(readbackMem);   // E1
-        std::fflush(stdout);
-    }
+    if (_desc.dumpFrame > 0) dumpFrameReadback();
     // C1b：present 由 IRHIDevice::present() 独立执行（GL 宿主 swapBuffers 与
     // VK vkQueuePresentKHR 同一入口），endFrame 只负责 submit
+}
+
+// ---- --dump-frame=N 的一次性调试设施：回读整帧导出 PPM ----
+// 单帧调试路径，允许同步 vkQueueWaitIdle；与正常提交流程无关。
+void VulkanDevice::dumpFrameReadback() {
+    static int frameCount = 0;
+    if (++frameCount != _desc.dumpFrame) return;
+
+    vkQueueWaitIdle(_queue);   // 主提交完成；图像处于 PRESENT_SRC，仍 acquired
+    VkBuffer readback = VK_NULL_HANDLE;
+    VulkanMemAlloc readbackMem;   // E1：子分配 + 页持久映射
+    const VkExtent2D scExtent = _swapchain.extent();
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.size  = VkDeviceSize(scExtent.width) * scExtent.height * 4;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    VK_CHECK(vkCreateBuffer(_device, &bci, nullptr, &readback));
+    VkMemoryRequirements req;
+    vkGetBufferMemoryRequirements(_device, readback, &req);
+    readbackMem = _memAlloc.alloc(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+                                      | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    VK_CHECK(vkBindBufferMemory(_device, readback, readbackMem.memory, readbackMem.offset));
+
+    // 主命令缓冲已完成，可 reset 后复用录制回读
+    VkCommandBuffer cb = _commandList ? _commandList->commandBuffer() : VK_NULL_HANDLE;
+    if (cb == VK_NULL_HANDLE) return;
+    VK_CHECK(vkResetCommandBuffer(cb, 0));
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    VK_CHECK(vkBeginCommandBuffer(cb, &bi));
+
+    // swapchain image 布局：PRESENT_SRC → TRANSFER_SRC（拷贝）→ 回到 PRESENT_SRC
+    auto imageBarrier = [&](VkImageLayout from, VkImageLayout to, VkAccessFlags srcAcc,
+                            VkAccessFlags dstAcc, VkPipelineStageFlags srcStage,
+                            VkPipelineStageFlags dstStage) {
+        VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        b.srcAccessMask = srcAcc;
+        b.dstAccessMask = dstAcc;
+        b.oldLayout = from;
+        b.newLayout = to;
+        b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        b.image = _swapchain.image(_imageIndex);
+        b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(cb, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &b);
+    };
+    imageBarrier(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {scExtent.width, scExtent.height, 1};
+    vkCmdCopyImageToBuffer(cb, _swapchain.image(_imageIndex),
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &region);
+    // 拷贝后必须恢复 PRESENT_SRC，才能交给 present
+    imageBarrier(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                 VK_ACCESS_TRANSFER_READ_BIT, 0,
+                 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+
+    VK_CHECK(vkEndCommandBuffer(cb));
+    VkSubmitInfo s2{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    s2.commandBufferCount = 1;
+    s2.pCommandBuffers = &cb;
+    VK_CHECK(vkQueueSubmit(_queue, 1, &s2, VK_NULL_HANDLE));
+    VK_CHECK(vkQueueWaitIdle(_queue));
+
+    // E1：页持久映射，直接取指针
+    const uint8_t* px = static_cast<const uint8_t*>(readbackMem.mapped);
+    uint32_t cx = scExtent.width / 2, cy = scExtent.height * 2 / 5;
+    const size_t off = (static_cast<size_t>(cy) * scExtent.width + cx) * 4;
+    // swapchain 格式可能是 BGRA：打印原始字节 + 两种解释
+    ENGINE_LOG_INFO("[VKPROBE] center bytes = %d,%d,%d,%d (format=%d)",
+                px[off], px[off+1], px[off+2], px[off+3], (int)_swapchain.format());
+    std::fflush(stdout);
+    {   // 导出整帧 PPM（跨平台临时目录）
+        std::error_code ec;
+        auto tmpDir = std::filesystem::temp_directory_path(ec);
+        if (ec) tmpDir = ".";
+        // A4: 保持 path 对象直接打开（临时目录可能含中文用户名，Windows ACP fopen 会失败）
+        FILE* fp = engine::fs::openWrite(tmpDir / "frame_vk.ppm");
+        if (fp) {
+            std::fprintf(fp, "P6\n%u %u\n255\n", scExtent.width, scExtent.height);
+            // B3a 完成后 3D 内容已是正立，按屏幕行序直接导出
+            for (uint32_t y = 0; y < scExtent.height; ++y) {
+                const uint8_t* row = px + static_cast<size_t>(y) * scExtent.width * 4;
+                for (uint32_t x = 0; x < scExtent.width; ++x) {
+                    const uint8_t* px4 = row + static_cast<size_t>(x) * 4;
+                    const uint8_t rgb[3] = { px4[2], px4[1], px4[0] };   // BGRA → RGB 真色
+                    fwrite(rgb, 1, 3, fp);
+                }
+            }
+            fclose(fp);
+        }
+    }
+    vkDestroyBuffer(_device, readback, nullptr);
+    _memAlloc.free(readbackMem);   // E1
+    std::fflush(stdout);
 }
 
 // ---- C1a/C1b：呈现独立于提交（GL 宿主 swap 与 VK present 同一入口）----
@@ -398,8 +400,9 @@ VkImageView VulkanDevice::currentColorView() const {
 // color：PRESENT_SRC（或首帧 UNDEFINED）→ COLOR_ATTACHMENT_OPTIMAL；
 // depth：UNDEFINED（首帧，loadOp CLEAR 丢弃旧内容）→ DEPTH_ATTACHMENT_OPTIMAL，
 // 之后保持不变，每帧补一条同布局的访问链屏障（前帧写 → 本帧读写）。
-void VulkanDevice::recordBeginPassBarriers(VkCommandBuffer cb, bool clearColor, bool clearDepth) {
-    _swapchain.recordBeginPassBarriers(cb, _imageIndex, clearColor, clearDepth);
+void VulkanDevice::recordBeginPassBarriers(VkCommandBuffer cb, const RenderPassDesc& desc) {
+    _swapchain.recordBeginPassBarriers(cb, _imageIndex, desc.clearColor, desc.clearDepth,
+                                       desc.firstSwapchainUse);
 }
 
 
