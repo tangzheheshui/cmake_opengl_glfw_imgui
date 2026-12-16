@@ -41,6 +41,12 @@ public:
 protected:
     void ensureGpuResources(rhi::IRHIDevice* device);   // 惰性创建 RHI 资源
     bool ensureAnimResources(rhi::IRHIDevice* device);  // E6：骨骼资源独立惰性建
+    // 绘制管线选择 + 变体惰性建（透明 blend / 线框；并发首建加锁 + double-check）
+    rhi::PipelineHandle ensureDrawPipeline(rhi::IRHIDevice* device, bool anim, bool transparent);
+    void ensureWirePipeline(rhi::IRHIDevice* device, int displayMode);
+    // D5：线框一遍（纯线框与"着色+边线"第二遍共用）
+    void recordWireframePass(rhi::IRHICommandList* cmd, const glm::mat4& vp,
+                             const std::vector<Matrix>& matModel);
 public:
     std::shared_ptr<Material> m_material;
     std::shared_ptr<MeshData> m_mesh_data;

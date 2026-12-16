@@ -320,74 +320,16 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
     // 附件格式与 opaque 一致——B4 契约的 swapchain 兼容约束）。
     // E6：动画模型从动画 desc 建自己的 blend 变体。
     const bool transparent = (opacity < 0.999f);
-    if (transparent && !anim && !m_rhiPipelineBlend.valid()) {
-        std::lock_guard<std::mutex> lock(s_rhiResMutex);
-        if (!m_rhiPipelineBlend.valid()) {   // double-check
-            rhi::GraphicsPipelineDesc bdesc = _lastPipelineDesc;
-            bdesc.blend.blendEnable = true;
-            bdesc.depth.depthWrite  = false;
-            m_rhiPipelineBlend = device->createPipeline(bdesc);
-            if (!m_rhiPipelineBlend.valid()) {
-                ENGINE_LOG_WARN_ONCE("[RHI] blend pipeline creation failed; falls back to opaque");
-            }
-        }
-    }
-    if (transparent && anim && !m_rhiPipelineAnimBlend.valid()) {
-        std::lock_guard<std::mutex> lock(s_rhiResMutex);
-        if (!m_rhiPipelineAnimBlend.valid()) {   // double-check
-            rhi::GraphicsPipelineDesc bdesc = _animPipelineDesc;
-            bdesc.blend.blendEnable = true;
-            bdesc.depth.depthWrite  = false;
-            m_rhiPipelineAnimBlend = device->createPipeline(bdesc);
-        }
-    }
-    rhi::PipelineHandle pipe;
-    if (anim) {
-        pipe = (transparent && m_rhiPipelineAnimBlend.valid())
-                   ? m_rhiPipelineAnimBlend : m_rhiPipelineAnim;
-    } else {
-        pipe = (transparent && m_rhiPipelineBlend.valid())
-                   ? m_rhiPipelineBlend : m_rhiPipeline;
-    }
+    rhi::PipelineHandle pipe = ensureDrawPipeline(device, anim, transparent);
 
-    // D5：线框管线（solid 着色器 + PolygonMode::Line，惰性建）。
-    // E6：动画模型不支持线框（布局不同），保持实体着色。
-    const bool wireNeeded = (displayMode != 0) && !anim;
-    if (wireNeeded && !m_rhiPipelineWire.valid()) {
-        rhi::GraphicsPipelineDesc wdesc;
-        wdesc.shaders = {
-            { rhi::ShaderStage::Vertex,   "vert_wireframe_rhi" },
-            { rhi::ShaderStage::Fragment, "frag_wireframe_rhi" },
-        };
-        wdesc.vertexLayout = _lastPipelineDesc.vertexLayout;   // 复用模型 VB 布局
-        wdesc.primitive    = rhi::PrimitiveType::Triangles;
-        wdesc.cull         = rhi::CullMode::None;              // 线框不剔除
-        wdesc.depth        = { true, displayMode == 1 };       // 着色+边线：深度偏移写深度
-        wdesc.blend        = { false };
-        wdesc.raster.polygonMode           = rhi::PolygonMode::Line;
-        wdesc.raster.depthBiasConstantFactor = (displayMode == 2) ? 2.0f : 0.0f;
-        wdesc.raster.depthBiasSlopeFactor    = (displayMode == 2) ? 2.0f : 0.0f;
-        m_rhiPipelineWire = device->createPipeline(wdesc);
-        if (!m_rhiPipelineWire.valid()) {
-            ENGINE_LOG_WARN_ONCE("[RHI] wireframe pipeline creation failed; falls back to shaded");
-        }
+    if (displayMode != 0 && !anim && !m_rhiPipelineWire.valid()) {
+        ensureWirePipeline(device, displayMode);
     }
 
     glm::mat4 vp = Matrix::toMatrix(mtx);
 
     if (displayMode == 1 && m_rhiPipelineWire.valid()) {
-        // ---- 纯线框 ----
-        cmd->bindPipeline(m_rhiPipelineWire);
-        cmd->setUniform("uViewProj", rhi::UniformValue::fromMat4(glm::value_ptr(vp)));
-        const glm::vec4 wc = wireColorOf();
-        cmd->setUniform("uColor", rhi::UniformValue::fromVec4(glm::value_ptr(wc)));
-        device->updateBuffer(m_rhiInstanceVB, matModel.data(),
-                             static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
-        cmd->bindVertexBuffer(m_rhiVB);
-        if (m_rhiInstanceVB.valid()) cmd->bindVertexBuffer(m_rhiInstanceVB, 1);
-        cmd->bindIndexBuffer(m_rhiIB);
-        cmd->drawIndexed(static_cast<uint32_t>(md->indices.size()),
-                         static_cast<uint32_t>(matModel.size()));
+        recordWireframePass(cmd, vp, matModel);   // ---- 纯线框 ----
         return true;
     }
 
@@ -440,7 +382,6 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
     cmd->setDrawUniforms(m_rhiUniformBlock, &du, sizeof(du));
 
     // R1：纹理绑定走缓存清单（槽位映射 + 共享查找只在 ensureTexBinds 做一次）
-    ensureTexBinds(device);
     for (const auto& tb : m_texBinds) {
         cmd->bindTexture(tb.th, tb.slot, tb.name.c_str());
     }
@@ -469,18 +410,81 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
     // D5：着色+边线 —— 第二遍线框（深度偏移已在管线里，防止 z-fighting）。
     // E6：动画模型跳过（线框布局是静态的，会画出 bind pose）。
     if (displayMode == 2 && !anim && m_rhiPipelineWire.valid()) {
-        cmd->bindPipeline(m_rhiPipelineWire);
-        cmd->setUniform("uViewProj", rhi::UniformValue::fromMat4(glm::value_ptr(vp)));
-        const glm::vec4 wc = wireColorOf();
-        cmd->setUniform("uColor", rhi::UniformValue::fromVec4(glm::value_ptr(wc)));
-        // 实例缓冲已刷新，直接重画同 VB/IB
-        cmd->bindVertexBuffer(m_rhiVB);
-        if (m_rhiInstanceVB.valid()) cmd->bindVertexBuffer(m_rhiInstanceVB, 1);
-        cmd->bindIndexBuffer(m_rhiIB);
-        cmd->drawIndexed(static_cast<uint32_t>(md->indices.size()),
-                         static_cast<uint32_t>(matModel.size()));
+        recordWireframePass(cmd, vp, matModel);   // 实例缓冲已刷新，直接重画同 VB/IB
     }
     return true;
+}
+
+// ---- 惰性管线变体（多线程录制并发首建：加锁 + double-check）----
+
+// D3：blend 变体（静态/动画共用逻辑，只是 base desc 与槽位不同）
+static rhi::GraphicsPipelineDesc blendVariantOf(const rhi::GraphicsPipelineDesc& base) {
+    rhi::GraphicsPipelineDesc bdesc = base;
+    bdesc.blend.blendEnable = true;
+    bdesc.depth.depthWrite  = false;
+    return bdesc;
+}
+
+rhi::PipelineHandle MeshPass::ensureDrawPipeline(rhi::IRHIDevice* device, bool anim, bool transparent) {
+    if (anim) {
+        if (transparent && !m_rhiPipelineAnimBlend.valid()) {
+            std::lock_guard<std::mutex> lock(s_rhiResMutex);
+            if (!m_rhiPipelineAnimBlend.valid()) {   // double-check
+                m_rhiPipelineAnimBlend = device->createPipeline(blendVariantOf(_animPipelineDesc));
+            }
+        }
+        return (transparent && m_rhiPipelineAnimBlend.valid())
+                   ? m_rhiPipelineAnimBlend : m_rhiPipelineAnim;
+    }
+    if (transparent && !m_rhiPipelineBlend.valid()) {
+        std::lock_guard<std::mutex> lock(s_rhiResMutex);
+        if (!m_rhiPipelineBlend.valid()) {   // double-check
+            m_rhiPipelineBlend = device->createPipeline(blendVariantOf(_lastPipelineDesc));
+            if (!m_rhiPipelineBlend.valid()) {
+                ENGINE_LOG_WARN_ONCE("[RHI] blend pipeline creation failed; falls back to opaque");
+            }
+        }
+    }
+    if (transparent && m_rhiPipelineBlend.valid()) return m_rhiPipelineBlend;
+    return m_rhiPipeline;
+}
+
+// D5：线框管线（solid 着色器 + PolygonMode::Line）。仅静态布局（动画模型布局不同，不支持）。
+void MeshPass::ensureWirePipeline(rhi::IRHIDevice* device, int displayMode) {
+    std::lock_guard<std::mutex> lock(s_rhiResMutex);
+    if (m_rhiPipelineWire.valid()) return;
+    rhi::GraphicsPipelineDesc wdesc;
+    wdesc.shaders = {
+        { rhi::ShaderStage::Vertex,   "vert_wireframe_rhi" },
+        { rhi::ShaderStage::Fragment, "frag_wireframe_rhi" },
+    };
+    wdesc.vertexLayout = _lastPipelineDesc.vertexLayout;   // 复用模型 VB 布局
+    wdesc.primitive    = rhi::PrimitiveType::Triangles;
+    wdesc.cull         = rhi::CullMode::None;              // 线框不剔除
+    wdesc.depth        = { true, displayMode == 1 };       // 着色+边线：深度偏移写深度
+    wdesc.blend        = { false };
+    wdesc.raster.polygonMode            = rhi::PolygonMode::Line;
+    wdesc.raster.depthBiasConstantFactor = (displayMode == 2) ? 2.0f : 0.0f;
+    wdesc.raster.depthBiasSlopeFactor    = (displayMode == 2) ? 2.0f : 0.0f;
+    m_rhiPipelineWire = device->createPipeline(wdesc);
+    if (!m_rhiPipelineWire.valid()) {
+        ENGINE_LOG_WARN_ONCE("[RHI] wireframe pipeline creation failed; falls back to shaded");
+    }
+}
+
+// D5：线框一遍（bind 线框管线 + 同 VB/IB 重画）。纯线框与"着色+边线"第二遍共用。
+// 恒用静态 VB（m_rhiVB）——LOD/动画的 drawVB 只属于着色路径。
+void MeshPass::recordWireframePass(rhi::IRHICommandList* cmd, const glm::mat4& vp,
+                                   const std::vector<Matrix>& matModel) {
+    cmd->bindPipeline(m_rhiPipelineWire);
+    cmd->setUniform("uViewProj", rhi::UniformValue::fromMat4(glm::value_ptr(vp)));
+    const glm::vec4 wc = wireColorOf();
+    cmd->setUniform("uColor", rhi::UniformValue::fromVec4(glm::value_ptr(wc)));
+    cmd->bindVertexBuffer(m_rhiVB);
+    if (m_rhiInstanceVB.valid()) cmd->bindVertexBuffer(m_rhiInstanceVB, 1);
+    cmd->bindIndexBuffer(m_rhiIB);
+    cmd->drawIndexed(static_cast<uint32_t>(m_mesh_data->indices.size()),
+                     static_cast<uint32_t>(matModel.size()));
 }
 
 // ================= D2: RHI 拾取绘制 =================
