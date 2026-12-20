@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RHI 层设计对比：bgfx · Godot 4 · Unreal 5 · Metal · 本项目</title>
+<style>
+:root{
+  --bg:#0b0e13; --panel:#12161d; --panel2:#161c25;
+  --line:#202733; --line2:#2b3441;
+  --tx:#c9d1db; --tx2:#8b95a3; --tx3:#5e6876;
+  --vk:#a98bff; --ours:#3ddc97; --warn:#f0b429;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
+  --sans:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--tx);font-family:var(--sans);font-size:14.5px;line-height:1.7}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px 80px;position:relative}
+
+header{padding:34px 0 14px}
+h1{font-size:25px;font-weight:650;letter-spacing:-.3px;line-height:1.35}
+h1 b{color:var(--vk)}
+.sub{margin-top:8px;font-size:14px;color:var(--tx2);max-width:820px}
+h2{font-size:19px;font-weight:650;margin:38px 0 4px;letter-spacing:-.2px;
+   border-left:3px solid var(--vk);padding-left:10px}
+h2 .en{font-family:var(--mono);font-size:12px;color:var(--tx3);font-weight:400;margin-left:8px}
+p{margin:6px 0 10px;color:var(--tx2)}
+b{color:#e6ecf4}
+code{font-family:var(--mono);font-size:.88em;background:#0e131a;border:1px solid var(--line);
+     padding:1px 5px;border-radius:4px;color:#cfe3f2;white-space:nowrap}
+
+table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px}
+th{background:var(--panel2);color:var(--tx);text-align:left;padding:8px 10px;
+   border:1px solid var(--line2);font-weight:600;white-space:nowrap}
+td{padding:8px 10px;border:1px solid var(--line);color:var(--tx2);vertical-align:top;line-height:1.6}
+td code{background:transparent;border-color:var(--line2)}
+td b{color:var(--tx)}
+tr:nth-child(even) td{background:rgba(255,255,255,.012)}
+.vk{color:var(--vk);font-weight:600}
+.gd{color:#3ddc97;font-weight:600}
+.ue{color:#f0b429;font-weight:600}
+.mt{color:#4cc2ff;font-weight:600}
+.me{color:#3ddc97;font-weight:600}
+
+/* 流程盒子 */
+.flow{margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.ftitle{font-family:var(--mono);font-size:12px;color:var(--tx3);margin-bottom:10px;letter-spacing:.08em}
+.fnode{border:1px solid var(--line2);border-radius:8px;background:var(--panel2);
+       padding:8px 12px;margin:0}
+.fnode b{font-size:13px}
+.fnode .fd{font-size:12px;color:var(--tx2);line-height:1.55}
+.fnode.vk{border-color:var(--vk)}
+.farr{text-align:center;color:var(--tx3);font-family:var(--mono);font-size:11px;padding:2px 0}
+.fsplit{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0}
+.fsplit .fcol{border:1px dashed var(--line2);border-radius:8px;padding:9px}
+.fsplit h5{font-family:var(--mono);font-size:11px;color:var(--tx2);margin-bottom:6px}
+.fnote{font-size:12px;color:var(--tx3);margin-top:8px;line-height:1.6}
+.fnote b{color:var(--tx2)}
+
+/* 三栏并行示意 */
+.slice{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0}
+.slice .sc{border:1px solid var(--line2);border-radius:7px;padding:6px 9px;background:var(--panel2)}
+.slice .sc h6{font-family:var(--mono);font-size:10.5px;color:var(--tx3);margin-bottom:5px;font-weight:600}
+.slice .sc .fd{font-size:11.5px;color:var(--tx2);line-height:1.5}
+
+.note{margin:12px 0;border:1px solid var(--line);border-left:3px solid var(--warn);
+      border-radius:8px;background:var(--panel);padding:10px 13px;font-size:13px;color:var(--tx2)}
+.note .nl{font-family:var(--mono);font-size:11px;color:var(--warn);letter-spacing:.1em;margin-right:8px}
+.note b{color:#e6ecf4}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>RHI 层设计对比：<b>bgfx</b> · Godot 4 · Unreal 5 · Metal · 本项目</h1>
+  <div class="sub">支持多线程录制的渲染抽象层，类名 / 关键字 / 线程模型 / 命令缓冲归属逐项对照。
+  本页只做对比与结论，不含实现。</div>
+</header>
+
+<!-- ============ 1 总对照表 ============ -->
+<h2>总对照表<span class="en">Thread model &amp; recording</span></h2>
+<table>
+  <tr><th>维度</th><th class="vk">bgfx</th><th class="gd">Godot 4</th><th class="ue">Unreal 5</th><th class="mt">Metal</th><th class="me">本项目</th></tr>
+  <tr><td><b>线程模型</b></td>
+      <td>多线程录制，单线程回放（bgfx API 线程）</td>
+      <td>主线程消息队列 + RD 可多线程/多实例录制</td>
+      <td>Game 线程记录 → RHI 线程翻译执行</td>
+      <td>任意线程录制，GPU 队列提交</td>
+      <td>VK 多线程录制（两波次）；GL 立即执行</td></tr>
+  <tr><td><b>录制接口</b></td>
+      <td><code>bgfx::Encoder</code>（每线程一支）</td>
+      <td><code>RenderingDevice</code> 的 <code>DrawListID</code>（可多实例）</td>
+      <td><code>FRHICommandList</code>（延迟指令包）</td>
+      <td><code>MTLRenderCommandEncoder</code> / <code>MTLParallelRenderCommandEncoder</code></td>
+      <td><code>IRHICommandList</code>（每列表一支）</td></tr>
+  <tr><td><b>命令缓冲归属</b></td>
+      <td>每 Encoder 一个 <code>CommandBuffer</code>，end 时 append 进 Context 的 Frame</td>
+      <td>帧内本地命令缓冲 + RT 专属缓冲，按槽位轮换</td>
+      <td>线性分配器里的 <code>TRHICommand</code> 指令包（回放后丢弃）</td>
+      <td>多支切片 encoder 共享同一 <code>MTLCommandBuffer</code></td>
+      <td>每列表私有 VkCommandPool + 私有 uniform 环</td></tr>
+  <tr><td><b>定序方式</b></td>
+      <td>ViewId 顺序 + 每 view 排序键</td>
+      <td>DrawList 提交序 / barrier 显式声明</td>
+      <td>命令包回放序（EnqueueSubmit 定序）</td>
+      <td>父 encoder 定序（切片间无竞争）</td>
+      <td>列表创建序 = 提交序（两条硬约束之一）</td></tr>
+  <tr><td><b>句柄体系</b></td>
+      <td><code>HandleAlloc</code> 16bit 槽位（无代际）</td>
+      <td><code>RID</code> + <code>RID_Owner&lt;T&gt;</code>（校验）</td>
+      <td><code>FRHITexture</code> 等 RefCounted 接口对象</td>
+      <td>无句柄（直接 <code>MTLResource</code> 对象）</td>
+      <td><code>HandleTable</code> 槽位 + <b>代际校验</b>（多一层保护）</td></tr>
+  <tr><td><b>API 覆盖</b></td>
+      <td>GL / VK / Metal / D3D11/12 / WebGPU</td>
+      <td>Vulkan / GLES3 / Metal（4.3+）/ D3D12</td>
+      <td>D3D11/12 / Metal / Vulkan / OpenGL</td>
+      <td>Metal（仅 Apple）</td>
+      <td>Vulkan / OpenGL</td></tr>
+</table>
+
+<div class="note"><span class="nl">结论</span>
+两条路线：<b class="vk">多支录制器并发写、按序回放</b>（bgfx / Metal / 本项目）与
+<b class="ue">延迟指令包、独立线程翻译</b>（Unreal / Filament）。
+前者回放零开销、直接落 API；后者多一层翻译但录制端更轻。本项目走前者，方向与 bgfx/Metal 一致。</div>
+
+<!-- ============ 2 bgfx ============ -->
+<h2>bgfx<span class="en">Encoder 配对模型</span></h2>
+<div class="flow">
+  <div class="ftitle">录制：每线程一支 Encoder，end 时追加进 Frame</div>
+  <div class="fnode vk"><b>bgfx::begin(true) → Encoder*</b><div class="fd">API 内部单例 Context；begin 从 Context 领一支 Encoder（纯录制，无状态）。App 任意线程各持一支，互不干扰。</div></div>
+  <div class="farr">↓ enc-&gt;setTextureHandle / draw / dispatch —— 写进自己的 CommandBuffer（线性内存指令包）</div>
+  <div class="fnode"><b>bgfx::end(enc)</b><div class="fd">该线程的指令包追加进 Context 的当前 Frame（双缓冲：另一份正在被渲染线程消费）</div></div>
+  <div class="farr">↓ 渲染线程消费 Frame</div>
+  <div class="fnode end"><b>逐 View 顺序回放：真实 API 调用发生在回放期</b><div class="fd">ViewId 顺序 + 每 view 排序键定序。GL 后端也在回放线程执行——所以 bgfx 的 GL 天然多线程安全（录制在业务线程）</div></div>
+</div>
+<table>
+  <tr><th>类 / 类型</th><th>源码位置</th><th>职责</th><th>本项目对应</th></tr>
+  <tr><td><code>bgfx::Encoder</code></td><td>src/bgfx.cpp</td><td>每线程录制接口（纯录制无状态）</td><td><code>IRHICommandList</code></td></tr>
+  <tr><td><code>CommandBuffer</code></td><td>src/commandbuffer.h</td><td>线性内存指令包（write/read 对）</td><td>无——我们直接记 vkCmd（私有池）</td></tr>
+  <tr><td><code>Context</code> + <code>Frame</code></td><td>src/bgfx.cpp</td><td>单例；双缓冲 Frame（本次要提交的全部 view/draw）</td><td><code>VulkanFrames</code>（两帧在飞）</td></tr>
+  <tr><td><code>ViewId</code> + <code>Submit</code> + 排序键</td><td>src/bgfx.cpp</td><td>一帧拆多 view，view 内按 depth/sort key 排序</td><td>ScenePass 波次 + 列表创建序</td></tr>
+  <tr><td><code>HandleAlloc</code></td><td>src/handlealloc.h</td><td>16bit 槽位句柄分配</td><td><code>HandleTable</code>（多 gen 校验）</td></tr>
+  <tr><td><code>TransientIndexBuffer / VertexBuffer</code></td><td>src/bgfx.idl.inl</td><td>每帧从预分配大缓冲「借」临时空间，帧末回收</td><td>无——我们按需 createBuffer（可借鉴）</td></tr>
+</table>
+<p><b>搜源码关键字</b>：<code>bgfx::Encoder</code> · <code>CommandBuffer::write</code> · <code>s_ctx-&gt;getEncoder</code> ·
+<code>ViewId</code> · <code>HandleAlloc</code> · <code>renderer_gl.cpp</code>（GL 回放端在 renderer 目录）</p>
+
+<!-- ============ 3 Godot ============ -->
+<h2>Godot 4<span class="en">Server 模式 + 三层 Driver</span></h2>
+<div class="flow">
+  <div class="ftitle">分层：Server（业务入口）→ RD（抽象设备）→ RDD（API 翻译）</div>
+  <div class="fnode"><b>RenderingServer（单例，主线程）</b><div class="fd">业务只发高级指令（挂节点/改参数），消息队列进渲染线程。相当于我们的 RenderSystem + Scene 的合体。</div></div>
+  <div class="farr">↓ 高级指令</div>
+  <div class="fnode vk"><b>RenderingDevice（RD，抽象设备，可多实例）</b><div class="fd">draw_list_begin / draw_list_draw / submit —— 相当于我们的 IRHIDevice + IRHICommandList。本地（帧内）命令缓冲任意线程录；RT 有专属缓冲。</div></div>
+  <div class="farr">↓ 全部落到 RDD 抽象（纯 API 翻译，零业务）</div>
+  <div class="fnode end"><b>RenderingDeviceDriver（RDD）</b><div class="fd">VulkanRDD / GLES3RDD / <b class="mt">MetalRDD</b>（Godot 4.3+）——职责单一：API 翻译 + barrier 追踪。相当于我们的 VulkanDevice / GLDevice。</div></div>
+</div>
+<table>
+  <tr><th>类 / 类型</th><th>源码位置</th><th>职责</th><th>本项目对应</th></tr>
+  <tr><td><code>RenderingDeviceDriver</code>（抽象基类）</td><td>servers/rendering/rendering_device_driver.h</td><td>纯 API 翻译层，零上层类型</td><td><code>VulkanDevice</code> / <code>GLDevice</code></td></tr>
+  <tr><td><code>RenderingDeviceDriverVulkan</code></td><td>servers/rendering/renderer_rd_*</td><td>VK 实现 + <code>TrackingRenderPassInfo</code>（barrier 追踪）</td><td><code>VulkanDevice</code> 拆分模块</td></tr>
+  <tr><td><code>RID</code> + <code>RID_Owner&lt;T&gt;</code></td><td>core/templates/rid_owner.h</td><td>paque 句柄 + 线程安全校验</td><td><code>HandleTable</code></td></tr>
+  <tr><td><code>UniformSetCacheRD</code></td><td>servers/rendering/uniform_set_cache_rd.h</td><td>参数组合 hash → UniformSet 缓存复用</td><td>无（R1 缓存只做了纹理，可扩展）</td></tr>
+  <tr><td><code>DrawListID</code> / <code>Framebuffer</code></td><td>RD 头文件</td><td>draw list 也句柄化（可跨线程持引用）</td><td><code>IRHICommandList</code> 是接口非句柄——差异点</td></tr>
+  <tr><td><code>WorkerThreadPool</code></td><td>core/</td><td>通用任务派发（draw list 可在 worker 录制）</td><td><code>ThreadPool</code></td></tr>
+</table>
+<p><b>搜源码关键字</b>：<code>RenderingDeviceDriver</code>（缩写 RDD）· <code>draw_list_begin_for_screen</code> ·
+<code>UniformSetCacheRD</code> · <code>rid_owner.h</code> · <code>_draw_list_record</code> · <code>thread_draw</code> · <code>local_command_buffer</code></p>
+
+<!-- ============ 4 Unreal ============ -->
+<h2>Unreal 5<span class="en">延迟指令包 + RHI 线程翻译</span></h2>
+<div class="flow">
+  <div class="ftitle">三段式：Game 线程记指令包 → RHI 线程翻译 → GPU</div>
+  <div class="fnode"><b>Game 线程：FRHICommandList（Immediate）</b><div class="fd">所有 RHI 调用（RHIDrawIndexedPrimitive 等）实际是往<b>线性分配器</b>里塞一个 <code>TRHICommand</code> 指令包——此刻什么 API 都没发生。</div></div>
+  <div class="farr">↓ EnqueueSubmit（可并行翻译：ParallelTranslate）</div>
+  <div class="fnode vk"><b>RHI 线程：FRHICommandListExecutor 回放</b><div class="fd">逐条 switch 执行到 API Context（FD3D12DynamicRHI / FMetalRHICommandContext / FVulkanDynamicRHI）——真实 vk* 发生在这里</div></div>
+  <div class="farr">↓</div>
+  <div class="fnode end"><b>GPU</b><div class="fd">PSO 预热队列（FPipelineStateCache）可提前建管线，消除首帧卡顿</div></div>
+</div>
+<table>
+  <tr><th>类 / 类型</th><th>源码位置</th><th>职责</th><th>本项目对应</th></tr>
+  <tr><td><code>FRHICommandListBase / Immediate</code></td><td>Runtime/RHI/Public/RHICommandList.h</td><td>延迟指令缓冲（线性分配器）</td><td>GL = 立即执行；VK = 私有池记录</td></tr>
+  <tr><td><code>FRHICommandListExecutor</code></td><td>RHICommandList.h</td><td>回放器：逐条执行到 Context</td><td>无（我们无回放层）</td></tr>
+  <tr><td><code>FScopedParallelCommandLists</code> / <code>FRHIParallelCommandListSet</code></td><td>RHICommandList.h</td><td><b>并行录制集合</b>：N 支列表并行记录，回放保序</td><td><code>ScenePass</code> 手工 ensureSecondaryLists（可借鉴封装成 Scoped）</td></tr>
+  <tr><td><code>FRHIGraphicsPipeline</code> + <code>FPipelineStateCache</code></td><td>RHIResources.h</td><td>统一管线 + PSO 预热</td><td>管线缓存 bin（无预热）</td></tr>
+  <tr><td><code>FRenderResource</code>（InitResource/ReleaseResource 显式对）</td><td>RenderResource.h</td><td>游戏线程资源生命周期包装</td><td>惰性创建 + 延迟销毁（无 Release 钩子）</td></tr>
+  <tr><td><code>FVulkanDynamicRHI</code> / <code>FMetalRHICommandContext</code></td><td>VulkanRHI / MetalRHI 目录</td><td>Context = 执行目标（含即时与延迟两套）</td><td><code>VulkanDevice</code> / <code>GLDevice</code></td></tr>
+</table>
+<p><b>搜源码关键字</b>：<code>FRHICommandListExecutor</code> · <code>FRHICommandListImmediate</code> ·
+<code>TRHICommand</code> · <code>ParallelTranslate</code> · <code>FScopedParallelCommandLists</code> ·
+<code>FRHIGraphicsPipeline</code> · <code>FPipelineStateCache</code> · 目录 <code>Engine/Source/Runtime/RHI/</code> 与 <code>VulkanRHI/</code></p>
+
+<!-- ============ 5 Metal ============ -->
+<h2>Metal<span class="en">API 级并行录制原语</span></h2>
+<div class="flow">
+  <div class="ftitle">一个 Pass，多线程切片：MTLParallelRenderCommandEncoder</div>
+  <div class="slice">
+    <div class="sc"><h6>线程 A · 切片 0</h6><div class="fd">encoderA.drawMesh(...)</div></div>
+    <div class="sc"><h6>线程 B · 切片 1</h6><div class="fd">encoderB.drawMesh(...)</div></div>
+    <div class="sc"><h6>线程 C · 切片 2</h6><div class="fd">encoderC.drawMesh(...)</div></div>
+  </div>
+  <div class="farr">↓ 三支切片 encoder 共享同一组 render target 描述 → 并发录制零竞争</div>
+  <div class="fnode end"><b>父 encoder 顺序化 → MTLCommandBuffer → MTLCommandQueue 提交</b><div class="fd">切片间顺序由父 encoder 保证；这正是我们「多 chunk + 提交序定序」的 API 原生版——Metal 把它做成了语言级原语</div></div>
+</div>
+<table>
+  <tr><th>类</th><th>职责</th><th>本项目对应</th></tr>
+  <tr><td><code>MTLDevice</code></td><td>物理设备（枚举、能力）</td><td><code>VkPhysicalDevice</code> / GL 无对应</td></tr>
+  <tr><td><code>MTLCommandQueue</code></td><td>长命提交队列（线程安全）</td><td>VkQueue</td></tr>
+  <tr><td><code>MTLCommandBuffer</code></td><td>一次提交容器（隐式池管理）</td><td>VkCommandBuffer + 隐式池</td></tr>
+  <tr><td><code>MTLParallelRenderCommandEncoder</code> + <code>encodeSlice</code></td><td>一个 pass 的多线程切片录制</td><td>多列表 + LOAD pass 模拟（我们方向正确的替代方案）</td></tr>
+  <tr><td><code>MTLHeap</code></td><td>显存堆显式子分配</td><td><code>VulkanMemoryAllocator</code></td></tr>
+  <tr><td><code>MTLArgumentEncoder</code></td><td>argument buffer（bindless 官方路子）</td><td>描述符集（明确不做 bindless）</td></tr>
+</table>
+<p><b>搜源码关键字</b>：<code>MTLParallelRenderCommandEncoder</code> · <code>encodeSlice</code> ·
+<code>MTLHeap</code> · <code>MTLArgumentEncoder</code> · <code>residencySet</code>（macOS 15 新增资源驻留集）</p>
+
+<!-- ============ 6 Filament / The Forge ============ -->
+<h2>顺带两个小而精<span class="en">Filament · The Forge</span></h2>
+<table>
+  <tr><th>引擎</th><th>类 / 关键字</th><th>亮点</th></tr>
+  <tr><td class="gd">Filament（Google）</td>
+      <td><code>Engine</code> · <code>backend::Driver</code>（OpenGLDriver/VulkanDriver/MetalDriver）·
+          <code>CommandStream</code> · <code>HandleAllocator</code> · 文件 <code>filament/backend/DriverEnums.h</code> <code>CommandStream.h</code></td>
+      <td>延迟指令流（UE 同路线但更轻）：命令结构体由<b>宏自动生成读写对</b>，零手写序列化——GL 延迟回放若做，参考它</td></tr>
+  <tr><td class="mt">The Forge（开源多 API）</td>
+      <td><code>Renderer</code>（上下文）· <code>CmdPool</code> + <code>Cmd</code>（按线程数创建）· <code>Queue</code> ·
+          <code>ResourceBinder</code> · 文档 <code>Renderer/MemoryManagement</code></td>
+      <td>「per-thread CmdPool + 每帧 Cmd 重置」与本项目完全同构；文档含直接的多线程章节，初学者友好</td></tr>
+</table>
+
+<!-- ============ 7 对本项目启示 ============ -->
+<h2>对本项目 RHI 层的启示<span class="en">Actionable</span></h2>
+<table>
+  <tr><th>来源</th><th>启示</th><th>我们的落点</th><th>优先级</th></tr>
+  <tr><td class="gd">Godot</td><td>UniformSet 参数组合缓存（hash → 描述符/偏移复用）</td><td>R1 纹理清单缓存可扩展为「整组 uniforms hash → 环偏移」复用</td><td>中</td></tr>
+  <tr><td class="ue">Unreal</td><td><code>FScopedParallelCommandLists</code> 生命周期封装</td><td>ScenePass 手工 ensureSecondaryLists/waitAll → 包成 Scoped 对象（出作用域自动 wait+回收）</td><td>中</td></tr>
+  <tr><td class="vk">bgfx</td><td>Transient buffer 每帧借还</td><td>实例矩阵 / 小型上传改为「预分配大缓冲 + 每帧偏移借用」</td><td>中</td></tr>
+  <tr><td class="mt">Metal</td><td>切片并行录制 = 我们的 chunk 模型</td><td>无需改——文档注明对应关系即可</td><td>—</td></tr>
+  <tr><td class="ue">Unreal/Filament</td><td>延迟回放层</td><td>GL 立即路径若要并行录制，才需要引入回放层——暂不做</td><td>低</td></tr>
+</table>
+<div class="note"><span class="nl">设计判断</span>
+本项目 RHI 已是 <b>bgfx-Encoder（接口录制）+ Godot-RDD（Driver 分层）</b>的混合形态，架构方向没有跑偏。
+值得抄的三个具体点按上表优先级；其余差异是「录到真实 API」与「录到指令包」的路线差异，不必追平。</div>
+
+</div>
+</body>
+</html>
