@@ -122,6 +122,7 @@ void ShadowPass::emitSteps(rhi::FrameGraph& graph, rhi::IRenderDevice* device,
     st.target     = m_shadowRT;
     st.clearDepth = true;          // 纯深度目标（无颜色附件）
     st.writes     = rhi::RB_Shadow;   // 依赖声明：场景步 reads 据此推屏障/layout 转换
+    st.allowParallel = false;      // 纯深度 secondary 存在深度微差（待查），串行
 
     // 步级常量：光空间矩阵（名字不含 Proj/MVP → pack 不做 Reversed-Z 修正，
     // 与 legacy setUniform 路径一致——矩阵在 correctedLightVP 已修正好）

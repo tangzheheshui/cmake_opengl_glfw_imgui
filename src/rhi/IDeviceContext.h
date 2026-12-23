@@ -130,6 +130,14 @@ public:
         (void)graph; (void)pkts; (void)count;
     }
 
+    // ---- v5 阶段 1b：secondary 并行翻译（VK secondary command buffer）----
+    // deferred 上下文专用：beginSecondary 继承步的附件格式并开始录 secondary，
+    // 随后 executePackets 录进该 secondary；primary（immediate）在自身 render pass
+    // 实例内用 executeSecondary 按序拼接。GL 无 secondary 概念 → 全部 no-op。
+    virtual void beginSecondary(const RenderStep& step) { (void)step; }
+    virtual void endSecondary() {}
+    virtual void executeSecondary(IDeviceContext* secondary) { (void)secondary; }
+
     // ---- 绘制 ----
     virtual void draw(uint32_t vertexCount, uint32_t firstVertex = 0) = 0;
     virtual void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0) = 0;

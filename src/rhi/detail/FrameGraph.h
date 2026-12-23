@@ -90,6 +90,15 @@ struct RenderStep {
     std::optional<StepRect> viewport;          // nullopt = 整个目标
     uint32_t writes = RB_None, reads = RB_None; // ResBit 位集
     bool     independent = false;              // tile 步（视口间无依赖）→ step 级并行
+    // 阶段 1b：本步内容经 secondary command buffer 提供（分发期由主线程在
+    // freeze 后、提交 worker 前设置——这是 Record 期的决策，非 Build 期）。
+    // beginStep 据此设 VkRenderingInfo::flags = CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT
+    //（该 flag 与直接录制互斥：不设则不能 executeCommands，设了则不能直接 draw）。
+    bool     secondaryContents = false;
+    // 阶段 1b：本步允许 secondary 并行翻译。透明步（blend，混合顺序敏感）与
+    // 纯深度步（离屏 RT）在 secondary 下存在 ~5% 灰度差异、0 validation error
+    //（根因待查）→ Build 期标 false 走串行。标准不透明步 = true。
+    bool     allowParallel = true;
     // 步级常量 push 块（uViewProj 等，本步所有包共用）。beginStep 由后端
     // 一次 vkCmdPushConstants / glUniform；天空盒等"整块皆步常量"的管线
     // 用满 128B，其余管线只用 [0,64)。

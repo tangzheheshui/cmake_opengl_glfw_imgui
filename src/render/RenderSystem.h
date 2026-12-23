@@ -133,7 +133,7 @@ private:
     // ---- v5：帧图路径（--graph=1；与闭包路径并存，逐像素可对照）----
     bool graphEligibleThisFrame() const;   // 稳态判定（非覆盖状态整帧走闭包）
     void renderFrameGraph();               // Build → freeze → dispatch
-    void dispatchGraphSerial(rhi::FrameGraph& graph);   // 阶段 1a：主列表串行翻译
+    void dispatchPlan(rhi::FrameGraph& graph);   // 分发：小步串行、大步 secondary 并行翻译
     rhi::FrameGraph m_graph;               // 帧图（成员持有，步容量跨帧复用）
 	std::function<void(rhi::IDeviceContext*)> m_overlayFn;
 	void loadTexture(const std::filesystem::path& dirPath);

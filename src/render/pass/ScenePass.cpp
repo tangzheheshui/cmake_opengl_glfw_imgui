@@ -404,6 +404,7 @@ bool ScenePass::emitSteps(rhi::FrameGraph& graph, rhi::IRenderDevice* device,
     // ⑤ 透明（排序已定；blend 变体由 emitScenePacket 的 opacity 判定走）
     if (!transparent.empty()) {
         const uint32_t s = graph.addStep();
+        graph.stepMutable(s).allowParallel = false;   // blend 混合顺序敏感：secondary 有差异，串行
         for (auto& obj : transparent) {
             if (auto model = std::dynamic_pointer_cast<Model>(obj))
                 model->emitScenePacket(graph, s, device, tileVP);

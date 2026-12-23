@@ -14,6 +14,9 @@ namespace rhi {
 
 class VulkanDevice;
 
+// 每帧槽的 secondary 数量（一帧最多几个拆批步各用一段；不够会触发告警并回退串行）
+constexpr uint32_t kSecondaryPerSlot = 8;
+
 class VulkanCommandList final : public IDeviceContext {
 public:
     explicit VulkanCommandList(VulkanDevice* device, bool deferred = false);
@@ -49,6 +52,19 @@ public:
     void beginStep(const RenderStep& step) override;
     void endStep() override;
     void executePackets(const FrameGraph& graph, const DrawPacket* pkts, uint32_t count) override;
+    // ---- v5 阶段 1b：secondary 并行翻译 ----
+    void beginSecondary(const RenderStep& step) override;
+    void endSecondary() override;
+    void executeSecondary(IDeviceContext* secondary) override;
+    // primary 拼接用：取本帧最近录好的 secondary（endSecondary 之后仍可访问）
+    VkCommandBuffer secondaryCommandBuffer() const {
+        if (_slot >= _secondaryUsed.size() || _secondaryUsed[_slot] == 0) return VK_NULL_HANDLE;
+        return _secondaryCmdBuffers[_slot * kSecondaryPerSlot + _secondaryUsed[_slot] - 1];
+    }
+    // 本帧是否还有可用的 secondary 槽（池耗尽则回退串行）
+    bool secondaryAvailable() const {
+        return _slot < _secondaryUsed.size() && _secondaryUsed[_slot] < kSecondaryPerSlot;
+    }
 
     void pushDebugLabel(const char* label) override;   // M3: no-op（需 debug 扩展）
     void popDebugLabel() override;
@@ -71,6 +87,8 @@ public:
     void markUsed() { _used = true; }
     uint32_t slot() const { return _slot; }
     VkCommandBuffer commandBuffer() const {
+        // 阶段 1b：录 secondary 时返回 secondary，否则 primary
+        if (_activeSecondary) return _activeSecondary;
         return _slot < _cmdBuffers.size() ? _cmdBuffers[_slot] : VK_NULL_HANDLE;
     }
 
@@ -90,7 +108,12 @@ private:
     // V3-14：每条列表自己的命令池。Vulkan 规定同一个命令池不能跨线程并发录制，
     // 多线程录制的前提就是"一线程一列表一命令池"。
     VkCommandPool _pool = VK_NULL_HANDLE;
-    std::vector<VkCommandBuffer> _cmdBuffers;   // 下标 = 帧槽位
+    std::vector<VkCommandBuffer> _cmdBuffers;   // 下标 = 帧槽位（primary）
+    // v5 阶段 1b：secondary 池——每槽 kSecondaryPerSlot 个（一帧多个拆批步各用一段；
+    // 帧内 executeCommands 后到 submit 前内容仍被引用，不能重置，故按槽轮转）。
+    std::vector<VkCommandBuffer> _secondaryCmdBuffers;  // [slot * kSecondaryPerSlot + i]
+    std::vector<uint32_t>        _secondaryUsed;        // 每槽本帧已用数（beginFrameSlot 归零）
+    VkCommandBuffer _activeSecondary = VK_NULL_HANDLE;  // 非空 = executePackets 录它而非 primary
     // V3-14：每条列表自己按帧槽位持有一条 uniform 环 + 对应的 set0。
     // 这是多线程录制的前提——两条列表各写各的环，不抢游标。
     std::vector<detail::FrameUniformRing> _rings;
@@ -135,6 +158,8 @@ private:
     // 对应 legacy ScenePass rpClear.firstDefaultTargetUse 的职责，帧图路径由
     // 上下文自己簿记，业务层不再传）。beginFrameSlot 归零。
     bool   _defaultTargetUsed = false;
+    // v5 阶段 1b：本步是否经 secondary 提供内容（beginStep 设，beginRenderPass 读 ri.flags）
+    bool   _secondaryContents = false;
 
     float _pushData[32] = {};   // 128B push constant 填充区
     bool  _pushDirty    = false;

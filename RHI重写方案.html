@@ -446,9 +446,10 @@ fa.copy(dst, src, n);</pre>
             <p class="note" style="margin-top:10px">M4 做完就到顶了：<b>并行 emit 通常不是瓶颈，剔除和状态切换才是</b>。顺序反了会做很多白工。</p>
             <div class="card" style="margin-top:12px;border-color:var(--warn)">
               <h4>当前进度 <span class="pill warn">2026-12-23</span></h4>
-              <p>已落地<b>数据驱动录制的初版（阶段 1a，串行翻译）</b>：契约 <code>FrameGraph / FrameArena / DrawPacket / RenderStep</code>、VK 帧 arena + 翻译器 + Build 期 <code>packUniform</code>、<code>MeshPass/Sky/ShadowPass/ScenePass</code> 的 emit、<code>--graph=1</code> 开关。</p>
-              <p style="margin-top:6px"><b>验收已过</b>：纯 Model+Sky 场景（含动画骨骼、透明 xray）<code>--graph=0 vs --graph=1</code> 逐字节一致、0 validation error；含 Line/Text/选中/拾取/多视口时自动回退 legacy 闭包路径。</p>
-              <p style="margin-top:8px"><b>接手待办</b>：① 命名对齐本文档——<code>FrameGraph→DrawList</code>、<code>FrameArena→FrameAllocator</code>，去掉通用 <code>addStep</code> 改固定 pass 结构；② secondary 并行翻译（当前 <code>dispatchGraphSerial</code> 串行，<code>--mt</code> 未生效）；③ copy queue 上传 + DeferredReleaser 替代 <code>kLagFrames</code>；④ 补齐 Line/Text/选中/拾取/多视口的 emit 后删除 legacy 闭包路径。</p>
+              <p>已落地<b>数据驱动录制（阶段 1a + 1b）</b>：契约 <code>FrameGraph / FrameArena / DrawPacket / RenderStep</code>、VK 帧 arena + 翻译器 + Build 期 <code>packUniform</code>、<code>MeshPass/Sky/ShadowPass/ScenePass</code> 的 emit、<code>--graph=1</code> 开关。</p>
+              <p style="margin-top:6px"><b>验收已过</b>：纯 Model+Sky 场景 <code>--graph=0 vs --graph=1</code> 逐字节一致、0 validation error；<b>阶段 1b secondary 并行翻译</b>——不透明步 <code>--mt=4 vs --mt=0</code> 逐字节一致；含 Line/Text/选中/拾取/多视口自动回退 legacy。</p>
+              <p style="margin-top:6px"><b>已知问题（阶段 1b）</b>：透明步（blend）与纯深度步（阴影）的 secondary 存在 ~5% 灰度差异、0 validation error（疑似深度浮点精度），Build 期标 <code>allowParallel=false</code> 暂走串行，根因待查。</p>
+              <p style="margin-top:8px"><b>接手待办</b>：① 命名对齐本文档——<code>FrameGraph→DrawList</code>、<code>FrameArena→FrameAllocator</code>，去掉通用 <code>addStep</code> 改固定 pass 结构；② 查透明步/纯深度步 secondary 灰度差异根因；③ copy queue 上传 + DeferredReleaser 替代 <code>kLagFrames</code>；④ 补齐 Line/Text/选中/拾取/多视口的 emit 后删除 legacy 闭包路径。</p>
             </div>
           </div>
           <div>

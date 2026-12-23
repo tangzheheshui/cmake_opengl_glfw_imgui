@@ -49,6 +49,22 @@ bool VulkanCommandList::initCommandBuffers(uint32_t slots) {
         return false;
     }
 
+    // v5 阶段 1b：secondary 池（每槽 kSecondaryPerSlot 个，level=SECONDARY）。
+    // 同一私有池里与 primary 共存（不同 level 允许同一池分配）。
+    _secondaryCmdBuffers.resize(slots * kSecondaryPerSlot, VK_NULL_HANDLE);
+    _secondaryUsed.assign(slots, 0);
+    {
+        VkCommandBufferAllocateInfo sai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        sai.commandPool        = _pool;
+        sai.level              = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+        sai.commandBufferCount = slots * kSecondaryPerSlot;
+        if (vkAllocateCommandBuffers(_device->vkDeviceHandle(), &sai, _secondaryCmdBuffers.data())
+            != VK_SUCCESS) {
+            ENGINE_LOG_ERROR("[VK] command list secondary buffers alloc failed");
+            _secondaryCmdBuffers.clear();
+        }
+    }
+
     // V3-14：每槽位一条 uniform 环 + 一个指向它的 set0
     _rings.resize(slots);
     _frameSets.assign(slots, VK_NULL_HANDLE);
@@ -121,6 +137,9 @@ void VulkanCommandList::beginFrameSlot(uint32_t slot) {
     _pushDirty   = false;
     _curPipeline = PipelineStateHandle{};
     _defaultTargetUsed = false;   // v5：帧图首用判定归零
+    if (slot < _secondaryUsed.size()) _secondaryUsed[slot] = 0;   // v5 阶段 1b：本槽 secondary 池归零
+    _activeSecondary = VK_NULL_HANDLE;
+    _secondaryContents = false;
 }
 
 void VulkanCommandList::beginRenderPass(const RenderPassDesc& desc) {
@@ -168,6 +187,8 @@ void VulkanCommandList::beginRenderPass(const RenderPassDesc& desc) {
         ri.layerCount        = 1;
         ri.colorAttachmentCount = hasColor ? 1u : 0u;
         ri.pColorAttachments    = hasColor ? &colorAtt : nullptr;
+        // v5 阶段 1b：本步经 secondary 提供内容时声明（与直接录制互斥）
+        ri.flags = _secondaryContents ? VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT : 0u;
 
         VkRenderingAttachmentInfo depthAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         if (depthView) {
@@ -246,7 +267,8 @@ void VulkanCommandList::beginRenderPass(const RenderPassDesc& desc) {
     ri.pColorAttachments    = &colorAtt;
     ri.pDepthAttachment     = &depthAtt;
     // 多线程拆批用多个独立 primary 列表（各自独立 dynamic rendering），不 execute secondary
-    ri.flags = 0;
+    // v5 阶段 1b：帧图路径的拆批改走 secondary——本步声明 secondary 内容
+    ri.flags = _secondaryContents ? VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT : 0u;
 
     _device->recordBeginPassBarriers(commandBuffer(), desc);
     if (msaa) _device->recordMsaaBeginBarriers(commandBuffer());
@@ -675,6 +697,7 @@ static RenderPassDesc toPassDesc(const RenderStep& step) {
 }
 
 void VulkanCommandList::beginStep(const RenderStep& step) {
+    _secondaryContents = step.secondaryContents;   // v5 阶段 1b：本步是否经 secondary
     RenderPassDesc d = toPassDesc(step);
     if (!step.target.valid() && !_defaultTargetUsed) {
         d.firstDefaultTargetUse = true;   // 本帧第一个默认帧缓冲步：布局转换在此
@@ -764,6 +787,104 @@ void VulkanCommandList::executePackets(const FrameGraph& graph, const DrawPacket
             vkCmdDraw(cb, p.vertexCount, p.instanceCount, 0, 0);
         }
     }
+}
+
+// ================= v5 阶段 1b：secondary 并行翻译 =================
+
+// deferred 上下文在 primary 已开 render pass 实例后调用：从本槽 secondary 池取一段，
+// 带继承信息（附件格式 + 采样数）开始录制，此后 executePackets 录进该 secondary。
+void VulkanCommandList::beginSecondary(const RenderStep& step) {
+    if (_slot >= _secondaryCmdBuffers.size() / kSecondaryPerSlot || _slot >= _secondaryUsed.size()) return;
+    if (_secondaryUsed[_slot] >= kSecondaryPerSlot) {
+        ENGINE_LOG_WARN_ONCE("[VK] secondary pool exhausted (slot %u)", _slot);
+        return;
+    }
+    VkCommandBuffer sec = _secondaryCmdBuffers[_slot * kSecondaryPerSlot + _secondaryUsed[_slot]];
+    vkResetCommandBuffer(sec, 0);
+
+    // 继承信息（评审①）：dynamic rendering 的 secondary 必须链
+    // VkCommandBufferInheritanceRenderingInfo（颜色/深度格式 + 采样数），
+    // 否则录制期附件格式校验直接失败。
+    VkFormat colorFmt = VK_FORMAT_UNDEFINED;
+    VkFormat depthFmt = VK_FORMAT_UNDEFINED;
+    VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+    if (step.target.valid()) {
+        const VulkanRenderTargetRes& rt = _device->renderTargetRes(step.target);
+        if (rt.hasColor && rt.colorTex.valid())
+            colorFmt = static_cast<VkFormat>(FormatInfo::of(rt.colorFormat).vkFormat());
+        if (rt.depthTex.valid() || rt.depthView)
+            depthFmt = static_cast<VkFormat>(FormatInfo::of(rt.depthFormat).vkFormat());
+        samples = static_cast<VkSampleCountFlagBits>(rt.samples > 0 ? rt.samples : 1);
+    } else {
+        colorFmt = _device->swapchainFormat();
+        depthFmt = _device->depthFormat();
+        samples = static_cast<VkSampleCountFlagBits>(_device->msaaSamples());
+    }
+    // 继承信息（评审①）：dynamic rendering 的 secondary 必须带渲染继承链——
+    // VkCommandBufferInheritanceRenderingInfo 挂到 VkCommandBufferInheritanceInfo.pNext，
+    // 后者经 VkCommandBufferBeginInfo.pInheritanceInfo 传入（不是直接挂 begin 的 pNext）。
+    VkCommandBufferInheritanceRenderingInfo inhRendering{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO};
+    inhRendering.colorAttachmentCount    = (colorFmt != VK_FORMAT_UNDEFINED) ? 1u : 0u;
+    inhRendering.pColorAttachmentFormats = &colorFmt;
+    inhRendering.depthAttachmentFormat   = depthFmt;
+    inhRendering.rasterizationSamples    = samples;
+
+    VkCommandBufferInheritanceInfo inh{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
+    inh.pNext = &inhRendering;
+
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags            = VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT
+                        | VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    bi.pInheritanceInfo = &inh;
+    if (vkBeginCommandBuffer(sec, &bi) != VK_SUCCESS) {
+        ENGINE_LOG_ERROR("[VK] secondary begin failed (slot %u)", _slot);
+        return;
+    }
+    ++_secondaryUsed[_slot];
+    _activeSecondary = sec;
+
+    // secondary 在 primary 的 render pass 实例内录制 → executePackets 的
+    // _inRenderPass 门禁须放行；格式校验交给 inheritance info（driver 侧校验）
+    _inRenderPass   = true;
+    _formatMismatch = false;
+
+    // 绑定缓存归零（新命令缓冲；secondary 不继承 primary 的绑定状态）
+    for (auto& s : _lastSets) s = VK_NULL_HANDLE;
+    _lastOffset     = UINT32_MAX;
+    _lastBoneOffset = UINT32_MAX;
+
+    // 视口/scissor：secondary 不继承动态状态，需自设（负高度同 primary beginStep）
+    uint32_t w = 0, h = 0;
+    if (step.target.valid()) {
+        const VulkanRenderTargetRes& rt = _device->renderTargetRes(step.target);
+        w = rt.width; h = rt.height;
+    } else {
+        const VkExtent2D e = _device->swapchainExtent();
+        w = e.width; h = e.height;
+    }
+    setViewport(0, static_cast<float>(h), static_cast<float>(w), -static_cast<float>(h));
+    VkRect2D sc{{0, 0}, {w, h}};
+    vkCmdSetScissor(commandBuffer(), 0, 1, &sc);
+    _used = true;
+}
+
+void VulkanCommandList::endSecondary() {
+    if (_activeSecondary != VK_NULL_HANDLE) {
+        vkEndCommandBuffer(_activeSecondary);
+        _activeSecondary = VK_NULL_HANDLE;
+    }
+}
+
+// primary 拼接：把 worker 刚录好的 secondary 内联进本上下文的 render pass 实例。
+// 顺序由分发器按段序调用，保证 packet 全序。
+void VulkanCommandList::executeSecondary(IDeviceContext* secondary) {
+    if (!secondary) return;
+    VkCommandBuffer sec = static_cast<VulkanCommandList*>(secondary)->secondaryCommandBuffer();
+    VkCommandBuffer cb  = commandBuffer();
+    if (sec != VK_NULL_HANDLE && cb != VK_NULL_HANDLE) {
+        vkCmdExecuteCommands(cb, 1, &sec);
+    }
+    _used = true;
 }
 
 } // namespace rhi

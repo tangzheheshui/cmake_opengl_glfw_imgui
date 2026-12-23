@@ -206,24 +206,67 @@ void RenderSystem::renderFrameGraph() {
             [this, rpLoad](rhi::IDeviceContext* c) { drawOverlay(c, rpLoad); };
     }
     m_graph.freeze();
-    dispatchGraphSerial(m_graph);
+    dispatchPlan(m_graph);
 
     m_pickPass.collectResult(m_rhiDevice, mCurScene.get(), &m_settings);   // 主线程回读（无请求时空转）
     m_rhiDevice->endFrame();
     m_rhiDevice->present();
 }
 
-// 阶段 1a：串行翻译（primary 逐步执行）。阶段 1b 在此替换为 secondary 分段并行。
-void RenderSystem::dispatchGraphSerial(rhi::FrameGraph& graph) {
-    rhi::IDeviceContext* ctx = m_rhiDevice->immediateContext();
+// ---- v5 分发：小步串行、大步 secondary 并行翻译 ----
+// primary 每个步开一次 render pass 实例（首用布局转换只发生一次）；大步的
+// packets 切成 W 段，每个 worker 录一段 secondary（继承附件格式），主线程
+// 按段序 executeCommands 拼接 = 恢复 packet 全序。并行只在"翻译"这一层，
+// 执行仍是同一次 submit 内按序——与 legacy 的"并行录制、串行执行"同语义。
+void RenderSystem::dispatchPlan(rhi::FrameGraph& graph) {
+    rhi::IDeviceContext* primary = m_rhiDevice->immediateContext();
+    ThreadPool* pool = threadPool();
+    const bool mt = pool && m_rhiDevice->capabilities().maxParallelRecordings > 1;
+
     for (uint32_t i = 0; i < graph.stepCount(); ++i) {
         const rhi::RenderStep& step = graph.step(i);
-        if (step.isCallback()) { step.callback(ctx); continue; }
-        ctx->beginStep(step);
-        if (!step.draws.empty())
-            ctx->executePackets(graph, step.draws.data(),
-                                 static_cast<uint32_t>(step.draws.size()));
-        ctx->endStep();
+        if (step.isCallback()) { step.callback(primary); continue; }
+
+        const uint32_t n = static_cast<uint32_t>(step.draws.size());
+        // 仅标准不透明步拆批（透明步/纯深度步在 secondary 下存在 ~5% 灰度差异、
+        // 0 validation error，Build 期已标 allowParallel=false 走串行——待查）。
+        const bool useSecondary = mt && n > 64
+                               && m_rhiDevice->capabilities().maxParallelRecordings > 1
+                               && step.allowParallel;
+        if (useSecondary) {
+            // freeze 后主线程分发前的 Record 期决策：本步内容经 secondary 提供
+            graph.stepMutable(i).secondaryContents = true;
+        }
+        primary->beginStep(step);   // 一步一个 render pass 实例（secondary 步设 contents 标志）
+        if (useSecondary) {
+            ensureWorkerContexts(pool->threadCount());
+            const int W = pool->threadCount();
+            const uint32_t per = (n + W - 1) / W;
+            std::vector<std::pair<uint32_t, uint32_t>> ranges;   // [begin, end)
+            for (int w = 0, b = 0; w < W && b < static_cast<int>(n); ++w) {
+                const uint32_t e = (b + per < n) ? b + per : n;
+                ranges.push_back({ static_cast<uint32_t>(b), e });
+                b = static_cast<int>(e);
+            }
+            m_collect.assign(ranges.size(), nullptr);
+            for (size_t wi = 0; wi < ranges.size(); ++wi) {
+                const int w = static_cast<int>(wi);
+                pool->submit([this, wi, w, rng = ranges[wi], &graph, &step](int) {
+                    rhi::IDeviceContext* ctx = m_workerCtxs[w];
+                    ctx->beginSecondary(step);
+                    ctx->executePackets(graph, &step.draws[rng.first], rng.second - rng.first);
+                    ctx->endSecondary();
+                    m_collect[wi] = ctx;   // 段序 = wi 序（静态连续分段）
+                });
+            }
+            pool->waitAll();
+            // 按段序拼接 secondary（静态分段 → 段序即 packet 序）
+            for (size_t k = 0; k < ranges.size(); ++k)
+                primary->executeSecondary(m_collect[k]);
+        } else if (n > 0) {
+            primary->executePackets(graph, step.draws.data(), n);   // 串行直录
+        }
+        primary->endStep();
     }
 }
 
