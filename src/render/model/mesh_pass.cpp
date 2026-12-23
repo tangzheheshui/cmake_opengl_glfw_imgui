@@ -14,8 +14,8 @@
 #include <set>
 #include <mutex>
 #include "RenderSystem.h"
-#include "rhi/IRHIDevice.h"
-#include "rhi/IRHICommandList.h"
+#include "rhi/IRenderDevice.h"
+#include "rhi/IDeviceContext.h"
 #include "render/DrawUniforms.h"
 #include "color/ColorSpace.h"
 #include "Light.h"
@@ -63,7 +63,7 @@ static glm::vec4 highlightValueOf(uint32_t flags) {
     return glm::vec4(0.25f, 0.55f, 1.0f, strength);
 }
 
-bool MeshPass::draw(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags,
+bool MeshPass::draw(rhi::IDeviceContext* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags,
                     int /*numViewpoit*/, float opacity) {
     // 去后端化：GL/VK 同一 RHI 路径。多视口由逐 tile viewport 重绘实现，
     // 旧着色器的 MULTI_VIEWPORT 标志在 RHI 路径不再需要。
@@ -79,7 +79,7 @@ bool MeshPass::draw(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matMod
 // 同一 MeshPass 的蒙皮/LOD/blend/阴影管线变体都可能被两条路径同时首次创建。
 static std::mutex s_rhiResMutex;
 
-void MeshPass::ensureGpuResources(rhi::IRHIDevice* device) {
+void MeshPass::ensureGpuResources(rhi::IRenderDevice* device) {
     if (m_rhiBuilt) return;
     // 首次创建走共享缓存，加锁避免 s_geomCache/s_texCache 竞争
     std::lock_guard<std::mutex> lock(s_rhiResMutex);
@@ -92,7 +92,7 @@ void MeshPass::ensureGpuResources(rhi::IRHIDevice* device) {
     // 键 = MeshData 指针（解析缓存保证同文件模型的 MeshData 稳定共享）。
     struct SharedRhiGeom {
         rhi::BufferHandle vb, ib;
-        rhi::PipelineHandle pipeline;
+        rhi::PipelineStateHandle pipeline;
         rhi::GraphicsPipelineDesc desc;
         bool valid = false;
     };
@@ -104,7 +104,7 @@ void MeshPass::ensureGpuResources(rhi::IRHIDevice* device) {
         const SharedRhiGeom& g = it->second;
         m_rhiVB = g.vb;
         m_rhiIB = g.ib;
-        m_rhiPipeline = g.pipeline;
+        m_rhiPipelineState = g.pipeline;
         _lastPipelineDesc = g.desc;
         m_rhiInstanceVB = device->createBuffer([] {
             rhi::BufferDesc instDesc;
@@ -112,7 +112,6 @@ void MeshPass::ensureGpuResources(rhi::IRHIDevice* device) {
             instDesc.usage = rhi::BUF_CPU_WRITE;
             return instDesc;
         }());
-        m_rhiUniformBlock = device->createUniformBlock(256);
         m_rhiBuilt = true;
         return;
     }
@@ -150,8 +149,9 @@ void MeshPass::ensureGpuResources(rhi::IRHIDevice* device) {
     desc.primitive = rhi::PrimitiveType::Triangles;
     desc.cull      = rhi::CullMode::Back;
     desc.depth     = { true, true };
-    _lastPipelineDesc = desc;   // D3：blend 变体的复制母本
-    m_rhiPipeline = device->createPipeline(desc);
+    desc.attachment.samples = RenderSystem::mainTargetSamples(device);   // V3-15 契约：主帧缓冲管线采样数
+    _lastPipelineDesc = desc;   // D3：blend 变体的复制母本（attachment 一并继承）
+    m_rhiPipelineState = device->createPipelineState(desc);
 
     rhi::BufferDesc vbDesc;
     vbDesc.size = static_cast<uint32_t>(verts.size() * sizeof(float));
@@ -176,7 +176,7 @@ void MeshPass::ensureGpuResources(rhi::IRHIDevice* device) {
     SharedRhiGeom& g = s_geomCache[m_mesh_data.get()];
     g.vb = m_rhiVB;
     g.ib = m_rhiIB;
-    g.pipeline = m_rhiPipeline;
+    g.pipeline = m_rhiPipelineState;
     g.desc = desc;
     g.valid = true;
     m_rhiBuilt = true;
@@ -184,7 +184,7 @@ void MeshPass::ensureGpuResources(rhi::IRHIDevice* device) {
 
 // H1：实例缓冲按需容量——固定 256B 时超容直接不画（静默丢对象）。
 // v1 契约 buffer 大小固定 → 超容时销毁重建（延迟销毁保证 GPU 安全）。
-bool MeshPass::ensureInstanceCapacity(rhi::IRHIDevice* device, size_t instanceCount) {
+bool MeshPass::ensureInstanceCapacity(rhi::IRenderDevice* device, size_t instanceCount) {
     const uint32_t need = static_cast<uint32_t>(instanceCount * sizeof(Matrix));
     if (need <= m_instCapacity && m_rhiInstanceVB.valid()) return true;
     if (m_rhiInstanceVB.valid()) device->destroyBuffer(m_rhiInstanceVB);
@@ -199,11 +199,11 @@ bool MeshPass::ensureInstanceCapacity(rhi::IRHIDevice* device, size_t instanceCo
 // E6 骨骼动画资源的独立惰性构建：第一次 ensure 常发生在阴影/拾取路径
 // （此时骨骼矩阵尚未挂到 MeshPass 上，m_matBone 为空，只建了静态资源），
 // 动画资源必须等 drawImpl 携带骨骼矩阵时再建，不能挂在 m_rhiBuilt 一次性开关里。
-bool MeshPass::ensureAnimResources(rhi::IRHIDevice* device) {
-    if (m_rhiPipelineAnim.valid() && m_rhiVBAnim.valid()) return true;
+bool MeshPass::ensureAnimResources(rhi::IRenderDevice* device) {
+    if (m_rhiPipelineStateAnim.valid() && m_rhiVBAnim.valid()) return true;
     // 多线程录制：阴影任务与不透明块任务并发首录同一模型（快路径免锁，未建才锁）
     std::lock_guard<std::mutex> lock(s_rhiResMutex);
-    if (m_rhiPipelineAnim.valid() && m_rhiVBAnim.valid()) return true;   // double-check
+    if (m_rhiPipelineStateAnim.valid() && m_rhiVBAnim.valid()) return true;   // double-check
     const auto& md = m_mesh_data;
     const size_t vn = md->positions.size();
     if (vn == 0 || md->indices.empty()) return false;
@@ -249,8 +249,9 @@ bool MeshPass::ensureAnimResources(rhi::IRHIDevice* device) {
     adesc.primitive = rhi::PrimitiveType::Triangles;
     adesc.cull      = rhi::CullMode::Back;
     adesc.depth     = { true, true };
+    adesc.attachment.samples = RenderSystem::mainTargetSamples(device);   // V3-15 契约（动画线框变体从这里继承）
     _animPipelineDesc = adesc;
-    m_rhiPipelineAnim = device->createPipeline(adesc);
+    m_rhiPipelineStateAnim = device->createPipelineState(adesc);
 
     rhi::BufferDesc avbDesc;
     avbDesc.size = static_cast<uint32_t>(av.size() * sizeof(float));
@@ -259,10 +260,10 @@ bool MeshPass::ensureAnimResources(rhi::IRHIDevice* device) {
     m_rhiVBAnim = device->createBuffer(avbDesc);
     ENGINE_LOG_INFO("[ANIM] skeletal pipeline ready (%zu verts, %zu bones%s)",
                     vn, m_matBone->size(), m_textured ? "" : ", color path");
-    return m_rhiPipelineAnim.valid() && m_rhiVBAnim.valid();
+    return m_rhiPipelineStateAnim.valid() && m_rhiVBAnim.valid();
 }
 
-bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, float opacity) {
+bool MeshPass::drawImpl(rhi::IDeviceContext* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, float opacity) {
     auto& rs = RenderSystem::getInstance();
     auto* device = rs.rhiDevice();
     if (!device) return false;
@@ -274,7 +275,7 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
 
     const bool anim = hasBones();
     ensureGpuResources(device);
-    if (!m_rhiPipeline.valid() || !m_rhiVB.valid() || !m_rhiIB.valid()) return false;
+    if (!m_rhiPipelineState.valid() || !m_rhiVB.valid() || !m_rhiIB.valid()) return false;
     if (anim && !ensureAnimResources(device)) {
         ENGINE_LOG_WARN_ONCE("[ANIM] skeletal pipeline unavailable; skip animated mesh");
         return false;
@@ -310,8 +311,6 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
         ENGINE_LOG_WARN_ONCE("[RHI] instance buffer alloc failed");
         return false;
     }
-    device->updateBuffer(m_rhiInstanceVB, matModel.data(),
-                         static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
 
     // D5：显示模式（着色 / 线框 / 着色+边线）
     const int displayMode = rs.settings().displayMode;
@@ -320,15 +319,15 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
     // 附件格式与 opaque 一致——B4 契约的 swapchain 兼容约束）。
     // E6：动画模型从动画 desc 建自己的 blend 变体。
     const bool transparent = (opacity < 0.999f);
-    rhi::PipelineHandle pipe = ensureDrawPipeline(device, anim, transparent);
+    rhi::PipelineStateHandle pipe = ensureDrawPipeline(device, anim, transparent);
 
-    if (displayMode != 0 && !anim && !m_rhiPipelineWire.valid()) {
+    if (displayMode != 0 && !anim && !m_rhiPipelineStateWire.valid()) {
         ensureWirePipeline(device, displayMode);
     }
 
     glm::mat4 vp = Matrix::toMatrix(mtx);
 
-    if (displayMode == 1 && m_rhiPipelineWire.valid()) {
+    if (displayMode == 1 && m_rhiPipelineStateWire.valid()) {
         recordWireframePass(cmd, vp, matModel);   // ---- 纯线框 ----
         return true;
     }
@@ -373,20 +372,37 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
     du.materialDiffuse = m_material->diffuse;
     du.materialSpecular = m_material->specular;
     ensureTexBinds(device);
+    // v4 SRB：静态材质纹理（槽 0..3）按管线变体创建一次、缓存复用
+    rhi::ShaderBindingHandle srb{};
+    {
+        std::lock_guard<std::mutex> lk(m_srbMutex);   // MT：选中任务与主块任务并发进入
+        auto srbIt = m_srbByPipe.find(pipe.id);
+        if (srbIt == m_srbByPipe.end()) {
+            rhi::ShaderBindingDesc sd{};
+            for (const auto& tb : m_texBinds) {
+                if (tb.slot < 4) {
+                    sd.textures[tb.slot] = tb.th;
+                    sd.textureCount = std::max(sd.textureCount, tb.slot + 1);
+                }
+            }
+            srb = device->createShaderBinding(pipe, sd);
+            m_srbByPipe[pipe.id] = srb;
+        } else {
+            srb = srbIt->second;
+        }
+    }
     const bool hasNormalTex = m_flagsNormal, hasMetalroughTex = m_flagsMetalrough, hasAoTex = m_flagsAo;
     du.materialParams = glm::vec4(m_material->metallic, m_material->roughness, 0, m_material->ao);
     // V3-19：阴影——光空间矩阵 + 采样开关（y=1 才采样，没阴影贴图时保持原样）
     const rhi::TextureHandle shadowTex = rs.shadowTexture();
     du.lightVP = Matrix::toMatrix(rs.shadowLightVP());
     du.misc = glm::vec4(opacity, shadowTex.valid() ? 1.0f : 0.0f, 0.0f, 0.0f);
-    cmd->setDrawUniforms(m_rhiUniformBlock, &du, sizeof(du));
+    cmd->setDrawConstants(&du, sizeof(du));
 
-    // R1：纹理绑定走缓存清单（槽位映射 + 共享查找只在 ensureTexBinds 做一次）
-    for (const auto& tb : m_texBinds) {
-        cmd->bindTexture(tb.th, tb.slot, tb.name.c_str());
-    }
-
-    cmd->setDrawUniforms(m_rhiUniformBlock, &du, sizeof(du));   // 重提（含纹理标记）
+    // v4 SRB：整包静态纹理绑定一次生效（槽 0..3；阴影槽 4 逐帧动态仍走 bindTexture）。
+    // setShaderBinding 只写纹理槽（VK）或立即绑纹理（GL），不碰 draw constants——
+    // 上面那次提交已够；历史上的"重提"是纯重复（VK 每绘制白耗 256B 环分配）。
+    cmd->setShaderBinding(srb);
 
     // E6：骨骼矩阵整组上传（动画模型才有；GL 按 uniform 数组截断，VK 进帧内环）
     if (anim) {
@@ -400,16 +416,15 @@ bool MeshPass::drawImpl(rhi::IRHICommandList* cmd, const std::vector<Matrix> &ma
     }
 
     cmd->bindVertexBuffer(drawVB);
-    if (m_rhiInstanceVB.valid()) {
-        cmd->bindVertexBuffer(m_rhiInstanceVB, 1);
-    }
+    cmd->bindDynamicVertexBuffer(1, matModel.data(),
+                                 static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
     cmd->bindIndexBuffer(drawIB);
     cmd->drawIndexed(drawIndexCount,
                      static_cast<uint32_t>(matModel.size()));
 
     // D5：着色+边线 —— 第二遍线框（深度偏移已在管线里，防止 z-fighting）。
     // E6：动画模型跳过（线框布局是静态的，会画出 bind pose）。
-    if (displayMode == 2 && !anim && m_rhiPipelineWire.valid()) {
+    if (displayMode == 2 && !anim && m_rhiPipelineStateWire.valid()) {
         recordWireframePass(cmd, vp, matModel);   // 实例缓冲已刷新，直接重画同 VB/IB
     }
     return true;
@@ -425,34 +440,34 @@ static rhi::GraphicsPipelineDesc blendVariantOf(const rhi::GraphicsPipelineDesc&
     return bdesc;
 }
 
-rhi::PipelineHandle MeshPass::ensureDrawPipeline(rhi::IRHIDevice* device, bool anim, bool transparent) {
+rhi::PipelineStateHandle MeshPass::ensureDrawPipeline(rhi::IRenderDevice* device, bool anim, bool transparent) {
     if (anim) {
-        if (transparent && !m_rhiPipelineAnimBlend.valid()) {
+        if (transparent && !m_rhiPipelineStateAnimBlend.valid()) {
             std::lock_guard<std::mutex> lock(s_rhiResMutex);
-            if (!m_rhiPipelineAnimBlend.valid()) {   // double-check
-                m_rhiPipelineAnimBlend = device->createPipeline(blendVariantOf(_animPipelineDesc));
+            if (!m_rhiPipelineStateAnimBlend.valid()) {   // double-check
+                m_rhiPipelineStateAnimBlend = device->createPipelineState(blendVariantOf(_animPipelineDesc));
             }
         }
-        return (transparent && m_rhiPipelineAnimBlend.valid())
-                   ? m_rhiPipelineAnimBlend : m_rhiPipelineAnim;
+        return (transparent && m_rhiPipelineStateAnimBlend.valid())
+                   ? m_rhiPipelineStateAnimBlend : m_rhiPipelineStateAnim;
     }
-    if (transparent && !m_rhiPipelineBlend.valid()) {
+    if (transparent && !m_rhiPipelineStateBlend.valid()) {
         std::lock_guard<std::mutex> lock(s_rhiResMutex);
-        if (!m_rhiPipelineBlend.valid()) {   // double-check
-            m_rhiPipelineBlend = device->createPipeline(blendVariantOf(_lastPipelineDesc));
-            if (!m_rhiPipelineBlend.valid()) {
+        if (!m_rhiPipelineStateBlend.valid()) {   // double-check
+            m_rhiPipelineStateBlend = device->createPipelineState(blendVariantOf(_lastPipelineDesc));
+            if (!m_rhiPipelineStateBlend.valid()) {
                 ENGINE_LOG_WARN_ONCE("[RHI] blend pipeline creation failed; falls back to opaque");
             }
         }
     }
-    if (transparent && m_rhiPipelineBlend.valid()) return m_rhiPipelineBlend;
-    return m_rhiPipeline;
+    if (transparent && m_rhiPipelineStateBlend.valid()) return m_rhiPipelineStateBlend;
+    return m_rhiPipelineState;
 }
 
 // D5：线框管线（solid 着色器 + PolygonMode::Line）。仅静态布局（动画模型布局不同，不支持）。
-void MeshPass::ensureWirePipeline(rhi::IRHIDevice* device, int displayMode) {
+void MeshPass::ensureWirePipeline(rhi::IRenderDevice* device, int displayMode) {
     std::lock_guard<std::mutex> lock(s_rhiResMutex);
-    if (m_rhiPipelineWire.valid()) return;
+    if (m_rhiPipelineStateWire.valid()) return;
     rhi::GraphicsPipelineDesc wdesc;
     wdesc.shaders = {
         { rhi::ShaderStage::Vertex,   "vert_wireframe_rhi" },
@@ -466,22 +481,24 @@ void MeshPass::ensureWirePipeline(rhi::IRHIDevice* device, int displayMode) {
     wdesc.raster.polygonMode            = rhi::PolygonMode::Line;
     wdesc.raster.depthBiasConstantFactor = (displayMode == 2) ? 2.0f : 0.0f;
     wdesc.raster.depthBiasSlopeFactor    = (displayMode == 2) ? 2.0f : 0.0f;
-    m_rhiPipelineWire = device->createPipeline(wdesc);
-    if (!m_rhiPipelineWire.valid()) {
+    wdesc.attachment.samples = RenderSystem::mainTargetSamples(device);   // V3-15 契约
+    m_rhiPipelineStateWire = device->createPipelineState(wdesc);
+    if (!m_rhiPipelineStateWire.valid()) {
         ENGINE_LOG_WARN_ONCE("[RHI] wireframe pipeline creation failed; falls back to shaded");
     }
 }
 
 // D5：线框一遍（bind 线框管线 + 同 VB/IB 重画）。纯线框与"着色+边线"第二遍共用。
 // 恒用静态 VB（m_rhiVB）——LOD/动画的 drawVB 只属于着色路径。
-void MeshPass::recordWireframePass(rhi::IRHICommandList* cmd, const glm::mat4& vp,
+void MeshPass::recordWireframePass(rhi::IDeviceContext* cmd, const glm::mat4& vp,
                                    const std::vector<Matrix>& matModel) {
-    cmd->bindPipeline(m_rhiPipelineWire);
+    cmd->bindPipeline(m_rhiPipelineStateWire);
     cmd->setUniform("uViewProj", rhi::UniformValue::fromMat4(glm::value_ptr(vp)));
     const glm::vec4 wc = wireColorOf();
     cmd->setUniform("uColor", rhi::UniformValue::fromVec4(glm::value_ptr(wc)));
     cmd->bindVertexBuffer(m_rhiVB);
-    if (m_rhiInstanceVB.valid()) cmd->bindVertexBuffer(m_rhiInstanceVB, 1);
+    cmd->bindDynamicVertexBuffer(1, matModel.data(),
+                                 static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
     cmd->bindIndexBuffer(m_rhiIB);
     cmd->drawIndexed(static_cast<uint32_t>(m_mesh_data->indices.size()),
                      static_cast<uint32_t>(matModel.size()));
@@ -554,7 +571,7 @@ static void clusterDecimate(const MeshData& md, float gridScale,
     }
 }
 
-bool MeshPass::ensureLodGeometry(rhi::IRHIDevice* device) {
+bool MeshPass::ensureLodGeometry(rhi::IRenderDevice* device) {
     if (m_lodBuilt) return m_rhiVB1.valid() && m_rhiIB1.valid();
     std::lock_guard<std::mutex> lock(s_rhiResMutex);
     if (m_lodBuilt) return m_rhiVB1.valid() && m_rhiIB1.valid();   // double-check
@@ -589,7 +606,7 @@ bool MeshPass::ensureLodGeometry(rhi::IRHIDevice* device) {
 
 // R1：绑定清单重建——每帧重复的「槽位映射 + 共享缓存查找」只在这里做一次。
 // 换贴图（invalidateTexBinds）或首次绘制时重建；其余帧直接用清单。
-void MeshPass::ensureTexBinds(rhi::IRHIDevice* device) {
+void MeshPass::ensureTexBinds(rhi::IRenderDevice* device) {
     if (m_texBindsBuilt) return;
     m_texBinds.clear();
     m_flagsNormal = m_flagsMetalrough = m_flagsAo = false;
@@ -679,7 +696,7 @@ static glm::vec4 selectionColorOf() {
     return glm::vec4(1.0f, 0.55f, 0.1f, 1.0f);   // CAD 常见橙
 }
 
-bool MeshPass::drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
+bool MeshPass::drawSelection(rhi::IDeviceContext* cmd, const Matrix& viewProj,
                                 const std::vector<Matrix>& matModel, int style) {
     auto* device = RenderSystem::getInstance().rhiDevice();
     if (!device || !cmd) return false;
@@ -688,8 +705,6 @@ bool MeshPass::drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
 
     // H1：按需扩容
     if (!ensureInstanceCapacity(device, matModel.size())) return false;
-    device->updateBuffer(m_rhiInstanceVB, matModel.data(),
-                         static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
 
     const bool anim = hasBones();
     const bool wireStyle = (style != 1) || anim;   // 动画模型一律线框
@@ -709,7 +724,8 @@ bool MeshPass::drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
             odesc.cull      = rhi::CullMode::Front;          // 只画背面 → 轮廓
             odesc.depth     = { true, false };               // 深度只读：被遮挡处不出描边
             odesc.blend     = { false };
-            m_rhiOutlinePipeline = device->createPipeline(odesc);
+            odesc.attachment.samples = RenderSystem::mainTargetSamples(device);   // V3-15 契约
+            m_rhiOutlinePipeline = device->createPipelineState(odesc);
             if (!m_rhiOutlinePipeline.valid()) {
                 ENGINE_LOG_WARN_ONCE("[SEL] outline pipeline creation failed");
                 return false;
@@ -746,7 +762,7 @@ bool MeshPass::drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
             wdesc.depth     = { true, false };
             wdesc.blend     = { false };
             wdesc.raster.polygonMode = rhi::PolygonMode::Line;
-            m_rhiWirePipelineAnim = device->createPipeline(wdesc);
+            m_rhiWirePipelineAnim = device->createPipelineState(wdesc);
             if (!m_rhiWirePipelineAnim.valid()) {
                 ENGINE_LOG_WARN_ONCE("[SEL] anim wire pipeline creation failed");
                 return false;
@@ -764,13 +780,14 @@ bool MeshPass::drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
             wdesc.depth     = { true, false };
             wdesc.blend     = { false };
             wdesc.raster.polygonMode = rhi::PolygonMode::Line;
-            m_rhiSelWirePipeline = device->createPipeline(wdesc);
+            wdesc.attachment.samples = RenderSystem::mainTargetSamples(device);   // V3-15 契约
+            m_rhiSelWirePipeline = device->createPipelineState(wdesc);
             if (!m_rhiSelWirePipeline.valid()) {
                 ENGINE_LOG_WARN_ONCE("[SEL] wire pipeline creation failed");
                 return false;
             }
         }
-        const rhi::PipelineHandle wirePipe = anim ? m_rhiWirePipelineAnim : m_rhiSelWirePipeline;
+        const rhi::PipelineStateHandle wirePipe = anim ? m_rhiWirePipelineAnim : m_rhiSelWirePipeline;
         if (!wirePipe.valid()) return false;
         cmd->bindPipeline(wirePipe);
         cmd->setUniform("uViewProj", rhi::UniformValue::fromMat4(glm::value_ptr(vp)));
@@ -785,14 +802,199 @@ bool MeshPass::drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
     } else {
         cmd->bindVertexBuffer(m_rhiVB);
     }
-    if (m_rhiInstanceVB.valid()) cmd->bindVertexBuffer(m_rhiInstanceVB, 1);
+    cmd->bindDynamicVertexBuffer(1, matModel.data(),
+                                  static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
     cmd->bindIndexBuffer(m_rhiIB);
     cmd->drawIndexed(static_cast<uint32_t>(m_mesh_data->indices.size()),
                      static_cast<uint32_t>(matModel.size()));
     return true;
 }
 
-bool MeshPass::drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline,
+// ================= v5：帧图 emit（Build 期；与上面两条录制路径逐段同源）=================
+
+// drawImpl 的 Build 版：du 组装/LOD/SRB/骨骼逐行同源；差异仅在——
+// uniform 进 arena（下标）、实例矩阵进 arena I 区（不建 legacy 实例缓冲）、
+// 步级常量由 ScenePass 在步上 pack（此处不碰 [0,64)）。
+bool MeshPass::emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+                               const Matrix& viewProj, const std::vector<Matrix>& matModel,
+                               uint32_t flags, float opacity) {
+    auto& rs = RenderSystem::getInstance();
+    if (!device || matModel.empty()) return false;
+
+    const bool anim = hasBones();
+    ensureGpuResources(device);
+    if (!m_rhiPipelineState.valid() || !m_rhiVB.valid() || !m_rhiIB.valid()) return false;
+    if (anim && !ensureAnimResources(device)) return false;
+
+    // LOD（E4）：与 drawImpl 同判据
+    rhi::BufferHandle drawVB = anim ? m_rhiVBAnim : m_rhiVB;
+    rhi::BufferHandle drawIB = m_rhiIB;
+    uint32_t drawIndexCount = static_cast<uint32_t>(m_mesh_data->indices.size());
+    {
+        const auto& st = rs.settings();
+        if (!anim && st.lodEnabled && !matModel.empty()) {
+            const float* m0 = matModel[0].buffer();
+            const glm::vec3 center(m0[12], m0[13], m0[14]);
+            const glm::vec3 d = center - rs.activeCameraPos();
+            if (std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) > st.lodDistance
+                && ensureLodGeometry(device)) {
+                drawVB = m_rhiVB1;
+                drawIB = m_rhiIB1;
+                drawIndexCount = m_lod1Tris * 3;
+            }
+        }
+    }
+
+    const bool transparent = (opacity < 0.999f);
+    rhi::PipelineStateHandle pipe = ensureDrawPipeline(device, anim, transparent);
+
+    // ---- 绘制级 uniform（与 drawImpl 逐行同源）----
+    engine::DrawUniforms du{};
+    auto light = Light::GlobalLight();
+    du.lightPosition_isOpen = glm::vec4(light.position,
+                                        (flags & DrawOption::LIGHT_OPEN) ? 1.0f : 0.0f);
+    du.lightDirection_cosTheta = glm::vec4(light.direction, light.cosTheta);
+    du.lightAmbient  = glm::vec4(light.ambient, 0);
+    du.lightDiffuse  = glm::vec4(light.diffuse, 0);
+    du.lightSpecular = glm::vec4(light.specular, 0);
+    du.cameraPos     = glm::vec4(Camera::GetCamera().getPossition(), 0);
+    du.materialAmbient  = m_material->ambient;
+    du.materialDiffuse  = m_material->diffuse;
+    du.materialSpecular = m_material->specular;
+    du.materialParams   = glm::vec4(m_material->metallic, m_material->roughness, 0, m_material->ao);
+    const rhi::TextureHandle shadowTex = rs.shadowTexture();
+    du.lightVP = Matrix::toMatrix(rs.shadowLightVP());
+    du.misc    = glm::vec4(opacity, shadowTex.valid() ? 1.0f : 0.0f, 0.0f, 0.0f);
+
+    ensureTexBinds(device);
+    // SRB 查包（Build 期主线程；与 drawImpl 同缓存同锁）
+    rhi::ShaderBindingHandle srb{};
+    {
+        std::lock_guard<std::mutex> lk(m_srbMutex);
+        auto it = m_srbByPipe.find(pipe.id);
+        if (it == m_srbByPipe.end()) {
+            rhi::ShaderBindingDesc sd{};
+            for (const auto& tb : m_texBinds) {
+                if (tb.slot < 4) {
+                    sd.textures[tb.slot] = tb.th;
+                    sd.textureCount = std::max(sd.textureCount, tb.slot + 1);
+                }
+            }
+            srb = device->createShaderBinding(pipe, sd);
+            m_srbByPipe[pipe.id] = srb;
+        } else {
+            srb = it->second;
+        }
+    }
+
+    rhi::DrawPacket p{};
+    p.pipeline      = pipe;
+    p.srb           = srb;
+    p.dynTex        = shadowTex;                       // 槽 4：逐帧阴影贴图
+    p.vb            = drawVB;
+    p.ib            = drawIB;
+
+    // 步级常量 uViewProj（mat4@0，幂等写入 stepPush）：同一相机同一步内所有
+    // model 值相同，重复 pack 无害——这一步是"决定"在 Build 期的落点，缺失则
+    // stepPush 全零、整个步的绘制用零投影矩阵（画出错位置/消失）。
+    device->packStepUniform(pipe, "uViewProj",
+                            rhi::UniformValue::fromMat4(glm::value_ptr(Matrix::toMatrix(viewProj))),
+                            graph.stepMutable(stepIdx));
+    p.indexCount    = drawIndexCount;
+    p.instanceCount = static_cast<uint32_t>(matModel.size());
+    p.uniforms      = graph.arena.allocUniforms(&du, sizeof(du));
+    p.instances     = graph.arena.allocInstances(matModel.data(),
+                          static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
+    if (anim) {
+        p.bones = graph.arena.allocBones(m_matBone->data(),
+                                         static_cast<uint32_t>(boneCount() * sizeof(glm::mat4)));
+    }
+    // 每对象 push 段 [64,128)：uClipPlane/uHighlight/uHover（与 drawImpl 同值同序）
+    {
+        uint8_t block[rhi::kPushObjectSize] = {};
+        bool any = false;
+        const auto& st = rs.settings();
+        const glm::vec4 clipPlane = st.clipPlaneEnabled
+            ? glm::vec4(st.clipPlaneNormal[0], st.clipPlaneNormal[1],
+                        st.clipPlaneNormal[2], st.clipPlaneDistance)
+            : glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        if (device->packDrawUniform(pipe, "uClipPlane",
+                                    rhi::UniformValue::fromVec4(glm::value_ptr(clipPlane)), block)) any = true;
+        const glm::vec4 hl = highlightValueOf(flags);
+        if (device->packDrawUniform(pipe, "uHighlight",
+                                    rhi::UniformValue::fromVec4(glm::value_ptr(hl)), block)) any = true;
+        const glm::vec4 hv = hoverValueOf(flags);
+        if (device->packDrawUniform(pipe, "uHover",
+                                    rhi::UniformValue::fromVec4(glm::value_ptr(hv)), block)) any = true;
+        p.pushOff = any ? graph.arena.allocPush(block, sizeof(block)) : 0;
+    }
+    graph.stepMutable(stepIdx).draws.push_back(std::move(p));
+    return true;
+}
+
+// drawShadow 的 Build 版（uLightMat 是步级常量——由 ShadowPass pack 在步上）。
+bool MeshPass::emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+                               rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP,
+                               const std::vector<Matrix>& matModel) {
+    (void)lightVP;
+    if (!device || !shadowPipeline.valid() || matModel.empty()) return false;
+    ensureGpuResources(device);
+    if (!m_rhiVB.valid() || !m_rhiIB.valid()) return false;
+
+    // E6：动画影子跟随（蒙皮深度管线；资源不可用退 bind pose——与 drawShadow 同）
+    rhi::BufferHandle drawVB = m_rhiVB;
+    if (hasBones() && ensureAnimResources(device) && !m_rhiShadowPipelineAnim.valid()) {
+        std::lock_guard<std::mutex> lock(s_rhiResMutex);
+        if (!m_rhiShadowPipelineAnim.valid()) {
+            rhi::GraphicsPipelineDesc sdesc;
+            sdesc.shaders = {
+                { rhi::ShaderStage::Vertex,   "vert_shadow_rhi_anim" },
+                { rhi::ShaderStage::Fragment, "frag_shadow_rhi" },
+            };
+            sdesc.vertexLayout.stride = 16 * sizeof(float);
+            sdesc.vertexLayout.instanceStride = sizeof(Matrix);
+            sdesc.vertexLayout.attributes = {
+                { 0, rhi::VertexFormat::Float3, 0,  false },
+                { 1, rhi::VertexFormat::Float3, 12, false },
+                { 2, rhi::VertexFormat::Float2, 24, false },
+                { 3, rhi::VertexFormat::Float4, 32, false },
+                { 4, rhi::VertexFormat::Float4, 48, false },
+                { 5, rhi::VertexFormat::Float4, 0,  true },
+                { 6, rhi::VertexFormat::Float4, 16, true },
+                { 7, rhi::VertexFormat::Float4, 32, true },
+                { 8, rhi::VertexFormat::Float4, 48, true },
+            };
+            sdesc.primitive = rhi::PrimitiveType::Triangles;
+            sdesc.cull      = rhi::CullMode::Back;
+            sdesc.depth     = { true, true };
+            sdesc.attachment.colorCount  = 0;
+            sdesc.attachment.depthFormat = rhi::Format::Depth32F;
+            m_rhiShadowPipelineAnim = device->createPipelineState(sdesc);
+        }
+    }
+    const bool animShadow = hasBones() && m_rhiShadowPipelineAnim.valid();
+    if (animShadow) {
+        shadowPipeline = m_rhiShadowPipelineAnim;
+        drawVB = m_rhiVBAnim;
+    }
+
+    rhi::DrawPacket p{};
+    p.pipeline      = shadowPipeline;
+    p.vb            = drawVB;
+    p.ib            = m_rhiIB;
+    p.indexCount    = static_cast<uint32_t>(m_mesh_data->indices.size());
+    p.instanceCount = static_cast<uint32_t>(matModel.size());
+    p.instances     = graph.arena.allocInstances(matModel.data(),
+                          static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
+    if (animShadow) {
+        p.bones = graph.arena.allocBones(m_matBone->data(),
+                                         static_cast<uint32_t>(boneCount() * sizeof(glm::mat4)));
+    }
+    graph.stepMutable(stepIdx).draws.push_back(std::move(p));
+    return true;
+}
+
+bool MeshPass::drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadowPipeline,
                              const Matrix& lightVP, const std::vector<Matrix>& matModel) {
     auto& rs = RenderSystem::getInstance();
     auto* device = rs.rhiDevice();
@@ -804,8 +1006,6 @@ bool MeshPass::drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowP
 
     // H1：按需扩容
     if (!ensureInstanceCapacity(device, matModel.size())) return false;
-    device->updateBuffer(m_rhiInstanceVB, matModel.data(),
-                         static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
 
     // E6：动画模型影子跟随——蒙皮顶点进深度图（静态管线/静态 VB 只能出 bind pose）
     rhi::BufferHandle drawVB = m_rhiVB;
@@ -838,7 +1038,7 @@ bool MeshPass::drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowP
                 sdesc.depth     = { true, true };
                 sdesc.attachment.colorCount  = 0;
                 sdesc.attachment.depthFormat = rhi::Format::Depth32F;
-                m_rhiShadowPipelineAnim = device->createPipeline(sdesc);
+                m_rhiShadowPipelineAnim = device->createPipelineState(sdesc);
             }
         }
         if (m_rhiShadowPipelineAnim.valid()) {
@@ -860,14 +1060,15 @@ bool MeshPass::drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowP
     }
 
     cmd->bindVertexBuffer(drawVB, 0);
-    cmd->bindVertexBuffer(m_rhiInstanceVB, 1);
+    cmd->bindDynamicVertexBuffer(1, matModel.data(),
+                                 static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
     cmd->bindIndexBuffer(m_rhiIB);
     cmd->drawIndexed(static_cast<uint32_t>(md->indices.size()),
                      static_cast<uint32_t>(matModel.size()));
     return true;
 }
 
-bool MeshPass::drawPick(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline,
+bool MeshPass::drawPick(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle pickPipeline,
                            const Matrix& viewProj, const std::vector<Matrix>& matModel,
                            uint16_t pickID) {
     auto& rs = RenderSystem::getInstance();
@@ -884,7 +1085,6 @@ bool MeshPass::drawPick(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipel
         ENGINE_LOG_WARN_ONCE("[RHI] pick: instance count exceeds buffer capacity");
         return false;
     }
-    device->updateBuffer(m_rhiInstanceVB, matModel.data(), instBytes);
 
     cmd->bindPipeline(pickPipeline);
 
@@ -901,7 +1101,8 @@ bool MeshPass::drawPick(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipel
     cmd->setUniform("uPickColor", rhi::UniformValue::fromVec4(pickColor));
 
     cmd->bindVertexBuffer(m_rhiVB, 0);
-    cmd->bindVertexBuffer(m_rhiInstanceVB, 1);
+    cmd->bindDynamicVertexBuffer(1, matModel.data(),
+                                  static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
     cmd->bindIndexBuffer(m_rhiIB);
     cmd->drawIndexed(static_cast<uint32_t>(md->indices.size()),
                      static_cast<uint32_t>(matModel.size()));

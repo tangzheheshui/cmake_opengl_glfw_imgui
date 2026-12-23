@@ -31,7 +31,7 @@
 #include <vulkan/vulkan.h>
 #endif
 
-namespace rhi { class IRHIDevice; }
+namespace rhi { class IRenderDevice; }
 
 class GlfwHost {
 public:

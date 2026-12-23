@@ -13,7 +13,8 @@
 #ifndef VkDevice_h
 #define VkDevice_h
 
-#include "../IRHIDevice.h"
+#include "../IRenderDevice.h"
+#include "../detail/CommandUnitPool.h"
 #include "../detail/DeletionQueue.h"
 #include "../detail/HandleTable.h"
 #include "VulkanDescriptors.h"
@@ -27,13 +28,14 @@
 #include <functional>
 #include <memory>
 #include <thread>
+#include <shared_mutex>
 #include <mutex>
 
 namespace rhi {
 
 class VulkanCommandList;
 
-class VulkanDevice final : public IRHIDevice {
+class VulkanDevice final : public IRenderDevice {
 public:
     // C1a：由 DeviceDesc 构造（RHI 不碰 GLFW）。surface 来源优先级
     // externalSurface → desc.createSurface(instance) → 按平台自建；
@@ -51,21 +53,19 @@ public:
 
     BufferHandle   createBuffer(const BufferDesc& desc) override;
     TextureHandle  createTexture(const TextureDesc& desc) override;
-    PipelineHandle createPipeline(const GraphicsPipelineDesc& desc) override;
+    PipelineStateHandle createPipelineState(const GraphicsPipelineDesc& desc) override;
     UniformBlockHandle createUniformBlock(uint32_t size) override;
-    void updateBuffer(BufferHandle buffer, const void* data,
-                      uint32_t size, uint32_t offset = 0) override;
 
     // v2 对象级销毁（B0）：槽位保留为失效，句柄 id 不复用
     void destroyBuffer(BufferHandle) override;
     void destroyTexture(TextureHandle) override;
-    void destroyPipeline(PipelineHandle) override;
+    void destroyPipelineState(PipelineStateHandle) override;
     void destroyUniformBlock(UniformBlockHandle) override;
 
     // V3-1：句柄有效性（HandleTable 的 id 范围 + gen 校验）
     bool alive(BufferHandle h)   const override;
     bool alive(TextureHandle h)  const override;
-    bool alive(PipelineHandle h) const override;
+    bool alive(PipelineStateHandle h) const override;
 
     // v2 离屏渲染目标 + 同步回读（B4）
     RenderTargetHandle createRenderTarget(const RenderTargetDesc& desc) override;
@@ -84,20 +84,29 @@ public:
     FramebufferSize framebufferSize() const override { return _size; }
     void present() override;   // vkQueuePresentKHR（离屏 no-op）
 
-    IRHICommandList* commandList() override;
-    // V3-6：附加命令列表（先于主列表提交；GL 后端返回主列表本身）
-    IRHICommandList* createCommandList() override;
-    // 多线程录制：附加命令列表池（设备持有，pass 借用）
-    void ensureWorkCommandLists(int count) override;
-    IRHICommandList* workCommandList(int index) override;
-    // V3-9：结束工作列表生命周期（延迟到 GPU 用完再释放）
-    void destroyCommandList(IRHICommandList* list) override;
+    IDeviceContext* immediateContext() override;
+    IDeviceContext* createContext(bool deferred) override;
+    void destroyContext(IDeviceContext*) override {}   // 上下文随设备存活（v4 缓存语义）
+    // ---- v5：帧图（数据驱动录制）----
+    bool supportsFrameGraph() const override { return true; }
+    void bindFrameArena(FrameArena& arena) override;
+    bool packStepUniform(PipelineStateHandle pipeline, const char* name,
+                         const UniformValue& value, RenderStep& step) override;
+    bool packDrawUniform(PipelineStateHandle pipeline, const char* name,
+                         const UniformValue& value, uint8_t (&block)[kPushObjectSize]) override;
+    // v4 SRB：轻量版——缓存静态纹理槽（槽位语义同 bindTexture 0..3）
+    ShaderBindingHandle createShaderBinding(PipelineStateHandle pipeline,
+                                            const ShaderBindingDesc& desc) override;
+    void destroyShaderBinding(ShaderBindingHandle) override {}
+    const TextureHandle* shaderBindingTextures(ShaderBindingHandle h, uint32_t& count) const;
+    // v4：immediate 收编 deferred 命令缓冲（executeCommandLists 内部调用）
+    void queuePendingCommandBuffer(VkCommandBuffer cb);
     // 设备级命令池（一次性提交用；命令列表各自持有私有池）
     VkCommandPool commandPool() const { return _commandPool; }
     uint32_t      queueFamily() const { return _queueFamily; }
     uint64_t nativeBuffer(BufferHandle h)   const override;
     uint64_t nativeTexture(TextureHandle h) const override;
-    uint64_t nativePipeline(PipelineHandle h) const override;
+    uint64_t nativePipeline(PipelineStateHandle h) const override;
     bool nativeHandles(NativeHandles& out) const override;
 
     // 内部访问（VulkanCommandList 使用）
@@ -111,11 +120,14 @@ public:
     PFN_vkCmdEndRenderingKHR   endRenderingFn() const { return _vkEndRendering; }
 
     // 后端内部资源访问（句柄 id = 下标+1，同 GL 后端约定）
-    const VulkanBufferRes&   bufferRes(BufferHandle h) const { return _buffers.get(h.id); }
-    const VulkanPipelineRes& pipelineRes(PipelineHandle h) const { return _pipelines.get(h.id); }
-    const VulkanTextureRes&  textureRes(TextureHandle h) const { return _textures.get(h.id); }
-    const VkUniformBlockRes& uniformBlockRes(UniformBlockHandle h) const { return _uniformBlocks.get(h.id); }
-    const VulkanRenderTargetRes& renderTargetRes(RenderTargetHandle h) const { return _renderTargets.get(h.id); }
+    VulkanBufferRes   bufferRes(BufferHandle h) const { return _buffers.get(h.id); }   // v4 按值
+    // v4：命令流 updateBuffer 用（staging 拷贝目标）
+    VkBuffer  bufferVk(BufferHandle h)  const { return _buffers.get(h.id).buffer; }
+    uint32_t  bufferSize(BufferHandle h) const { return _buffers.get(h.id).size; }
+    VulkanPipelineRes pipelineRes(PipelineStateHandle h) const { return _pipelines.get(h.id); }   // v4 按值
+    VulkanTextureRes  textureRes(TextureHandle h) const { return _textures.get(h.id); }   // v4 按值
+    VkUniformBlockRes uniformBlockRes(UniformBlockHandle h) const { return _uniformBlocks.get(h.id); }   // v4 按值
+    VulkanRenderTargetRes renderTargetRes(RenderTargetHandle h) const { return _renderTargets.get(h.id); }   // v4 按值
     VulkanTextureRes&       textureResMut(TextureHandle h) { return _textures.get(h.id); }
     UniformBlockHandle defaultUniformBlock() const { return _defaultUniformBlock; }
     VkPipelineLayout   pipelineLayout() const { return _descs.pipelineLayout(); }
@@ -124,6 +136,13 @@ public:
     // ---- V3-14：命令列表按帧槽位自持 uniform 环，设备只提供创建期资源 ----
     VulkanMemoryAllocator* memAllocator() { return &_memAlloc; }
     uint32_t           minUboAlignment() const { return _descs.minAlign(); }
+    // ---- v5：帧图 arena（翻译器使用；单 buffer 四段 + per-slot set0）----
+    VkDescriptorSet arenaFrameSet(uint32_t slot) const {
+        return slot < _arena.size() ? _arena[slot].frameSet : VK_NULL_HANDLE;
+    }
+    VkBuffer arenaInstanceBuffer(uint32_t slot) const {
+        return slot < _arena.size() ? _arena[slot].buffer : VK_NULL_HANDLE;
+    }
     bool createFrameSet(VkBuffer ringBuffer, uint32_t tag, VkDescriptorSet& outSet) {
         return _descs.createFrameSet(ringBuffer, tag, outSet);
     }
@@ -166,6 +185,8 @@ private:
     void createSwapchainObjects();   // swapchain + views + depth（B1：无 renderpass/framebuffer）
     void destroySwapchainObjects();
     void createCommandObjects();
+    IDeviceContext* createUnitList();   // 单元池工厂：建一条可独立录制的列表
+    void setupUnitPool();               // 把工厂挂到 _units（初始化期调用一次）
     void createSyncObjects();
     void createDescriptorObjects();  // 描述符布局/池 + 帧 uniform 环（委托 VulkanDescriptors）
     // A1: Validation Layer + Debug Utils
@@ -180,6 +201,12 @@ private:
     void drainDeferredGpuWork();
     void createWhiteFallbackTexture();
     VkFormat findDepthFormat() const;
+    // v5：帧图 arena（per-slot 单 buffer 四段 + set0；init 期一次建好）
+    void createFrameArena();
+    // v5：packStep/packDraw 共用的 名字→偏移/类型 解析 + 写块（反射表同源 setUniform）
+    bool packUniformResolve(PipelineStateHandle pipeline, const char* name,
+                            const UniformValue& value, uint32_t& outOffset, uint32_t& outSize,
+                            bool& outIsMat4);
     // 一次性提交：临时命令缓冲上执行录制回调并等待完成（纹理上传等初始化用）
     void submitOneTime(std::function<void(VkCommandBuffer)> record, std::function<void()> onComplete = nullptr);
 
@@ -211,6 +238,18 @@ private:
     VkCommandPool _commandPool = VK_NULL_HANDLE;
     // V3-4：每槽位 命令缓冲 + fence + image-available 信号量
     VulkanFrames _frames;
+
+    // v5：帧图 arena —— 每帧槽一份持久映射大 buffer（U/B/I/P 四段）+ 指向它的 set0。
+    // 替代"每命令列表每槽 1MB 环"：全帧动态数据集中一处，描述符经济 1/N。
+    // 生命周期与设备同；Build 期脏写安全由槽位轮转保证（fence 已等的槽才可写）。
+    struct ArenaSlot {
+        VkBuffer        buffer    = VK_NULL_HANDLE;
+        VulkanMemAlloc  mem;
+        void*           mapped    = nullptr;
+        VkDescriptorSet frameSet  = VK_NULL_HANDLE;   // set0：binding0=绘制数据/binding1=骨骼
+        uint32_t        totalBytes = 0;
+    };
+    std::vector<ArenaSlot> _arena;   // 下标 = 帧槽位
 
     // A3: 物理设备能力（初始化时探测一次）
     VulkanCaps _caps;
@@ -246,9 +285,20 @@ private:
 
     bool     _frameSubmitted = false;   // C1b 语义：endFrame 已提交，present 可执行
     // V3-0：帧号（非 swapchain image 下标）。延迟销毁队列的时基：
-    // destroy* 登记 _frameCount + kLagFrames，beginFrame 在 fence 等待后 flush。
+    // destroy* 登记 _frameCount + deleteLagFrames()，beginFrame 在 fence 等待后 flush。
     uint64_t _frameCount     = 0;
     detail::DeletionQueue _delQueue;
+
+    // 删除登记的滞后帧数。硬规则：lag ≥ 帧在飞数（第 N 帧登记，第 N+lag 帧
+    // 的 beginFrame 等的是第 N+lag-槽数 帧的 fence，lag = 槽数时刚好保证 GPU 用完）。
+    // 取 max(槽数, kLagFrames)：槽数 2 时与旧常量等价；将来 3 帧在飞
+    // （Metal 风格）自动跟随；shutdown 期 _frames 已回收（槽数 0）时回落
+    // 常量，不早于旧值。
+    uint64_t deleteLagFrames() const {
+        const uint64_t slots = _frames.slotCount();
+        const uint64_t lag   = detail::DeletionQueue::kLagFrames;
+        return slots > lag ? slots : lag;
+    }
 
     detail::HandleTable<VulkanBufferRes>   _buffers;
     detail::HandleTable<VulkanPipelineRes> _pipelines;
@@ -273,7 +323,15 @@ private:
     PFN_vkCmdEndRenderingKHR   _vkEndRendering = nullptr;
 
     std::unique_ptr<VulkanCommandList> _commandList;
-    std::vector<std::unique_ptr<VulkanCommandList>> _workLists;   // V3-6 工作列表（多线程录制的并行列表池）
+    // v4：immediate.executeCommandLists 登记的待提交缓冲（任务号序 = 提交序）；
+    // endFrame 消费（补 present 屏障后一次 vkQueueSubmit）。
+    std::vector<VkCommandBuffer> _pendingCmdBuffers;
+    // v4 SRB：绑定包缓存（随设备存活，槽位不复用）
+    struct ShaderBindingRes { TextureHandle textures[4]; uint32_t count = 0; };
+    std::vector<ShaderBindingRes> _shaderBindings;
+    mutable std::shared_mutex _srbMutex;   // v4：SRB 表跨 worker 并发（首帧惰性创建）
+    // v3：录制单元池（簿记与将来的 Metal/D3D12 共用，见 detail/CommandUnitPool.h）
+    detail::CommandUnitPool _units;
 
     // 资源创建锁：稳态下资源都在主线程建；但首帧的新对象可能由录制 worker
     // 惰性创建（画到才建），而 VulkanMemoryAllocator / 句柄表不加锁 → 必须串行化。

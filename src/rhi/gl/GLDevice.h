@@ -8,7 +8,7 @@
 #ifndef GLDevice_h
 #define GLDevice_h
 
-#include "../IRHIDevice.h"
+#include "../IRenderDevice.h"
 #include "../detail/DeletionQueue.h"
 #include "../detail/HandleTable.h"
 #include "GLProgram.h"
@@ -72,7 +72,7 @@ struct GLPipeline {
     GraphicsPipelineDesc desc;
 };
 
-class GLDevice final : public IRHIDevice {
+class GLDevice final : public IRenderDevice {
 public:
     // C1a：宿主已创建 GL 上下文并 current；RHI 不创建窗口/上下文。
     // desc.window.swapBuffers 由宿主提供（present 用）。
@@ -89,22 +89,23 @@ public:
     BufferHandle   createBuffer(const BufferDesc& desc) override;
     UniformBlockHandle createUniformBlock(uint32_t size) override;
     TextureHandle  createTexture(const TextureDesc& desc) override;
-    PipelineHandle createPipeline(const GraphicsPipelineDesc& desc) override;
+    PipelineStateHandle createPipelineState(const GraphicsPipelineDesc& desc) override;
+    // v4：内部辅助（非契约）——GLCommandList::updateBuffer 的立即实现体
     void updateBuffer(BufferHandle buffer, const void* data,
-                      uint32_t size, uint32_t offset = 0) override;
+                      uint32_t size, uint32_t offset = 0);
 
     // v2 对象级销毁（B0）：槽位保留为失效，句柄 id 不复用
     void destroyBuffer(BufferHandle) override;
     void destroyTexture(TextureHandle) override;
-    void destroyPipeline(PipelineHandle) override;
+    void destroyPipelineState(PipelineStateHandle) override;
 
     // V3-1：句柄有效性（HandleTable 的 id 范围 + gen 校验）
     bool alive(BufferHandle h)   const override;
     bool alive(TextureHandle h)  const override;
-    bool alive(PipelineHandle h) const override;
+    bool alive(PipelineStateHandle h) const override;
     bool alive(SamplerHandle h)  const override;
 
-    // ---- v2 独立采样器（B2；接口在 IRHIDevice，此前 GL 返回空实现）----
+    // ---- v2 独立采样器（B2；接口在 IRenderDevice，此前 GL 返回空实现）----
     SamplerHandle createSampler(const SamplerDesc& desc) override;
     void destroySampler(SamplerHandle h) override;
     // 把显式创建的独立采样器关联到纹理（B2：GL 后端内部扩展，不在冻结契约内；
@@ -130,18 +131,25 @@ public:
     FramebufferSize framebufferSize() const override { return _size; }
     void present() override;   // 调 desc.window.swapBuffers（宿主回调）
 
-    IRHICommandList* commandList() override;
+    IDeviceContext* immediateContext() override;
+    IDeviceContext* createContext(bool deferred) override;   // GL：deferred 即主上下文（立即执行）
+    void destroyContext(IDeviceContext*) override {}
+    // v4 SRB：轻量版——缓存静态纹理槽
+    ShaderBindingHandle createShaderBinding(PipelineStateHandle pipeline,
+                                            const ShaderBindingDesc& desc) override;
+    void destroyShaderBinding(ShaderBindingHandle) override {}
+    const TextureHandle* shaderBindingTextures(ShaderBindingHandle h, uint32_t& count) const;
 
     uint64_t nativeBuffer(BufferHandle h)   const override;
     uint64_t nativeTexture(TextureHandle h) const override;
     uint64_t nativeSampler(SamplerHandle h) const override;
-    uint64_t nativePipeline(PipelineHandle h) const override;
+    uint64_t nativePipeline(PipelineStateHandle h) const override;
 
     // 内部访问（GLCommandList 使用）
     const GLBuffer&   buffer(BufferHandle h) const;
     const GLTexture&  texture(TextureHandle h) const;   // 注意：GL 的 buffer/texture 是独立 id 空间，不可混用
     const GLSampler&  sampler(SamplerHandle h) const;
-    const GLPipeline& pipeline(PipelineHandle h) const;
+    const GLPipeline& pipeline(PipelineStateHandle h) const;
     const GLRenderTarget& renderTarget(RenderTargetHandle h) const;
     // B2：设备上是否存在显式创建的独立采样器。false 时 bindTexture 完全
     // 不触碰 GL_SAMPLER_BINDING 状态，保证遗留路径行为零变化。
@@ -178,6 +186,9 @@ private:
     detail::HandleTable<GLRenderTarget> _renderTargets;   // B4
 
     std::unique_ptr<GLCommandList> _commandList;
+    // v4 SRB：绑定包缓存（随设备存活，槽位不复用）
+    struct GLShaderBinding { TextureHandle tex[4]; uint32_t count = 0; };
+    std::vector<GLShaderBinding> _shaderBindings;
 };
 
 } // namespace rhi

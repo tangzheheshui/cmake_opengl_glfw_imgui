@@ -9,7 +9,7 @@
 #include "log/LogMacros.h"
 #include "model.h"
 #include "RenderSystem.h"
-#include "rhi/IRHIDevice.h"
+#include "rhi/IRenderDevice.h"
 #include "fs/FilePathUtil.h"
 #include "Utf8IOSystem.h"
 #include <chrono>

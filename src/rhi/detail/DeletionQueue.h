@@ -21,10 +21,12 @@ namespace detail {
 
 class DeletionQueue {
 public:
-    // 帧滞后期：资源登记后至少经过 kLagFrames 帧才真正销毁。
-    // Vulkan 端帧在飞 = 2（V3-4）：登记帧的提交后还要再等一帧才轮回到同一
-    // 槽位，所以必须 lag=2 才能保证销毁时 GPU 一定用完（GL 端帧号每帧推进，
-    // 多等一帧只是延后回收，无副作用）。
+    // 帧滞后期（下限默认值）：资源登记后至少经过 lag 帧才真正销毁。
+    // 硬规则：lag ≥ 帧在飞数——第 N 帧登记，第 N+lag 帧 beginFrame 等的是
+    // 第 N+lag-槽数 帧的 fence，lag = 帧在飞数时刚好保证 GPU 用完。
+    // VK 端取 max(槽数, 本常量)（VulkanDevice::deleteLagFrames），将来 3 帧
+    // 在飞（Metal 风格）自动跟随；GL 端无显式帧在飞，用本常量作驱动侧
+    // 缓冲的安全边际（帧号每帧推进，多等只是延后回收）。
     static constexpr uint64_t kLagFrames = 2;
 
     // 登记一个到期销毁回调。dueFrame 通常为 currentFrame + kLagFrames。

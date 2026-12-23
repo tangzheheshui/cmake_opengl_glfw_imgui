@@ -23,7 +23,9 @@ bool FrameUniformRing::init(VkDevice device, VulkanMemoryAllocator* allocator,
 bool FrameUniformRing::createBuffer(uint32_t bytes) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size        = bytes;
-    bi.usage       = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+    bi.usage       = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
+                   | VK_BUFFER_USAGE_TRANSFER_SRC_BIT    // v4：命令流 updateBuffer 的 staging 复用
+                   | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
     bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     if (vkCreateBuffer(_device, &bi, nullptr, &_buffer) != VK_SUCCESS) {
         ENGINE_LOG_ERROR("[VK] uniform ring vkCreateBuffer failed (%u bytes)", bytes);

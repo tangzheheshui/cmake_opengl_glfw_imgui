@@ -107,6 +107,7 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
       <div class="nitem" data-p="s3"><span class="n">03</span><span><span class="nt">两个缓冲与帧槽位</span><span class="nd">为什么是 2 个</span></span></div>
       <div class="nitem" data-p="s4"><span class="n">04</span><span><span class="nt">100 个对象分线程</span><span class="nd">任务 → 工作列表 → 池</span></span></div>
       <div class="nitem" data-p="s5"><span class="n">05</span><span><span class="nt">GL 与 VK 共用一套</span><span class="nd">一份业务代码，两种执行</span></span></div>
+      <div class="nitem" data-p="s6"><span class="n">06</span><span><span class="nt">线程与命令单元</span><span class="nd">在哪管理 · 怎么创建 · 和谁关联</span></span></div>
     </nav>
     <div class="navfoot">设计背景见 <a href="架构设计.html">架构设计</a></div>
   </aside>
@@ -475,7 +476,7 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
           <text class="d" x="64" y="458">一个 GL 上下文同一时刻只能被一个线程持有。</text>
           <text class="d" x="64" y="482">可以把它搬到别的线程，但仍然是「一次一个」。</text>
           <text class="d" x="64" y="508">所以 GL 路径没有 worker，全部在主线程执行。</text>
-          <text class="d2" x="64" y="540">MT 门禁：backend == Vulkan 才放行 → GL 永远走串行分支</text>
+          <text class="d2" x="64" y="540">MT 门禁：maxParallelRecordings &gt; 1 才放行（能力查询）→ GL 自报 1，恒串行</text>
           <text class="d2" x="64" y="566">同一份代码，GL 只是不拆，画面结果一致</text>
           <text class="d2" x="64" y="592">sRGB 编码 / 视口翻转 / 深度语义 都在 GLCommandList 内处理</text>
 
@@ -504,9 +505,96 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
 
           <rect class="bx" x="840" y="650" width="720" height="140" rx="10"/>
           <text class="t2" x="864" y="680">一处差异</text>
-          <text class="d" x="864" y="706">· 并行只对 VK 成立：GL 立即执行、单上下文，只能串行。</text>
+          <text class="d" x="864" y="706">· 并行只对「自报并行录制能力」的后端成立（VK；Metal/D3D12 接入即生效）。</text>
           <text class="d" x="864" y="730">  上层不用分支——门禁在后端能力里，GL 自动退化为串行。</text>
           <text class="d2" x="864" y="760">换后端只改 --backend；业务代码一行不动。</text>
+        </svg>
+      </section>
+
+      <!-- ================= 06 线程与命令单元 ================= -->
+      <section class="screen" id="s6">
+        <svg viewBox="0 0 1600 820" preserveAspectRatio="xMidYMid meet">
+          <text class="h" x="40" y="40">线程与命令单元：在哪管理 · 怎么创建 · 和谁关联</text>
+          <text class="d" x="40" y="64">线程是常驻服务，单元是跨帧复用的设备资产；两者只在「submit 那一刻」通过任务闭包对上号。</text>
+
+          <!-- ① 线程管理 -->
+          <text class="t2" x="40" y="104">① 线程在哪管理（常驻，与帧无关）</text>
+          <rect class="bx cpu" x="40" y="116" width="500" height="104" rx="10"/>
+          <text class="t2" x="64" y="144">主线程（RenderSystem::renderFrame）</text>
+          <text class="d" x="64" y="168">beginFrame → 拾取 → 场景 record → UI → endFrame → present</text>
+          <text class="d" x="64" y="190">剔除 / 排序 / 生成任务表 / 分发 / 提交，全在主线程</text>
+
+          <rect class="bx cpu" x="570" y="116" width="520" height="104" rx="10"/>
+          <text class="t2" x="594" y="144">线程池 = RenderSystem::threadPool()</text>
+          <text class="d" x="594" y="168">数量跟随 mtThreads（变化即重建，按 maxParallelRecordings 裁剪）</text>
+          <text class="d" x="594" y="190">唯一持有点；pass 经 record(pool) 借用，不存储</text>
+
+          <rect class="bx cpu" x="1120" y="116" width="440" height="104" rx="10"/>
+          <text class="t2" x="1144" y="144">池本体 core/threadPool.h（30 行）</text>
+          <text class="d" x="1144" y="168">常驻 worker ×N + 互斥队列 + 原子 pending 计数</text>
+          <text class="d2" x="1144" y="190">弹闭包执行，做完领下一个 → 负载自动均衡</text>
+
+          <!-- ② 创建链 -->
+          <text class="t2" x="40" y="252">② 命令单元怎么创建（一次创建，跨帧复用）</text>
+          <rect class="bx" x="40" y="264" width="300" height="104" rx="10"/>
+          <text class="t2" x="190" y="292" text-anchor="middle">VulkanDevice 初始化</text>
+          <text class="d" x="190" y="316" text-anchor="middle">setupUnitPool()：把工厂挂给单元池</text>
+          <text class="d2" x="190" y="338" text-anchor="middle">之后设备只回答「怎么建一条单元」</text>
+          <line class="ln" x1="344" y1="316" x2="372" y2="316" marker-end="url(#a)"/>
+          <rect class="bx grp" x="376" y="264" width="330" height="104" rx="10"/>
+          <text class="t2" x="541" y="292" text-anchor="middle">acquireRecordUnits(n)（每帧）</text>
+          <text class="d" x="541" y="316" text-anchor="middle">主线程按任务数扩容；返回实际条数</text>
+          <text class="d2" x="541" y="338" text-anchor="middle">条数 &lt; 任务数 → 整帧退回内联（顺序不变）</text>
+          <line class="ln" x1="710" y1="316" x2="738" y2="316" marker-end="url(#a)"/>
+          <rect class="bx grp" x="742" y="264" width="330" height="104" rx="10"/>
+          <text class="t2" x="907" y="292" text-anchor="middle">detail::CommandUnitPool（簿记）</text>
+          <text class="d" x="907" y="316" text-anchor="middle">数量 / 帧开始通知 / 按创建序收集 / 延迟回收</text>
+          <text class="d2" x="907" y="338" text-anchor="middle">与 API 无关——Metal / D3D12 共用同一份</text>
+          <line class="ln" x1="1076" y1="316" x2="1104" y2="316" marker-end="url(#a)"/>
+          <rect class="bx vk" x="1108" y="264" width="452" height="104" rx="10"/>
+          <text class="t vk" x="1334" y="292" text-anchor="middle">工厂 createUnitList → VulkanCommandList</text>
+          <text class="d" x="1334" y="316" text-anchor="middle">私有 VkCommandPool + 每槽 VkCommandBuffer + uniform 环</text>
+          <text class="d2" x="1334" y="338" text-anchor="middle">帧中途扩容会补一次 beginFrameSlot；销毁随设备</text>
+          <text class="d2" x="40" y="398">GL 后端：工厂为空，acquireRecordUnits 返回 0 → 上层整帧内联主列表（立即执行，天然串行）。</text>
+
+          <!-- ③ 组织 -->
+          <text class="t2" x="40" y="434">③ 怎么组织：设备的单元池——下标 = 任务序 = 提交序</text>
+          <rect class="bx" x="40" y="446" width="1520" height="76" rx="10"/>
+          <rect class="bx vk" x="64" y="462" width="160" height="44" rx="8"/>
+          <text class="ct" x="144" y="490" text-anchor="middle" fill="#c9b8ff">L0 阴影</text>
+          <rect class="bx vk" x="240" y="462" width="160" height="44" rx="8"/>
+          <text class="ct" x="320" y="490" text-anchor="middle" fill="#c9b8ff">L1 清屏+地面</text>
+          <text class="l" x="424" y="490">…</text>
+          <rect class="bx vk" x="452" y="462" width="160" height="44" rx="8"/>
+          <text class="ct" x="532" y="490" text-anchor="middle" fill="#c9b8ff">L2 不透明块 0</text>
+          <rect class="bx vk" x="628" y="462" width="160" height="44" rx="8"/>
+          <text class="ct" x="708" y="490" text-anchor="middle" fill="#c9b8ff">L3 不透明块 1</text>
+          <text class="l" x="812" y="490">…</text>
+          <rect class="bx vk" x="840" y="462" width="160" height="44" rx="8"/>
+          <text class="ct" x="920" y="490" text-anchor="middle" fill="#c9b8ff">Lk 选中叠加</text>
+          <line class="ln" x1="1016" y1="484" x2="1048" y2="484" marker-end="url(#a)"/>
+          <text class="d" x="1058" y="489">按创建序收集（collectRecorded）</text>
+          <rect class="bx vk" x="1330" y="462" width="206" height="44" rx="8"/>
+          <text class="ct" x="1433" y="490" text-anchor="middle" fill="#c9b8ff">主列表（永远最后）</text>
+          <text class="d" x="40" y="546">每帧 beginFrame → beginAll(slot)：每条单元重置本槽命令缓冲、uniform 环、绑定缓存与 owner 线程标记；单元本体不销毁。</text>
+
+          <!-- ④ 关联 -->
+          <text class="t2" x="40" y="586">④ 一帧内怎么关联：单元跟着任务走，线程只是执行者</text>
+          <rect class="bx" x="40" y="600" width="760" height="148" rx="10"/>
+          <text class="t2" x="64" y="628">主线程 · submit 那一刻定关联</text>
+          <text class="d" x="64" y="654">闭包捕获 [任务 t_i, 单元 recordUnit(i)]——下标即提交位次</text>
+          <text class="d" x="64" y="678">全部闭包交池队列；主线程只 waitAll，不录</text>
+          <text class="d2" x="64" y="704">关联在 submit 时一次定死，之后线程间不再有任何协商</text>
+          <text class="d2" x="64" y="726">拾取 / UI 叠加录主列表（设备拥有，永远最后提交）</text>
+
+          <rect class="bx" x="830" y="600" width="730" height="148" rx="10"/>
+          <text class="t2" x="854" y="628">worker · 只执行闭包</text>
+          <text class="d" x="854" y="654">弹到哪个闭包就录哪条单元——vkCmd* 只写该单元本槽缓冲</text>
+          <text class="d" x="854" y="678">claimThread 校验：一条单元一帧内只许一个线程碰</text>
+          <text class="d2" x="854" y="704">「哪条线程录哪条单元」每帧漂移——单元认任务，不认线程</text>
+          <text class="d2" x="854" y="726">Vulkan 只要求「同一时刻一个线程」，不要求「固定一个线程」</text>
+
+          <text class="t2" x="40" y="790">提交：collectRecorded（创建序）→ 本帧用过的单元 → 主列表 → 一次 vkQueueSubmit → GPU 按数组顺序执行 = 任务序</text>
         </svg>
       </section>
     </div>

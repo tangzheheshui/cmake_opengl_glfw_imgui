@@ -56,22 +56,19 @@ BufferHandle VulkanDevice::createBuffer(const BufferDesc& desc) {
     return h;
 }
 
-void VulkanDevice::updateBuffer(BufferHandle buffer, const void* data,
-                            uint32_t size, uint32_t offset) {
-    if (!_buffers.alive(buffer) || !data) return;
-    VulkanBufferRes& b = _buffers.get(buffer.id);
-    if (!b.mapped || offset + size > b.size) return;   // 已销毁 / 越界保护
-    std::memcpy(static_cast<uint8_t*>(b.mapped) + offset, data, size);
-}
-
+// P1：destroy* 与 create* 共用 _createMutex——句柄表 alloc/free、_delQueue、
+// 内存分配器都非线程安全，而录制 worker 经 MeshPass::ensureInstanceCapacity
+// 等惰性路径就能调到 destroyBuffer/createBuffer。此前 destroy 侧无锁，
+// 全靠"flush 只在 beginFrame"的时序侥幸；帧中 flush 或多 worker 并发销毁即坏。
 void VulkanDevice::destroyBuffer(BufferHandle h) {
+    std::lock_guard<std::recursive_mutex> lk(_createMutex);
     if (!_buffers.alive(h)) return;
     VulkanBufferRes& b = _buffers.get(h.id);
     if (!b.buffer) return;
     VkBuffer buf = b.buffer;
     VulkanMemAlloc mem = b.memAlloc;
     _buffers.free(h.id);
-    _delQueue.push(_frameCount + detail::DeletionQueue::kLagFrames,
+    _delQueue.push(_frameCount + deleteLagFrames(),
                    [this, buf, mem] {
                        vkDestroyBuffer(_device, buf, nullptr);
                        _memAlloc.free(mem);
@@ -79,6 +76,7 @@ void VulkanDevice::destroyBuffer(BufferHandle h) {
 }
 
 void VulkanDevice::destroyTexture(TextureHandle h) {
+    std::lock_guard<std::recursive_mutex> lk(_createMutex);   // 同 destroyBuffer（P1）
     if (!_textures.alive(h)) return;
     VulkanTextureRes& t = _textures.get(h.id);
     if (!t.image) return;
@@ -87,7 +85,7 @@ void VulkanDevice::destroyTexture(TextureHandle h) {
     VkSampler sm = t.sampler;
     VulkanMemAlloc mem = t.memAlloc;
     _textures.free(h.id);
-    _delQueue.push(_frameCount + detail::DeletionQueue::kLagFrames,
+    _delQueue.push(_frameCount + deleteLagFrames(),
                    [this, img, view, sm, mem] {
                        if (sm)   vkDestroySampler(_device, sm, nullptr);
                        if (view) vkDestroyImageView(_device, view, nullptr);
@@ -96,19 +94,21 @@ void VulkanDevice::destroyTexture(TextureHandle h) {
                    });
 }
 
-void VulkanDevice::destroyPipeline(PipelineHandle h) {
+void VulkanDevice::destroyPipelineState(PipelineStateHandle h) {
+    std::lock_guard<std::recursive_mutex> lk(_createMutex);   // 同 destroyBuffer（P1）
     if (!_pipelines.alive(h)) return;
     VulkanPipelineRes& p = _pipelines.get(h.id);
     if (p.pipeline) {
         VkPipeline pipe = p.pipeline;
         // V3-0：管线可能被帧在飞的命令引用，同样延迟销毁
-        _delQueue.push(_frameCount + detail::DeletionQueue::kLagFrames,
+        _delQueue.push(_frameCount + deleteLagFrames(),
                        [this, pipe] { vkDestroyPipeline(_device, pipe, nullptr); });
     }
     _pipelines.free(h.id);   // 标记 dead + gen++（swapchain 重建不复活）
 }
 
 void VulkanDevice::destroyUniformBlock(UniformBlockHandle h) {
+    std::lock_guard<std::recursive_mutex> lk(_createMutex);   // 句柄表非线程安全（P1）
     if (!_uniformBlocks.alive(h)) return;
     if (h.id == _defaultUniformBlock.id) {
         ENGINE_LOG_WARN_ONCE("[VK] destroyUniformBlock: device default block is device-owned, ignored");
@@ -282,6 +282,8 @@ RenderTargetHandle VulkanDevice::createRenderTarget(const RenderTargetDesc& desc
 }
 
 void VulkanDevice::destroyRenderTarget(RenderTargetHandle h) {
+    // recursive 锁：内部转调 destroyTexture（P1）
+    std::lock_guard<std::recursive_mutex> lk(_createMutex);
     if (!_renderTargets.alive(h)) return;
     VulkanRenderTargetRes& rt = _renderTargets.get(h.id);
     if (rt.colorTex.valid()) destroyTexture(rt.colorTex);
@@ -290,7 +292,7 @@ void VulkanDevice::destroyRenderTarget(RenderTargetHandle h) {
         VkImage img = rt.msaaColorImage;
         VkImageView view = rt.msaaColorView;
         VulkanMemAlloc mem = rt.msaaColorMem;
-        _delQueue.push(_frameCount + detail::DeletionQueue::kLagFrames,
+        _delQueue.push(_frameCount + deleteLagFrames(),
                        [this, img, view, mem] {
                            if (view) vkDestroyImageView(_device, view, nullptr);
                            if (img)  vkDestroyImage(_device, img, nullptr);
@@ -301,7 +303,7 @@ void VulkanDevice::destroyRenderTarget(RenderTargetHandle h) {
         VkImageView view = rt.depthView;
         VkImage img = rt.depthImage;
         VulkanMemAlloc mem = rt.depthMemAlloc;
-        _delQueue.push(_frameCount + detail::DeletionQueue::kLagFrames,
+        _delQueue.push(_frameCount + deleteLagFrames(),
                        [this, view, img, mem] {
                            if (view) vkDestroyImageView(_device, view, nullptr);
                            vkDestroyImage(_device, img, nullptr);

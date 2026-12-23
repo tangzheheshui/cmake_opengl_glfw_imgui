@@ -172,7 +172,7 @@ bool VulkanDevice::beginFrame() {
         // 现在整块复用是安全的；offset 0 留给"没调 setDrawUniforms 的绘制"。
         // 命令列表各自归零本槽位的 uniform 环并开始录制
         if (_commandList) _commandList->beginFrameSlot(_frames.index());
-        for (auto& l : _workLists) l->beginFrameSlot(_frames.index());
+        _units.beginAll(_frames.index());
     }
     return _frameActive;
 }
@@ -186,19 +186,18 @@ void VulkanDevice::endFrame() {
 
     // V3-6：提交顺序 = 用过的工作列表（按创建顺序）→ 主列表。
     // 主列表最后执行，负责最终呈现屏障（UI 叠加也录在它上面）。
-    std::vector<VkCommandBuffer> cbs;
-    cbs.reserve(_workLists.size() + 1);
-    for (auto& l : _workLists) {
-        if (l->used()) cbs.push_back(l->commandBuffer());
-    }
+    // V3-6 / v3：提交顺序 = 本帧录过内容的录制单元（按创建顺序）→ 主列表。
+    // 顺序来自 detail::CommandUnitPool，与池的扩容时机无关，也与后端无关。
+    // v4：待提交缓冲由 immediate.executeCommandLists 登记（分发器 waitAll 后
+    // 按任务号序调用——数组序即执行序）。串行路径无登记，只提交主列表。
+    std::vector<VkCommandBuffer>& cbs = _pendingCmdBuffers;
+    cbs.reserve(cbs.size() + 1);
     VkCommandBuffer cb = _commandList ? _commandList->commandBuffer() : VK_NULL_HANDLE;
     if (cb == VK_NULL_HANDLE) return;
+    static_cast<VulkanCommandList*>(_commandList.get())->recordEndBarrier();   // 主列表同样补尾部屏障（UI 写入对下一帧可见）
     recordPresentBarrier(cb);
     VK_CHECK(vkEndCommandBuffer(cb));
     cbs.push_back(cb);
-    for (auto& l : _workLists) {
-        if (l->used()) VK_CHECK(vkEndCommandBuffer(l->commandBuffer()));
-    }
 
     // 每个 swapchain image 使用独立的 render-done semaphore：
     // presentation 完成前不能复用同一个 binary semaphore（VUID-...-00067）
@@ -227,13 +226,14 @@ void VulkanDevice::endFrame() {
         }
         VK_CHECK(submitResult);
     }
+    _pendingCmdBuffers.clear();
     _frameSubmitted = true;   // C1b：present() 消费该标志
     _frames.advance();        // 下一帧换槽位（本帧 GPU 未完成前不覆盖它）
 
     // ---- --dump-frame=N：第 N 帧回读整帧 PPM（渲染链路验证）----
     // 必须在 present 之前执行：此时图像仍处于 acquired 状态，布局转换合法。
     if (_desc.dumpFrame > 0) dumpFrameReadback();
-    // C1b：present 由 IRHIDevice::present() 独立执行（GL 宿主 swapBuffers 与
+    // C1b：present 由 IRenderDevice::present() 独立执行（GL 宿主 swapBuffers 与
     // VK vkQueuePresentKHR 同一入口），endFrame 只负责 submit
 }
 
@@ -402,7 +402,7 @@ VkImageView VulkanDevice::currentColorView() const {
 // 之后保持不变，每帧补一条同布局的访问链屏障（前帧写 → 本帧读写）。
 void VulkanDevice::recordBeginPassBarriers(VkCommandBuffer cb, const RenderPassDesc& desc) {
     _swapchain.recordBeginPassBarriers(cb, _imageIndex, desc.clearColor, desc.clearDepth,
-                                       desc.firstSwapchainUse);
+                                       desc.firstDefaultTargetUse);
 }
 
 
@@ -428,66 +428,200 @@ bool VulkanDevice::nativeHandles(NativeHandles& out) const {
     return true;
 }
 
-IRHICommandList* VulkanDevice::commandList() {
+IDeviceContext* VulkanDevice::immediateContext() {
     return _commandList.get();
+}
+
+// ---- v4：deferred 上下文（跟线程走）——池簿记复用 detail::CommandUnitPool ----
+IDeviceContext* VulkanDevice::createContext(bool deferred) {
+    if (!deferred || _deviceLost) return immediateContext();
+    const int n = _units.ensure(_units.count() + 1);
+    return n > 0 ? _units.at(n - 1) : immediateContext();
+}
+
+// ---- v4 SRB（轻量版）：缓存静态纹理槽；随设备存活，槽位不复用 ----
+ShaderBindingHandle VulkanDevice::createShaderBinding(PipelineStateHandle pipeline,
+                                                      const ShaderBindingDesc& desc) {
+    (void)pipeline;   // 管线用于将来按资源签名校验（当前绑定仅纹理槽）
+    std::unique_lock<std::shared_mutex> lk(_srbMutex);   // worker 惰性创建并发
+    ShaderBindingRes r{};
+    for (uint32_t i = 0; i < 4 && i < desc.textureCount; ++i) r.textures[i] = desc.textures[i];
+    r.count = desc.textureCount > 4 ? 4 : desc.textureCount;
+    _shaderBindings.push_back(r);
+    ShaderBindingHandle h;
+    h.id  = static_cast<uint32_t>(_shaderBindings.size());
+    h.gen = 1;
+    return h;
+}
+
+const TextureHandle* VulkanDevice::shaderBindingTextures(ShaderBindingHandle h, uint32_t& count) const {
+    std::shared_lock<std::shared_mutex> lk(_srbMutex);   // 与惰性创建并发
+    if (!h.valid() || h.id == 0 || h.id > _shaderBindings.size()) return nullptr;
+    const ShaderBindingRes& r = _shaderBindings[h.id - 1];
+    count = r.count;
+    return r.textures;
+}
+
+void VulkanDevice::queuePendingCommandBuffer(VkCommandBuffer cb) {
+    _pendingCmdBuffers.push_back(cb);
+}
+
+// ================= v5：帧图 arena + Build 期 uniform 打包 =================
+
+// per-slot 持久映射单 buffer（U/B/I/P 四段）。创建模式与 FrameUniformRing 相同
+//（HOST_VISIBLE|HOST_COHERENT 持久映射），但全帧共享一份——替代"每命令列表每槽
+// 1MB 环"。set0 复用 createFrameSet（单 buffer 双 binding 机制平移）。
+void VulkanDevice::createFrameArena() {
+    const uint32_t slots = _frames.slotCount();
+    if (slots == 0) return;
+    _arena.resize(slots);
+    for (uint32_t s = 0; s < slots; ++s) {
+        ArenaSlot& a = _arena[s];
+        a.totalBytes = 2u * 1024 * 1024          // U：绘制数据块（256B × 8000 draws）
+                     + 256 * 1024                // B：骨骼块（6400B × 40 个动画模型/帧）
+                     + 512 * 1024                // I：实例矩阵（64B × 8000）
+                     + 256 * 1024;               // P：每对象 push 段（64B × 4096）
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size        = a.totalBytes;
+        bi.usage       = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+        bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (vkCreateBuffer(_device, &bi, nullptr, &a.buffer) != VK_SUCCESS) {
+            ENGINE_LOG_ERROR("[VK] frame arena vkCreateBuffer failed (slot %u)", s);
+            a.buffer = VK_NULL_HANDLE;
+            continue;
+        }
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(_device, a.buffer, &req);
+        a.mem = _memAlloc.alloc(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+                                    | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        if (!a.mem.valid() || !a.mem.mapped) {
+            ENGINE_LOG_ERROR("[VK] frame arena memory alloc failed (slot %u)", s);
+            vkDestroyBuffer(_device, a.buffer, nullptr);
+            a.buffer = VK_NULL_HANDLE;
+            continue;
+        }
+        if (vkBindBufferMemory(_device, a.buffer, a.mem.memory, a.mem.offset) != VK_SUCCESS) {
+            ENGINE_LOG_ERROR("[VK] frame arena vkBindBufferMemory failed (slot %u)", s);
+            _memAlloc.free(a.mem);
+            a.mem = VulkanMemAlloc{};
+            vkDestroyBuffer(_device, a.buffer, nullptr);
+            a.buffer = VK_NULL_HANDLE;
+            continue;
+        }
+        a.mapped = a.mem.mapped;
+        if (!_descs.createFrameSet(a.buffer, s, a.frameSet)) {
+            ENGINE_LOG_ERROR("[VK] frame arena set0 creation failed (slot %u)", s);
+        }
+        std::memset(a.mapped, 0, a.totalBytes);
+    }
+    if (!_arena.empty() && _arena[0].buffer != VK_NULL_HANDLE) {
+        ENGINE_LOG_INFO("[VK] frame arena: %u slot(s) x %u bytes (graph path ready)",
+                        slots, _arena[0].totalBytes);
+    }
+}
+
+// 每帧 Build 前由分发器调用：把当前槽位的映射地址 + 四区配置绑给图。
+// 配置与 legacy 环语义逐项对齐：U/B 定长块（尾部清零）、零块预留、动态偏移对齐。
+void VulkanDevice::bindFrameArena(FrameArena& arena) {
+    const uint32_t slot = _frames.index();
+    if (slot >= _arena.size() || !_arena[slot].mapped) return;
+    const uint32_t uboAlign = minUboAlignment();
+    FrameArena::RegionCfg u{}, b{}, i{}, p{};
+    u.capBytes  = 2u * 1024 * 1024; u.align = uboAlign; u.zeroBytes = kDrawUniformsSize; u.blockBytes = kDrawUniformsSize;
+    b.capBytes  = 256 * 1024;       b.align = uboAlign; b.zeroBytes = kBoneDataSize;    b.blockBytes = kBoneDataSize;
+    i.capBytes  = 512 * 1024;       i.align = 64;       i.zeroBytes = 64;
+    p.capBytes  = 256 * 1024;       p.align = 64;       p.zeroBytes = 64;
+    arena.bindBacking(_arena[slot].mapped, _arena[slot].totalBytes, u, b, i, p);
+}
+
+// 名字→偏移/类型解析（setUniform 的反射表同源）。返回 false = 该管线未用此名。
+bool VulkanDevice::packUniformResolve(PipelineStateHandle pipeline, const char* name,
+                                     const UniformValue& value, uint32_t& outOffset,
+                                     uint32_t& outSize, bool& outIsMat4) {
+    if (!pipeline.valid()) return false;
+    for (const auto& u : _pipelines.get(pipeline.id).uniformTable) {
+        if (std::strcmp(u.name, name) != 0) continue;
+        outOffset = u.offset;
+        outSize   = u.size;
+        outIsMat4 = u.isMat4;
+        return true;
+    }
+    (void)value;
+    return false;   // 帧图路径的管线都走反射表；未命中按"未用"处理（与 setUniform
+                    // 的回退映射不同——Build 期静默跳过比写错位置安全）
+}
+
+// 步级常量写入 stepPush（128B 全块；[64,128) 由调用方语义保证不再触碰）。
+bool VulkanDevice::packStepUniform(PipelineStateHandle pipeline, const char* name,
+                                   const UniformValue& value, RenderStep& step) {
+    uint32_t off = 0, size = 0; bool isMat4 = false;
+    if (!packUniformResolve(pipeline, name, value, off, size, isMat4)) return false;
+    if (off + (isMat4 ? 64u : 16u) > kPushBlockSize) return false;
+    float* dst = reinterpret_cast<float*>(step.stepPush + off);
+    if (isMat4) {
+        std::memcpy(dst, value.data, 16 * sizeof(float));
+        if (needsReversedZFix(name)) applyReversedZCorrection(dst);
+    } else if (value.type == UniformValue::Type::Vec3) {
+        std::memcpy(dst, value.data, 3 * sizeof(float));
+        dst[3] = 1.0f;                      // 与 setUniform 的 Vec3 约定一致
+    } else {
+        const uint32_t n = std::min<uint32_t>(size ? size / 4 : 4, 4u);
+        std::memcpy(dst, value.data, n * sizeof(float));
+    }
+    return true;
+}
+
+// 每对象段写入调用方的 64B 块（块内偏移 = push 绝对偏移 - 64）。
+bool VulkanDevice::packDrawUniform(PipelineStateHandle pipeline, const char* name,
+                                   const UniformValue& value, uint8_t (&block)[kPushObjectSize]) {
+    uint32_t off = 0, size = 0; bool isMat4 = false;
+    if (!packUniformResolve(pipeline, name, value, off, size, isMat4)) return false;
+    if (off < kPushStepConstSize) return false;   // [0,64) 是步级常量区，emit 侧误用
+    const uint32_t rel = off - kPushStepConstSize;
+    if (rel + (isMat4 ? 64u : 16u) > kPushObjectSize) return false;
+    float* dst = reinterpret_cast<float*>(block + rel);
+    if (isMat4) {
+        std::memcpy(dst, value.data, 16 * sizeof(float));
+        if (needsReversedZFix(name)) applyReversedZCorrection(dst);
+    } else if (value.type == UniformValue::Type::Vec3) {
+        std::memcpy(dst, value.data, 3 * sizeof(float));
+        dst[3] = 1.0f;
+    } else {
+        const uint32_t n = std::min<uint32_t>(size ? size / 4 : 4, 4u);
+        std::memcpy(dst, value.data, n * sizeof(float));
+    }
+    return true;
 }
 
 VkCommandBuffer VulkanDevice::commandBuffer() const {
     return _commandList ? _commandList->commandBuffer() : VK_NULL_HANDLE;
 }
 
-// V3-6：附加命令列表。一帧内先于主列表提交，语义与"按顺序录在同一列表上"一致。
-// 列表对象由设备持有（一次创建、逐帧复用），不适合每帧新建。
-IRHICommandList* VulkanDevice::createCommandList() {
-    auto list = std::make_unique<VulkanCommandList>(this);
+// v3：单元工厂 —— 设备只回答"怎么建一条可独立录制的列表"。
+// 数量管理、帧开始通知、提交顺序、延迟回收都在 detail::CommandUnitPool 里，
+// 与将来的 Metal / D3D12 共用同一份簿记（新增后端不必再写一遍）。
+IDeviceContext* VulkanDevice::createUnitList() {
+    auto list = std::make_unique<VulkanCommandList>(this, /*deferred*/true);
     if (!list->initCommandBuffers(_frames.slotCount())) {
-        ENGINE_LOG_WARN_ONCE("[VK] additional command list init failed; fallback to primary");
-        return commandList();
+        ENGINE_LOG_WARN_ONCE("[VK] record unit init failed; falling back to inline recording");
+        return nullptr;
     }
-    VulkanCommandList* raw = list.get();
-    _workLists.push_back(std::move(list));
-    // 若本帧已 begin（beginFrame 已过才创建），补一次 beginFrameSlot，
+    VulkanCommandList* raw = list.release();
+    // 若本帧已 begin（池扩容发生在帧中途），补一次 beginFrameSlot：
     // 否则本帧录制会拿到"未 begin"的命令缓冲（VUID-vkCmd*-commandBuffer-recording）
     if (_frameActive) raw->beginFrameSlot(_frames.index());
     return raw;
 }
 
-// 多线程录制：附加命令列表池（每条独立主级列表，按创建顺序提交）。
-// 设备持有池，pass 借用：ensure 扩到 count，再按下标借。复用 createCommandList
-// 的创建逻辑（含本帧已 begin 时的 beginFrameSlot 补丁）。
-void VulkanDevice::ensureWorkCommandLists(int count) {
-    while (static_cast<int>(_workLists.size()) < count) {
-        createCommandList();
-    }
+void VulkanDevice::setupUnitPool() {
+    _units.setFactory([this] { return createUnitList(); });
 }
 
-IRHICommandList* VulkanDevice::workCommandList(int index) {
-    if (index < 0 || index >= static_cast<int>(_workLists.size())) return commandList();
-    return _workLists[static_cast<size_t>(index)].get();
-}
 
-// 工作列表销毁：从列表集合摘除，对象（含命令缓冲）等 GPU 用完再释放。
-// 放在延迟队列里是为了覆盖"销毁发生在录制中途/本帧尚未提交"的情况。
-void VulkanDevice::destroyCommandList(IRHICommandList* list) {
-    if (!list) return;
-    if (_commandList && list == _commandList.get()) {
-        ENGINE_LOG_WARN_ONCE("[VK] destroyCommandList: primary list is device-owned, ignored");
-        return;
-    }
-    for (auto it = _workLists.begin(); it != _workLists.end(); ++it) {
-        if (it->get() != list) continue;
-        VulkanCommandList* raw = it->release();
-        _workLists.erase(it);
-        _delQueue.push(_frameCount + detail::DeletionQueue::kLagFrames,
-                       [raw] { delete raw; });
-        return;
-    }
-    ENGINE_LOG_WARN_ONCE("[VK] destroyCommandList: unknown list (ignored)");
-}
 
 
 // V3-3：管线创建/缓存交给 VulkanPipelines；设备只保留句柄表
-PipelineHandle VulkanDevice::createPipeline(const GraphicsPipelineDesc& desc) {
+PipelineStateHandle VulkanDevice::createPipelineState(const GraphicsPipelineDesc& desc) {
     if (_deviceLost) return {};
     std::lock_guard<std::recursive_mutex> lk(_createMutex);   // 首帧可能由录制线程惰性创建
     VulkanPipelineRes res;
@@ -495,7 +629,7 @@ PipelineHandle VulkanDevice::createPipeline(const GraphicsPipelineDesc& desc) {
         return {};
     }
     RhiHandle base = _pipelines.alloc(std::move(res));
-    PipelineHandle h; h.id = base.id; h.gen = base.gen;
+    PipelineStateHandle h; h.id = base.id; h.gen = base.gen;
     return h;
 }
 
@@ -511,14 +645,14 @@ uint64_t VulkanDevice::nativeBuffer(BufferHandle h) const {
 uint64_t VulkanDevice::nativeTexture(TextureHandle h) const {
     return _textures.alive(h) ? reinterpret_cast<uint64_t>(_textures.get(h.id).image) : 0;
 }
-uint64_t VulkanDevice::nativePipeline(PipelineHandle h) const {
+uint64_t VulkanDevice::nativePipeline(PipelineStateHandle h) const {
     return _pipelines.alive(h) ? reinterpret_cast<uint64_t>(_pipelines.get(h.id).pipeline) : 0;
 }
 
 // V3-1：句柄有效性（id 范围 + gen 代际校验）
 bool VulkanDevice::alive(BufferHandle h)   const { return _buffers.alive(h); }
 bool VulkanDevice::alive(TextureHandle h)  const { return _textures.alive(h); }
-bool VulkanDevice::alive(PipelineHandle h) const { return _pipelines.alive(h); }
+bool VulkanDevice::alive(PipelineStateHandle h) const { return _pipelines.alive(h); }
 
 DeviceInfo VulkanDevice::info() const {
     DeviceInfo di;
@@ -559,6 +693,22 @@ DeviceCapabilities VulkanDevice::capabilities() const {
             caps.sRGBSwapchain = true;
             break;
         }
+    }
+
+    // v3：录制模型（上层据此决定拆批，不再判断 backend()）。
+    // 并行录制上限 = 可用的 CPU 线程数 - 1（主线程负责提交与等待），封顶 8：
+    // 每条录制单元自带一套帧内数据环，上限太高会白占显存。
+    uint32_t hw = std::thread::hardware_concurrency();
+    if (hw == 0) hw = 2;
+    caps.maxParallelRecordings = (hw > 1) ? (hw - 1) : 1;
+    if (caps.maxParallelRecordings > 8) caps.maxParallelRecordings = 8;
+    caps.framesInFlight        = _frames.slotCount();
+    caps.deferredSubmit        = true;   // 录制只写缓冲，endFrame 单次提交
+
+    {   // 颜色附件最大采样数（framebufferColorSampleCounts 最高置位）
+        const VkSampleCountFlags sc = _caps.props.limits.framebufferColorSampleCounts;
+        for (uint32_t s = 64u; s >= 1u; s >>= 1)
+            if (sc & s) { caps.maxColorSamples = s; break; }
     }
 
     caps.details = _caps.toCapabilities();

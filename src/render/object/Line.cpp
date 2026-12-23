@@ -19,8 +19,8 @@
 #include <glm/gtc/type_ptr.hpp>
 #include "../RenderSystem.h"
 #include "../scene.h"
-#include "rhi/IRHIDevice.h"
-#include "rhi/IRHICommandList.h"
+#include "rhi/IRenderDevice.h"
+#include "rhi/IDeviceContext.h"
 #include "../camera/camera.h"
 
 void Line::setData(const std::vector<glm::vec3> &points, const std::vector<unsigned int> &indices) {
@@ -34,7 +34,7 @@ void Line::refreshViewport() {
     if (!device) return;
     // 两端统一：问当前命令列表的视口像素尺寸（C2 多视口时即当前 tile）。
     // 后端没记录时退回设置里的提示尺寸。
-    if (auto* cmd = device->commandList()) {
+    if (auto* cmd = device->immediateContext()) {
         uint32_t vw = 0, vh = 0;
         cmd->viewportSize(vw, vh);
         if (vw > 0 && vh > 0) {
@@ -102,32 +102,13 @@ void Line::rebuildExpandData() {
     }
 }
 
-void Line::uploadExpandData(rhi::IRHIDevice* device) {
-    const uint32_t vbBytes = static_cast<uint32_t>(m_rhiVerts.size() * sizeof(ExpandVertex));
-    const uint32_t ibBytes = static_cast<uint32_t>(m_rhiIndices.size() * sizeof(unsigned int));
-    if (!m_rhiVB.valid()) {
-        rhi::BufferDesc vbDesc;
-        vbDesc.size = vbBytes;
-        vbDesc.usage = rhi::BUF_VERTEX;
-        vbDesc.initialData = m_rhiVerts.data();
-        m_rhiVB = device->createBuffer(vbDesc);
-
-        rhi::BufferDesc ibDesc;
-        ibDesc.size = ibBytes;
-        ibDesc.usage = rhi::BUF_INDEX;
-        ibDesc.initialData = m_rhiIndices.data();
-        m_rhiIB = device->createBuffer(ibDesc);
-        return;
-    }
-    // v1 契约：buffer 大小固定为首次创建时尺寸（见 docs/架构设计.html），
-    // setData 扩容超限时后端 updateBuffer 越界保护会拒绝（与原路径行为一致）
-    if (vbBytes > 0 && ibBytes > 0) {
-        device->updateBuffer(m_rhiVB, m_rhiVerts.data(), vbBytes);
-        device->updateBuffer(m_rhiIB, m_rhiIndices.data(), ibBytes);
-    }
+void Line::uploadExpandData(rhi::IRenderDevice* device, rhi::IDeviceContext* ctx) {
+    // v4：数据随 draw 经 bindDynamicVertexBuffer/IndexBuffer 直通上下文帧内环
+    //（pass 内安全；每上下文私有环，帧槽位复用）——不再使用持久 VB/IB。
+    (void)device; (void)ctx;
 }
 
-bool Line::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
+bool Line::draw(rhi::IDeviceContext* cmd, const Matrix &mtx) {
     auto* device = RenderSystem::getInstance().rhiDevice();
     if (!device || m_points.empty() || m_indices.empty()) {
         return false;
@@ -144,34 +125,36 @@ bool Line::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
         || m_rhiBakedViewportH != m_rhiViewportH;
     if (needBake) {
         rebuildExpandData();
-        uploadExpandData(device);
+        uploadExpandData(device, cmd);
         m_rhiBakedViewportW = m_rhiViewportW;
         m_rhiBakedViewportH = m_rhiViewportH;
         m_rhiDirty = false;
     }
-    if (!m_rhiPipeline.valid() || !m_rhiVB.valid() || !m_rhiIB.valid()) {
+    if (!m_rhiPipelineState.valid() || !m_rhiVB.valid() || !m_rhiIB.valid()) {
         return false;
     }
 
     // cmd 由调用方传入（多线程录制：每批对象录到各自的命令列表）
     // 注：Line 在 NormalPass / RhiScene 的 render pass 内部被调用（GL 下状态机可嵌套；
     // Vulkan 后端时这里变为向当前 pass 录制，不再单独 beginRenderPass）
-    cmd->bindPipeline(m_rhiPipeline);
+    cmd->bindPipeline(m_rhiPipelineState);
 
     glm::mat4 vp = Matrix::toMatrix(mtx);
     cmd->setUniform("uMatrixMVP", rhi::UniformValue::fromMat4(glm::value_ptr(vp)));
     cmd->setUniform("uColor", rhi::UniformValue::fromVec3(&m_color.x));
 
-    cmd->bindVertexBuffer(m_rhiVB);
-    cmd->bindIndexBuffer(m_rhiIB);
+    cmd->bindDynamicVertexBuffer(0, m_rhiVerts.data(),
+                                 static_cast<uint32_t>(m_rhiVerts.size() * sizeof(ExpandVertex)));
+    cmd->bindDynamicIndexBuffer(m_rhiIndices.data(),
+                                static_cast<uint32_t>(m_rhiIndices.size() * sizeof(unsigned int)));
     cmd->drawIndexed(static_cast<uint32_t>(m_rhiIndices.size()));
     return true;
 }
 
-void Line::ensureGpuResources(rhi::IRHIDevice* device) {
+void Line::ensureGpuResources(rhi::IRenderDevice* device) {
     // 管线：D1 宽线着色器（vert_line_rhi / frag_line_rhi，GL/VK 各自变体同名）。
     // 展开后为三角形图元；线是细长条带，任何绕序都可能出现 → 关闭裁剪
-    if (!m_rhiPipeline.valid()) {
+    if (!m_rhiPipelineState.valid()) {
         rhi::GraphicsPipelineDesc desc;
         desc.shaders = {
             { rhi::ShaderStage::Vertex,   "vert_line_rhi" },
@@ -188,6 +171,7 @@ void Line::ensureGpuResources(rhi::IRHIDevice* device) {
         desc.cull      = rhi::CullMode::None;
         desc.depth     = { true, true };
         desc.blend     = { true };   // D1 收尾：边缘 AA 的 alpha 渐变需要混合
-        m_rhiPipeline = device->createPipeline(desc);
+        desc.attachment.samples = RenderSystem::mainTargetSamples(device);   // V3-15 契约
+        m_rhiPipelineState = device->createPipelineState(desc);
     }
 }

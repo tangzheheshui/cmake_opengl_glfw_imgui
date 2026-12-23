@@ -17,8 +17,8 @@
 
 #include "RenderSystem.h"
 #include "rhi/RHIFactory.h"
-#include "rhi/IRHIDevice.h"
-#include "rhi/IRHICommandList.h"
+#include "rhi/IRenderDevice.h"
+#include "rhi/IDeviceContext.h"
 #include "color/ColorSpace.h"
 
 // GL 交换回调（静态函数指针形态，匹配 NativeWindow::swapBuffers 签名）
@@ -198,7 +198,7 @@ bool GlfwHost::initImGui(bool useVulkan) {
 #if ENGINE_HAS_VULKAN
     if (useVulkan) {
         auto* dev = RenderSystem::getInstance().rhiDevice();
-        rhi::IRHIDevice::NativeHandles h;
+        rhi::IRenderDevice::NativeHandles h;
         if (!dev || !dev->nativeHandles(h)) {
             std::cout << "VK: no native handles for ImGui" << std::endl;
             return false;
@@ -262,7 +262,7 @@ bool GlfwHost::initImGui(bool useVulkan) {
         }
 
         // UI 在 RHI render pass 内渲染（场景之后）
-        RenderSystem::getInstance().setOverlayRenderer([](rhi::IRHICommandList* cmd) {
+        RenderSystem::getInstance().setOverlayRenderer([](rhi::IDeviceContext* cmd) {
             ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(),
                                             reinterpret_cast<VkCommandBuffer>(cmd->nativeCommandBuffer()));
         });
@@ -270,7 +270,7 @@ bool GlfwHost::initImGui(bool useVulkan) {
     }
 #endif
     // GL：UI 在 renderFrame 的 overlay 合成点绘制（引擎已关 GL_FRAMEBUFFER_SRGB）
-    RenderSystem::getInstance().setOverlayRenderer([](rhi::IRHICommandList*) {
+    RenderSystem::getInstance().setOverlayRenderer([](rhi::IDeviceContext*) {
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     });
     return true;
@@ -298,7 +298,7 @@ void GlfwHost::shutdownImGui(bool useVulkan) {
         ImGui::DestroyContext();
         if (_imguiDescriptorPool != VK_NULL_HANDLE) {
             auto* dev = RenderSystem::getInstance().rhiDevice();
-            rhi::IRHIDevice::NativeHandles h;
+            rhi::IRenderDevice::NativeHandles h;
             if (dev && dev->nativeHandles(h)) {
                 vkDestroyDescriptorPool((VkDevice)h.device, _imguiDescriptorPool, nullptr);
                 _imguiDescriptorPool = VK_NULL_HANDLE;

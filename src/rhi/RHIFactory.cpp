@@ -11,12 +11,12 @@
 
 namespace rhi {
 
-std::unique_ptr<IRHIDevice> RHIFactory::createDevice(const DeviceDesc& desc,
+std::unique_ptr<IRenderDevice> RHIFactory::createDevice(const DeviceDesc& desc,
                                                      std::string* outError) {
     auto fail = [outError](const char* why) {
         if (outError) *outError = why;
         ENGINE_LOG_ERROR("[RHI] createDevice failed: %s", why);
-        return std::unique_ptr<IRHIDevice>();
+        return std::unique_ptr<IRenderDevice>();
     };
 
     if (desc.offscreen && !desc.window.valid()) {

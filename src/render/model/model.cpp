@@ -9,15 +9,16 @@
 #include "log/LogMacros.h"
 #include "model.h"
 #include "RenderSystem.h"
-#include "rhi/IRHIDevice.h"
+#include "rhi/IRenderDevice.h"
 #include "Light.h"
 #include "camera/camera.h"
 #include "core/math/math.h"
+#include <algorithm>
 #include <chrono>
 #include <glm/gtc/type_ptr.hpp>
 
 // D8 扩展：选中效果叠加层——遍历网格录描边/线框（透明之后画，盖在材质上）
-void Model::drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj, int style) {
+void Model::drawSelection(rhi::IDeviceContext* cmd, const Matrix& viewProj, int style) {
     for (auto mesh : m_mesh) {
         mesh->drawSelection(cmd, viewProj, m_vec_modelMat, style);
     }
@@ -56,7 +57,7 @@ void Model::getWorldAABB(float& minX, float& minY, float& minZ,
 }
 
 // V3-18：RHI 阴影绘制——所有网格经深度专用管线画进阴影贴图
-bool Model::drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline,
+bool Model::drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadowPipeline,
                           const Matrix& lightVP) {
     for (auto mesh : m_mesh) {
         if (!mesh->drawShadow(cmd, shadowPipeline, lightVP, m_vec_modelMat)) {
@@ -66,8 +67,39 @@ bool Model::drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipe
     return true;
 }
 
+// v5：帧图 emit——draw/drawShadow 的 Build 版。选中/悬停实例分拆（E7）不在此
+// 展开：分发器遇选中/悬停状态整帧回退闭包路径（阶段 2 再迁移）。
+bool Model::emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+                            const Matrix& viewProj) {
+    uint32_t flags = getLightOpen() ? DrawOption::LIGHT_OPEN : 0;
+    float opacity = getAlpha();
+    {
+        auto& rs = RenderSystem::getInstance();
+        if (rs.settings().xrayEnabled) {
+            opacity = std::min(opacity, rs.settings().xrayOpacity);
+        }
+    }
+    for (auto mesh : m_mesh) {
+        mesh->setBoneMat(m_FinalBoneMatrices);
+        if (!mesh->emitScenePacket(graph, stepIdx, device, viewProj, m_vec_modelMat, flags, opacity)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Model::emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+                             rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP) {
+    for (auto mesh : m_mesh) {
+        if (!mesh->emitShadowPacket(graph, stepIdx, device, shadowPipeline, lightVP, m_vec_modelMat)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // D2: RHI 拾取绘制——所有网格经 pick 管线直出本对象 ID 色
-bool Model::drawPick(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline, const Matrix& viewProj) {
+bool Model::drawPick(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj) {
     Matrix mtx;
     for (auto mesh : m_mesh) {
         if (!mesh->drawPick(cmd, pickPipeline, viewProj, m_vec_modelMat, GetID())) {
@@ -138,7 +170,7 @@ void Model::update() {
     }
 }
 
-bool Model::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
+bool Model::draw(rhi::IDeviceContext* cmd, const Matrix &mtx) {
     // 去后端化：裁剪/混合状态由管线描述符管理（blend 变体），无 GL 状态调用
     uint32_t flags = 0;
     if (getLightOpen()) {

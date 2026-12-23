@@ -1,0 +1,965 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RHI 设计参考 · 五个引擎怎么画 box、怎么多线程录制</title>
+<style>
+:root{
+  --bg:#0b0e13; --panel:#12161d; --panel2:#161c25;
+  --line:#202733; --line2:#2b3441;
+  --tx:#c9d1db; --tx2:#8b95a3; --tx3:#5e6876;
+  --app:#8ecae6; --render:#3ddc97; --rhi:#f0b429; --core:#4cc2ff; --vk:#a98bff; --warn:#ff8f6b;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
+  --sans:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--tx);font-family:var(--sans);font-size:15.5px;line-height:1.8}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:radial-gradient(900px 520px at 8% -10%,rgba(76,194,255,.07),transparent 62%),
+             radial-gradient(700px 420px at 96% 0%,rgba(169,139,255,.05),transparent 62%)}
+.wrap{max-width:1120px;margin:0 auto;padding:0 26px 110px;position:relative;z-index:1}
+
+nav{position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);background:rgba(11,14,19,.86);border-bottom:1px solid var(--line)}
+.nav-in{max-width:1120px;margin:0 auto;padding:11px 26px;display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.nav-brand{font-family:var(--mono);font-size:12.5px;color:var(--tx2);margin-right:auto}
+.nav-brand b{color:var(--vk)}
+nav a{font-size:12.5px;color:var(--tx2);text-decoration:none;padding:4px 9px;border-radius:6px;border:1px solid transparent;transition:.16s;white-space:nowrap}
+nav a:hover{color:var(--tx);background:var(--panel);border-color:var(--line2)}
+
+header{padding:52px 0 30px;border-bottom:1px solid var(--line)}
+.eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--tx3);margin-bottom:14px}
+h1{font-size:30px;line-height:1.4;font-weight:650;letter-spacing:-.5px}
+h1 span{color:var(--vk)}
+.sub{margin-top:16px;font-size:16px;color:var(--tx2);max-width:860px}
+.meta{margin-top:22px;display:flex;gap:18px;flex-wrap:wrap;font-family:var(--mono);font-size:12px;color:var(--tx3)}
+.meta b{color:var(--tx2);font-weight:500}
+
+main{padding-top:6px}
+section{padding:44px 0;border-bottom:1px solid var(--line)}
+.sec-head{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.sec-head svg{flex:none;color:var(--tx3)}
+.sec-num{font-family:var(--mono);font-size:12px;padding:2px 8px;border-radius:5px;border:1px solid var(--line2);color:var(--tx2);flex:none}
+.sec-title{font-size:22px;font-weight:600;letter-spacing:-.2px}
+.lead{color:var(--tx2);margin:8px 0 20px;max-width:880px}
+p{margin:0 0 14px}
+b{color:#e6ecf4}
+code{font-family:var(--mono);font-size:.9em;background:#0e131a;border:1px solid var(--line);padding:1px 5px;border-radius:4px;color:#cfe3f2;white-space:nowrap}
+
+h3{font-size:17px;font-weight:600;margin:34px 0 12px;color:#e6ecf4}
+h3 .tag{font-family:var(--mono);font-size:11px;font-weight:400;color:var(--tx3);margin-left:10px;letter-spacing:.06em}
+h4.subh{font-family:var(--mono);font-size:13px;font-weight:600;margin:26px 0 10px;color:var(--tx2);letter-spacing:.04em}
+
+table{width:100%;border-collapse:collapse;margin:16px 0 22px;font-size:13.5px;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+th{background:var(--panel2);color:var(--tx2);font-weight:600;text-align:left;padding:9px 12px;border-bottom:1px solid var(--line2);font-size:12.5px;white-space:nowrap}
+td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--tx)}
+tr:last-child td{border-bottom:none}
+td code{white-space:nowrap;font-size:.88em}
+.dim{color:var(--tx3)}
+.ok{color:var(--render)}
+.no{color:var(--warn)}
+
+pre{background:#0d1118;border:1px solid var(--line);border-radius:10px;padding:16px 18px;overflow-x:auto;margin:14px 0 22px;font-family:var(--mono);font-size:12.8px;line-height:1.65;color:#cfe3f2}
+pre .cm{color:#5e6876}
+pre .kw{color:#8ecae6}
+pre .st{color:#a8d8a8}
+pre .fn{color:#f0b429}
+figcaption,.note{font-size:12.5px;color:var(--tx3);margin:-14px 0 22px}
+
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px 22px;margin:14px 0 22px}
+.card h4{font-size:14.5px;color:#e6ecf4;margin-bottom:8px}
+.tl{list-style:none}
+.tl li{padding:5px 0 5px 0;border-bottom:1px dashed var(--line)}
+.tl li:last-child{border-bottom:none}
+
+.chip{display:inline-block;font-family:var(--mono);font-size:11px;padding:1px 8px;border-radius:99px;border:1px solid var(--line2);color:var(--tx2);white-space:nowrap}
+.c-vk{color:var(--vk);border-color:rgba(169,139,255,.45)}
+.c-rhi{color:var(--rhi);border-color:rgba(240,180,41,.4)}
+.c-core{color:var(--core);border-color:rgba(76,194,255,.4)}
+.c-render{color:var(--render);border-color:rgba(61,220,151,.4)}
+.c-app{color:var(--app);border-color:rgba(142,202,230,.4)}
+.c-warn{color:var(--warn);border-color:rgba(255,143,107,.4)}
+
+.svgbox{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin:14px 0 10px}
+.svgbox svg{width:100%;height:auto;display:block}
+.svgbox text{font-family:var(--mono)}
+
+.engines{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:16px 0 24px}
+.eng{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.eng .name{font-weight:650;color:#e6ecf4;font-size:15px}
+.eng .one{font-size:12.5px;color:var(--tx2);margin-top:4px;line-height:1.6}
+
+.anchor{scroll-margin-top:70px}
+footer{padding:30px 0;font-family:var(--mono);font-size:12px;color:var(--tx3)}
+footer a{color:var(--tx2)}
+</style>
+</head>
+<body>
+
+<nav><div class="nav-in">
+  <div class="nav-brand">RHI 设计参考 <b>· 五引擎对比</b></div>
+  <a href="#s0">结论</a><a href="#s1">选型</a><a href="#s2">对象模型</a>
+  <a href="#s3">逐个引擎</a><a href="#s4">画 box</a><a href="#s5">多线程</a>
+  <a href="#s6">命名</a><a href="#s7">落地建议</a><a href="#s8">来源</a>
+</div></nav>
+
+<div class="wrap">
+
+<header>
+  <div class="eyebrow">Design Reference · RHI Layer</div>
+  <h1>RHI 层设计参考：五个引擎的<span>类、接口、画 box、多线程录制</span></h1>
+  <p class="sub">对比对象：Unreal Engine 5、bgfx、The Forge、Diligent Engine、Filament，外加 Metal 原生 API。
+  每家看三件事：核心类怎么起名怎么分、画一个 box 要几行代码、多线程录制怎么用怎么管线程。
+  接口名均核对过官方源码（bgfx.h / IGraphics.h / DeviceContext.h），标注「示意」的为简化伪码。</p>
+  <div class="meta">
+    <span>对比 <b>5 引擎 + Metal</b></span><span>接口核对 <b>bgfx.h · IGraphics.h · DeviceContext.h</b></span><span>日期 <b>2026-12-21</b></span>
+  </div>
+</header>
+
+<main>
+
+<!-- ============ 0 结论 ============ -->
+<section id="s0" class="anchor">
+  <div class="sec-head">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="M5 8h6M8 5v6"/></svg>
+    <span class="sec-num">0</span><span class="sec-title">一页结论</span>
+  </div>
+  <p class="lead">先给答案，后面逐条展开。</p>
+  <div class="card">
+    <h4>五家引擎的四条共性</h4>
+    <ul class="tl">
+      <li><b>资源创建和命令录制永远分开</b>：设备/渲染器负责 <code>createBuffer/createTexture/createPipeline</code>；另一个对象负责录 <code>bind/draw</code>。没有任何一家把两件事混在一个类里。</li>
+      <li><b>渲染状态都在创建期烘进 PSO</b>：管线对象 = 着色器 + 顶点布局 + 混合深度状态。运行期只有 bind + draw。本项目「管线烘焙」和全行业一致。</li>
+      <li><b>多线程录制单元各家都有独立名字</b>：UE 叫命令列表、bgfx 叫 <code>Encoder</code>、Forge 叫 <code>Cmd</code>、Diligent 叫 deferred context、Metal 叫 <code>MTLCommandBuffer</code>。共同语义：<b>一个线程同一时刻只持有一个录制单元，帧边界统一汇合</b>。</li>
+      <li><b>提交顺序 = 执行顺序</b>：多线程录出来的东西按数组顺序 / 视图顺序合并，谁先提交谁先执行。没有靠锁抢占决定顺序的。</li>
+    </ul>
+  </div>
+  <table>
+    <tr><th>多线程录制模式</th><th>代表</th><th>一句话</th><th>本项目对应</th></tr>
+    <tr><td><span class="chip c-app">A 命令流·单生产者</span></td><td>Filament、Godot RenderingServer</td><td>主线程录命令流，渲染线程排空执行；CPU 并行用在录制之外（剔除/排序）</td><td>—</td></tr>
+    <tr><td><span class="chip c-rhi">B 两级线程流水线</span></td><td>UE5</td><td>Game → Render → RHI 三队列；worker 并行生成「绘制数据」，RHI 线程直译命令</td><td>—</td></tr>
+    <tr><td><span class="chip c-vk">C 每线程独立录制单元</span></td><td>bgfx / Forge / Diligent / Metal / Vulkan 原生</td><td>每线程一个编码器，各自录，帧边界按序合并提交</td><td><b>workCommandList + 线程池 = 同构</b></td></tr>
+  </table>
+  <p>本项目（<code>src/rhi/</code>）的多线程设计与主流 C 模式同构，方向正确；差距主要在<b>术语、计时暴露、录制粒度</b>三处，见 §7。</p>
+</section>
+
+<!-- ============ 1 选型 ============ -->
+<section id="s1" class="anchor">
+  <div class="sec-head">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2l6 3v6l-6 3-6-3V5z"/><path d="M2 5l6 3 6-3M8 8v6"/></svg>
+    <span class="sec-num">1</span><span class="sec-title">为什么对比这五个</span>
+  </div>
+  <p class="lead">选型标准：① 源码公开、能直接读头文件；② 支持 Vulkan；③ 有公开可考的多线程渲染方案；④ 风格互补，凑齐「巨型引擎 / 轻量库 / C API / 教科书接口 / 场景图」五个象限。</p>
+  <div class="engines">
+    <div class="eng"><div class="name">Unreal Engine 5</div><div class="one">行业天花板。三线程管线 + 命令列表缓冲，看「大厂怎么扛住百万 draw」</div></div>
+    <div class="eng"><div class="name">bgfx</div><div class="one">轻量跨平台库。本项目 UniformValue 就是 bgfx 风格，亲缘最近</div></div>
+    <div class="eng"><div class="name">The Forge</div><div class="one">Bethesda 用过的渲染框架。C API，多线程命令生成是一等公民</div></div>
+    <div class="eng"><div class="name">Diligent Engine</div><div class="one">接口最「教科书」。<code>I*</code> 接口 + 引用计数，deferred context 直接对应 D3D11 模型</div></div>
+    <div class="eng"><div class="name">Filament</div><div class="one">Google 的 PBR 渲染器。命令流 + 渲染线程模式，看「上层引擎怎么隔离后端」</div></div>
+  </div>
+  <table>
+    <tr><th>引擎</th><th>定位</th><th>后端</th><th>线程模型</th><th>资源形态</th><th>API 风格</th></tr>
+    <tr><td><span class="chip c-rhi">UE5</span></td><td>完整商用引擎</td><td>D3D11/12 · Vulkan · Metal · Console</td><td>Game + Render + RHI 三线程（+ 任务图 worker）</td><td>对象指针（引用计数）</td><td>C++ 成员函数，宏生成命令</td></tr>
+    <tr><td><span class="chip c-render">bgfx</span></td><td>渲染库（BYOF：自带引擎/框架）</td><td>GL · Vulkan · Metal · D3D11/12 · WebGPU · 素</td><td>内部渲染线程 + 应用多线程 Encoder</td><td>uint16 句柄</td><td>扁平函数 <code>bgfx::xxx</code></td></tr>
+    <tr><td><span class="chip c-core">The Forge</span></td><td>渲染框架（示例即产品）</td><td>D3D12 · Vulkan · Metal</td><td>无内部渲染线程，应用自带任务调度器（fiber）</td><td>C 结构体指针</td><td>C 函数 <code>initCmd/cmdDraw</code></td></tr>
+    <tr><td><span class="chip c-app">Diligent</span></td><td>跨平台渲染引擎/中间层</td><td>D3D11/12 · Vulkan · Metal · WebGPU · GL</td><td>immediate + deferred context，应用自管线程</td><td>接口指针 + <code>RefCntAutoPtr</code></td><td>C++ 纯虚接口 <code>I*</code></td></tr>
+    <tr><td><span class="chip c-warn">Filament</span></td><td>场景图级 PBR 渲染器</td><td>GL · Vulkan · Metal · WebGPU</td><td>命令流单生产者 + 渲染线程 + JobSystem</td><td>不透明句柄 <code>Handle&lt;Hw*&gt;</code></td><td>C++，上层面向场景图</td></tr>
+    <tr><td class="dim">Metal（参照）</td><td>系统 API</td><td>Apple GPU</td><td>无规定，全由引擎决定</td><td>协议对象 <code>id&lt;MTL*&gt;</code></td><td>ObjC 方法调用</td></tr>
+    <tr><td><span class="chip c-vk">本项目</span></td><td>自研引擎 RHI</td><td>OpenGL 3.3 · Vulkan</td><td>RenderSystem 唯一持有线程池，任务模型</td><td><code>{id, gen}</code> 强类型句柄</td><td>C++ 纯虚接口 <code>IRHI*</code></td></tr>
+  </table>
+  <p class="note">Metal 之所以单列：它是「每线程一条命令缓冲 + 编码器」这套模式的发明者，Vulkan 的录制模型与之同源；而且本项目计划中的第三个后端就是 Metal 直译（见 CLAUDE.md）。</p>
+</section>
+
+<!-- ============ 2 对象模型 ============ -->
+<section id="s2" class="anchor">
+  <div class="sec-head">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 5h12M2 8h12M2 11h8"/><circle cx="4" cy="3" r="1" fill="currentColor"/></svg>
+    <span class="sec-num">2</span><span class="sec-title">核心对象模型对照表</span>
+  </div>
+  <p class="lead">同一个概念，七家各叫什么。看名字就能抄的命名表。</p>
+  <table>
+    <tr><th>概念</th><th>UE5</th><th>bgfx</th><th>The Forge</th><th>Diligent</th><th>Filament</th><th>Metal</th><th>本项目</th></tr>
+    <tr><td>图形设备</td><td><code>FDynamicRHI</code></td><td class="dim">无显式设备，<code>bgfx::init</code> 隐含</td><td><code>Renderer</code></td><td><code>IRenderDevice</code></td><td><code>Driver</code> + <code>Platform</code></td><td><code>MTLDevice</code></td><td><code>IRHIDevice</code></td></tr>
+    <tr><td>命令录制</td><td><code>FRHICommandList</code></td><td><code>Encoder</code>（扁平函数直调）</td><td><code>Cmd</code></td><td><code>IDeviceContext</code>（immediate / deferred）</td><td><code>CommandStream</code></td><td><code>MTLCommandEncoder</code></td><td><code>IRHICommandList</code></td></tr>
+    <tr><td>多线程录制单元</td><td>每线程 <code>FRHICommandList</code>（RDG pass lambda 并行）</td><td><code>bgfx::begin()</code> 取每线程 <code>Encoder</code></td><td>每线程 <code>CmdPool</code> + <code>Cmd</code></td><td>每线程 deferred <code>IDeviceContext</code> → <code>ICommandList</code></td><td class="dim">不开放（单生产者）</td><td>每线程 <code>MTLCommandBuffer</code></td><td><code>workCommandList(i)</code></td></tr>
+    <tr><td>顶点缓冲</td><td><code>FRHIBuffer</code>（带用途标志）</td><td><code>VertexBufferHandle</code> + <code>VertexLayout</code></td><td><code>Buffer</code></td><td><code>IBuffer</code> + <code>IBufferView</code></td><td><code>Handle&lt;HwVertexBuffer&gt;</code></td><td><code>MTLBuffer</code></td><td><code>BufferHandle</code></td></tr>
+    <tr><td>PSO</td><td><code>FRHIGraphicsPipelineState</code>（+ <code>FMeshDrawCommand</code> 缓存）</td><td><code>ProgramHandle</code>（状态由每-draw <code>setState</code> 补）</td><td><code>Pipeline</code></td><td><code>IPipelineState</code></td><td><code>Handle&lt;HwPipeline&gt;</code></td><td><code>MTLRenderPipelineState</code></td><td><code>PipelineHandle</code>（全烘焙）</td></tr>
+    <tr><td>每-draw 数据通道</td><td><code>FRHIUniformBuffer</code> / 资源视图绑定</td><td><code>setUniform</code> + 每编码器独立 uniform 缓冲</td><td><code>DescriptorSet</code> 绑定</td><td><code>IShaderResourceBinding</code>（SRB）</td><td><code>MaterialInstance</code> + UBO</td><td><code>setVertexBuffer:atIndex:</code></td><td><code>setUniform/setDrawUniforms</code>（bgfx 风格）</td></tr>
+    <tr><td>Pass 表达</td><td>RDG <code>RenderGraph</code>（上层）</td><td><code>ViewId</code>（轻量：clear+viewport+排序）</td><td><code>cmdBindRenderTargets</code></td><td><code>SetRenderTargets</code> / RenderPass</td><td class="dim">上层 <code>View</code> 封装</td><td><code>MTLRenderPassDescriptor</code></td><td><code>beginRenderPass(RenderPassDesc)</code></td></tr>
+    <tr><td>同步对象</td><td><code>Fence</code>/<code>FRenderCommandFence</code></td><td class="dim">隐藏（<code>frame()</code> 屏障）</td><td><code>Fence</code> / <code>Semaphore</code>（显式）</td><td class="dim">隐藏（内部管理）+ <code>WaitForIdle</code></td><td class="dim">隐藏（<code>flush</code> 同步）</td><td><code>MTLFence</code> / <code>SharedEvent</code></td><td class="dim">隐藏（beginFrame/endFrame 内部）</td></tr>
+    <tr><td>呈现</td><td><code>FRHISwapChain</code></td><td><code>frame()</code> 一并做</td><td><code>queuePresent</code></td><td><code>ISwapChain::Present</code></td><td><code>renderer-&gt;endFrame()</code></td><td><code>commit</code> + drawable</td><td><code>present()</code></td></tr>
+  </table>
+  <div class="card">
+    <h4>三个值得注意的分歧点</h4>
+    <ul class="tl">
+      <li><b>资源 = 对象还是句柄</b>：UE/Diligent 给对象指针（引用计数），bgfx/Filament/本项目给不透明句柄。句柄隔离后端细节更彻底，跨 ABI 边界（插件/热重载）也安全；代价是不能直接解引用，查询要走设备。</li>
+      <li><b>PSO 烘焙到什么程度</b>：UE 还在 PSO 之上缓存 <code>FMeshDrawCommand</code>（管线+全部绑定+draw 参数打包成一个可排序的结构）；bgfx 反而把混合状态留在每-draw <code>setState</code>。本项目全烘焙，介于两者中间，与 Forge/Diligent 一致。</li>
+      <li><b>同步要不要暴露</b>：Forge 把 Fence/Semaphore 全暴露给用户；Diligent/Filament/bgfx 全部隐藏。本项目隐藏（beginFrame 返回 bool、endFrame 内部 submit+present），与 Diligent 同路——引擎内部用够了，暴露只会增加误用面。</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ============ 3 逐个引擎 ============ -->
+<section id="s3" class="anchor">
+  <div class="sec-head">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 3h10v10H3z"/><path d="M3 7h10M7 3v10"/></svg>
+    <span class="sec-num">3</span><span class="sec-title">逐个引擎：类清单 · 画 box · 多线程</span>
+  </div>
+  <p class="lead">每个引擎固定四段：定位一句话 → 核心类表 → 画一个 box 的代码 → 多线程怎么用、内部怎么管线程。</p>
+
+  <!-- UE5 -->
+  <h3 id="s31" class="anchor">3.1 Unreal Engine 5 <span class="tag">FRHICommandList · 三线程流水线</span></h3>
+  <p>UE 的 RHI 是「命令包」模型：录制线程把每条 RHI 调用打包成一个 <b>POD 命令</b>（结构体 + 函数指针，无虚表）挂进链表，RHI 线程逐个取出来翻译成 D3D12/Vulkan/Metal 调用。<b>录制是即时的，执行是延后的</b>——这就是它能拆成三个线程的根本原因。</p>
+  <table>
+    <tr><th>类</th><th>角色</th><th>对应本项目</th></tr>
+    <tr><td><code>FDynamicRHI</code></td><td>后端动态接口：RHICreateBuffer/Texture/…，由各 RHI 模块（D3D12/Vulkan/Metal）注册实现</td><td><code>IRHIDevice</code> 的「实现注册」面</td></tr>
+    <tr><td><code>IRHICommandContext</code></td><td>后端上下文：接收翻译后的命令真正调 API（<code>RDG</code> 在其上执行）</td><td><code>VulkanDevice</code> / <code>GLDevice</code></td></tr>
+    <tr><td><code>FRHICommandListBase/Immediate</code></td><td>命令列表：POD 命令链表，录制即入队；Immediate 版供渲染线程同步用</td><td><code>IRHICommandList</code>（UE 是「录了之后排队」，本项目 VK 是「录完再提交」）</td></tr>
+    <tr><td><code>FRHIBuffer / FRHITexture / FRHIGraphicsPipelineState …</code></td><td>资源对象，基类 <code>FRHIResource</code> 带引用计数</td><td><code>*Handle</code> + 后端对象（本项目句柄化）</td></tr>
+    <tr><td><code>FMeshDrawCommand</code></td><td>一次网格绘制的完整描述（管线+绑定+draw 参数打包），可缓存、排序、批量实例化；worker 并行生成</td><td>无对应——本项目任务粒度约等于它，但主线程生成</td></tr>
+    <tr><td><code>FRDGBuilder</code>（RDG）</td><td>渲染依赖图：声明 pass 与资源读写，自动排 barrier、并行执行 pass lambda</td><td class="dim">无对应（规模不需要）</td></tr>
+  </table>
+  <p><b>画一个 box</b>（RHI 层示意；真实项目几乎不走这层，而是走 <code>FPrimitiveSceneProxy → FMeshBatch → FMeshDrawCommand</code> 缓存）：</p>
+<pre><span class="cm">// —— 创建期：任意线程可调，RHI 资源创建是线程安全的 ——</span>
+FRHIVertexBufferRef VB = RHICreateVertexBuffer(sizeof(Verts), BUF_Static, InitData);
+FRHIVertexBufferRef IB = RHICreateIndexBuffer (sizeof(Inds),  BUF_Static, InitData);
+
+<span class="cm">// —— 每帧：渲染线程上下文里「录制」（此刻 GPU 还没执行）——</span>
+FRHICommandListImmediate&amp; RHICmdList = GRHICommandList.GetImmediateCommandList_ForRenderCommand();
+SetGraphicsPipelineState(RHICmdList, PSO, ...);
+RHICmdList.SetViewport(0, 0, W, H, 0, 1);
+RHICmdList.SetStreamSource(0, VB, 0);
+RHICmdList.DrawIndexedPrimitive(IB, <span class="cm">/*BaseVertexIndex*/</span>0, <span class="cm">/*FirstInstance*/</span>0,
+                                <span class="cm">/*NumVertices*/</span>8, <span class="cm">/*StartIndex*/</span>0,
+                                <span class="cm">/*NumPrimitives*/</span>12, <span class="cm">/*NumInstances*/</span>1);
+<span class="cm">// 录制的命令由 RHI 线程异步排空——调用返回时 GPU 还没动</span></pre>
+  <div class="svgbox">
+  <svg viewBox="0 0 980 210" font-family="var(--mono)" font-size="12">
+    <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0L8,4L0,8z" fill="#5e6876"/></marker></defs>
+    <g stroke="#202733" fill="#12161d">
+      <rect x="20" y="30" width="150" height="44" rx="8"/>
+      <rect x="250" y="30" width="150" height="44" rx="8"/>
+      <rect x="480" y="30" width="150" height="44" rx="8"/>
+      <rect x="710" y="30" width="130" height="44" rx="8" stroke="#2b3441" stroke-dasharray="4 3"/>
+      <rect x="130" y="130" width="560" height="50" rx="8"/>
+    </g>
+    <g fill="#c9d1db" text-anchor="middle">
+      <text x="95" y="56">GameThread</text>
+      <text x="325" y="56">RenderThread</text>
+      <text x="555" y="56">RHIThread</text>
+      <text x="775" y="56" fill="#5e6876">GPU</text>
+    </g>
+    <g fill="#8b95a3" text-anchor="middle" font-size="11">
+      <text x="410" y="167">worker 池（ParallelFor）：并行生成 FMeshDrawCommand —— 并行的是「数据」，不是录制</text>
+    </g>
+    <g stroke="#5e6876" stroke-width="1.3" fill="none" marker-end="url(#ar)">
+      <path d="M170,52 h75"/><path d="M400,52 h75"/><path d="M630,52 h75"/>
+      <path d="M325,86 v40"/><path d="M555,86 v40"/>
+    </g>
+    <g fill="#5e6876" text-anchor="middle" font-size="10.5">
+      <text x="207" y="45">场景代理/绘制逻辑</text>
+      <text x="437" y="45">FRHICommandList</text>
+      <text x="667" y="45">直译 API 调用</text>
+      <text x="325" y="140" font-size="10.5">FMeshDrawCommand</text>
+      <text x="555" y="140" font-size="10.5">POD 命令链表</text>
+    </g>
+  </svg></div>
+  <p class="note">三队列各自异步：GameThread 提交场景代理，RenderThread 合成命令列表，RHIThread 排空。同步靠 <code>FRenderCommandFence</code> / <code>FlushRenderingCommands</code>；代价是约一帧延迟。</p>
+  <p><b>多线程怎么用</b>（应用侧视角）：</p>
+<pre><span class="cm">// UE 里你通常不手写多线程录制——渲染线程内部的并行是引擎做的：</span>
+<span class="cm">// FParallelMeshDrawCommandPass 把一批 FMeshDrawCommand 分块，ParallelFor 生成</span>
+ParallelFor(NumChunks, [&amp;](int32 Chunk) {
+    <span class="cm">// worker：只生成「绘制描述」数据（可排序、可缓存），不碰 API</span>
+    BuildMeshDrawCommands(Chunk, Commands[Chunk]);
+});
+<span class="cm">// 渲染线程：合并成 FRHICommandList → RHI 线程执行</span></pre>
+  <ul class="tl">
+    <li><b>线程管理</b>：TaskGraph（任务图）统一调度；RenderThread / RHIThread 是具名常驻线程，worker 池按优先级借用（UE5.6 起 RHI 提交管道进一步改造，见来源）。</li>
+    <li><b>核心取舍</b>：并行发生在「生成绘制数据」阶段，命令本身永远有序合成。排序、去重、实例化都变成对 <code>FMeshDrawCommand</code> 数组的数据操作，天然可并行。</li>
+    <li><b>对本项目</b>：这就是「并行剔除+排序+生成任务列表，录制保持任务模型」思路的原型——本项目 <code>--frame-stats</code> 里 cull+sort 一栏对应 UE 的并行段。</li>
+  </ul>
+
+  <!-- bgfx -->
+  <h3 id="s32" class="anchor">3.2 bgfx <span class="tag">Encoder 池 · 与本项目 UniformValue 同源</span></h3>
+  <p>扁平 C 风格函数库，内部自带一个<b>渲染线程</b>（<code>BGFX_CONFIG_MULTITHREADED</code>）。它对多线程录制的答案最有原创性：<b>Encoder 池</b>——每个线程从池里取一个编码器各自提交，编码器之间零争用，<code>frame()</code> 是全帧屏障。</p>
+  <table>
+    <tr><th>类/函数</th><th>角色</th><th>对应本项目</th></tr>
+    <tr><td><code>bgfx::Init</code> + <code>bgfx::init()</code></td><td>设备描述（后端类型、窗口、分辨率、<code>Limits.maxEncoders</code>）</td><td><code>DeviceDesc</code> + <code>createDevice</code></td></tr>
+    <tr><td><code>*Handle</code>（uint16）</td><td>不透明资源句柄：VertexBuffer/IndexBuffer/Texture/Program…</td><td><code>*Handle {id,gen}</code>（本项目多了代际校验）</td></tr>
+    <tr><td><code>bgfx::VertexLayout</code></td><td>builder 式顶点布局（<code>begin/add/end</code>）</td><td><code>VertexLayoutDesc</code>（声明式，不用 builder）</td></tr>
+    <tr><td><code>Encoder</code></td><td>每线程提交上下文：<code>setTransform/setVertexBuffer/setUniform/submit</code> 等，与扁平函数一一对应</td><td><code>IRHICommandList</code> + <code>workCommandList</code></td></tr>
+    <tr><td><code>bgfx::begin()/end()</code></td><td>从池取编码器 / 归还；池容量 <code>Init::Limits::maxEncoders</code>（默认 8）</td><td><code>ensureWorkCommandLists + workCommandList(i)</code>（池语义一致）</td></tr>
+    <tr><td><code>ViewId</code></td><td>轻量 Pass：clear+viewport+排序单位（最多 255 个/帧）</td><td><code>RenderPassDesc</code>（显式 desc，更重但更明确）</td></tr>
+    <tr><td><code>bgfx::frame()</code></td><td>帧屏障：等所有编码器结束 → 合并 → 交渲染线程 → present</td><td><code>endFrame()</code>（主线程 waitAll + submit + present）</td></tr>
+  </table>
+  <p><b>画一个 box</b>：</p>
+<pre>bgfx::Init init;
+init.type = bgfx::RendererType::Vulkan;
+init.platformData.nwh = nativeWindow;
+init.limits.maxEncoders = 8;                    <span class="cm">// 并发编码器上限（默认 8）</span>
+bgfx::init(init);
+
+<span class="cm">// —— 一次性资源 ——</span>
+bgfx::VertexLayout layout;
+layout.begin()
+      .add(bgfx::Attrib::Position,  3, bgfx::AttribType::Float)
+      .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+      .end();
+bgfx::VertexBufferHandle vb = bgfx::createVertexBuffer(bgfx::makeRef(verts, sizeof verts), layout);
+bgfx::IndexBufferHandle  ib = bgfx::createIndexBuffer (bgfx::makeRef(ids,   sizeof ids));
+bgfx::ProgramHandle     prog = bgfx::createProgram(vsh, fsh);
+
+<span class="cm">// —— 每帧：View 就是轻量 Pass ——</span>
+bgfx::setViewClear(0, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x20303AFF);
+bgfx::setViewRect (0, 0, 0, width, height);
+bgfx::setTransform(mtx);                        <span class="cm">// 状态进「当前编码器」（默认 encoder 0）</span>
+bgfx::setVertexBuffer(0, vb);
+bgfx::setIndexBuffer(ib);
+bgfx::setUniform(u_color, &amp;color);              <span class="cm">// 每-draw uniform 块 = 本项目 UniformValue 同款</span>
+bgfx::setState(BGFX_STATE_DEFAULT);
+bgfx::submit(0, prog);                          <span class="cm">// 0 = view id</span>
+bgfx::frame();                                  <span class="cm">// 帧屏障：等所有编码器结束，统一交渲染线程</span></pre>
+  <div class="svgbox">
+  <svg viewBox="0 0 980 190" font-family="var(--mono)" font-size="12">
+    <g stroke="#202733" fill="#12161d">
+      <rect x="20" y="26" width="180" height="42" rx="8"/>
+      <rect x="20" y="82" width="180" height="42" rx="8"/>
+      <rect x="290" y="50" width="180" height="52" rx="8" stroke="#2b3441" stroke-dasharray="4 3"/>
+      <rect x="560" y="50" width="170" height="52" rx="8"/>
+      <rect x="810" y="50" width="120" height="52" rx="8" stroke="#2b3441" stroke-dasharray="4 3"/>
+    </g>
+    <g fill="#c9d1db" text-anchor="middle">
+      <text x="110" y="45">API 线程</text>
+      <text x="110" y="101">工作线程 ×N</text>
+      <text x="380" y="80" fill="#8b95a3">encoder 池（默认 8 个槽）</text>
+      <text x="645" y="80">渲染线程</text>
+      <text x="870" y="80" fill="#5e6876">GPU</text>
+    </g>
+    <g fill="#8b95a3" font-size="10.5" text-anchor="middle">
+      <text x="110" y="59" >扁平函数 → encoder 0</text>
+      <text x="110" y="115">bgfx::begin() → 自己的 Encoder</text>
+      <text x="645" y="66">合并视图/排序</text>
+    </g>
+    <g stroke="#5e6876" stroke-width="1.3" fill="none" marker-end="url(#ar)">
+      <path d="M200,47 h250"/><path d="M200,103 h250"/>
+      <path d="M470,76 h85"/><path d="M730,76 h75"/>
+    </g>
+    <g stroke="#a98bff" stroke-width="1.1" fill="none" stroke-dasharray="3 3">
+      <path d="M215,68 V26 M215,68 H470 M215,120 V89"/>
+    </g>
+    <text x="240" y="20" fill="#a98bff" font-size="10.5" text-anchor="middle">frame() 屏障：所有 Encoder 必须 end</text>
+  </svg></div>
+  <p class="note">官方头文件注释（bgfx.h）：「Encoders are used for submitting draw calls from multiple threads. Only one encoder per thread should be used. Each encoder writes into its own uniform buffer, so there is no contention between threads.」——frame() 在编码器未结束时调用会<b>等待</b>而非报错。</p>
+  <p><b>多线程怎么用</b>（应用侧，真实 API）：</p>
+<pre><span class="cm">// 工作线程：取自己的编码器，录完归还——两个调用就是全部仪式感</span>
+bgfx::Encoder* enc = bgfx::begin();    <span class="cm">// 槽满返回 NULL；工作线程必得新槽</span>
+enc-&gt;setTransform(mtx);
+enc-&gt;setVertexBuffer(0, vb);
+enc-&gt;setState(BGFX_STATE_DEFAULT);
+enc-&gt;submit(0, prog);
+bgfx::end(enc);                        <span class="cm">// 必须调，且必须在 bgfx::frame 之前</span>
+
+<span class="cm">// 主线程只负责：资源创建、bgfx::frame()（屏障）。</span>
+<span class="cm">// 资源创建函数本身线程安全，任何线程都能调。</span></pre>
+  <ul class="tl">
+    <li><b>线程管理</b>：应用自管工作线程；bgfx 内部只有渲染线程 + （编码器槽）。谁用谁取，用完归还。</li>
+    <li><b>值得抄的细节</b>：每个 Encoder 有<b>独立的 uniform 缓冲</b>，从结构上消灭线程争用，而不是靠锁。本项目 VK 用 push constant + 帧内环，同样无争用——异曲同工。</li>
+    <li><b>值得抄的细节</b>：<code>EncoderStats</code> 暴露每个编码器的 CPU 耗时（begin/end/提交各段），<code>bgfx::stats</code> 一并带出。对应本项目 <code>--mt-stats</code> 可以细化到「每条工作列表」。</li>
+  </ul>
+
+  <!-- The Forge -->
+  <h3 id="s33" class="anchor">3.3 The Forge <span class="tag">C API · 每线程 Cmd · 最像裸 Vulkan</span></h3>
+  <p>ConfettiFX 的渲染框架（Bethesda 曾用于内部引擎），设计目标就写着「多线程命令缓冲生成」。新版本把 Renderer 层改名为 Graphics 层，API 是<b>纯 C 函数</b>：<code>initXxx/addXxx/cmdXxx</code>。它没有内部渲染线程——<b>线程完全由应用说了算</b>，同步对象（Fence/Semaphore）全部显式暴露。</p>
+  <table>
+    <tr><th>类型/函数</th><th>角色</th><th>对应本项目</th></tr>
+    <tr><td><code>Renderer</code></td><td>设备 + 资源工厂入口（<code>initRenderer</code> / <code>addBuffer</code> / <code>addPipeline</code>…）</td><td><code>IRHIDevice</code></td></tr>
+    <tr><td><code>Queue</code></td><td>提交队列（<code>initQueue</code>，类型 GFX/TRANSFER）</td><td class="dim">隐藏在 device 内（单队列）</td></tr>
+    <tr><td><code>CmdPool</code></td><td>命令池，<b>绑定一个 Queue，必须每线程一个</b>（<code>CmdPoolDesc{pQueue}</code>）</td><td><code>ensureWorkCommandLists</code> 的池</td></tr>
+    <tr><td><code>Cmd</code></td><td>录制单元（<code>CmdDesc{pPool, mSecondary}</code>）：<code>beginCmd/endCmd</code> + <code>cmdBindPipeline/cmdDraw…</code></td><td><code>workCommandList(i)</code></td></tr>
+    <tr><td><code>QueueSubmitDesc</code></td><td>提交描述：<code>ppCmds + mCmdCount + fence + 信号/等待信号量</code></td><td class="dim">endFrame 内部（一次 submit）</td></tr>
+    <tr><td><code>Buffer/Texture/Pipeline</code></td><td>C 结构体资源，add/remove 配对；上传走资源系统 <code>IResourceLoader</code></td><td><code>*Handle</code></td></tr>
+  </table>
+  <p><b>画一个 box</b>（desc 字段为示意，函数名与官方 IGraphics.h 一致）：</p>
+<pre>Renderer* pRenderer;  initRenderer("app", &amp;rendererDesc, &amp;pRenderer);
+Queue*    pGfxQueue;  QueueDesc  qd = { QUEUE_TYPE_GFX };      initQueue(pRenderer, &amp;qd, &amp;pGfxQueue);
+CmdPool*  pCmdPool;   CmdPoolDesc pd = { .pQueue = pGfxQueue }; initCmdPool(pRenderer, &amp;pd, &amp;pCmdPool);
+
+<span class="cm">// 资源：add/exit 配对；数据上传交给资源系统（IResourceLoader）</span>
+Buffer*   pVB;   BufferDesc vbd = { .size = sizeof(verts),
+                                .descriptors = DESCRIPTOR_TYPE_VERTEX_BUFFER };
+addBuffer(pRenderer, &amp;vbd, &amp;pVB);
+Pipeline* pPipe; <span class="cm">/* PipelineDesc：着色器 + 顶点布局 + RT 格式 */</span>
+addPipeline(pRenderer, &amp;pipelineDesc, &amp;pPipe);
+
+<span class="cm">// 每帧 · 每个工作线程一条 Cmd（pool 每线程独立，不许共享）</span>
+Cmd* pCmd;  CmdDesc cd = { .pPool = pCmdPool, .mSecondary = false };
+initCmd(pRenderer, &amp;cd, &amp;pCmd);
+beginCmd(pCmd);
+    cmdBindRenderTargets(pCmd, &amp;rtDesc);      <span class="cm">// RT + load/store + clear 一次指定</span>
+    cmdSetViewport(pCmd, 0, 0, w, h, 0, 1);
+    cmdBindPipeline(pCmd, pPipe);
+    cmdBindVertexBuffer(pCmd, 1, &amp;pVB, &amp;stride, &amp;offset0);
+    cmdDraw(pCmd, 36, 0);
+endCmd(pCmd);
+
+<span class="cm">// 主线程：收齐所有线程的 Cmd，一次提交；数组顺序 = GPU 执行顺序</span>
+QueueSubmitDesc sd = { .ppCmds = &amp;pCmd, .mCmdCount = 1, .pSignalFence = pFence };
+queueSubmit(pGfxQueue, &amp;sd);
+<span class="cm">// 呈现：acquireNextImage(...) + queuePresent(...)；等空闲：waitQueueIdle(queue)</span></pre>
+  <p><b>多线程怎么用</b>：</p>
+<pre><span class="cm">// 工作线程录制循环：无内部渲染线程，节奏完全由应用决定</span>
+<span class="cm">// 每线程：自己的 CmdPool → 从池里 initCmd → beginCmd … endCmd</span>
+<span class="cm">// 录好的 Cmd 丢进共享数组（无锁队列或提前预留槽位）</span>
+
+<span class="cm">// 主线程帧尾：把所有 Cmd 按期望顺序排进数组 → 一次 queueSubmit。</span>
+<span class="cm">// GPU 按数组顺序执行——跨线程的先后关系全靠提交时的数组顺序表达。</span></pre>
+  <ul class="tl">
+    <li><b>线程管理</b>：自带 fiber 任务调度器（TaskScheduler），示例程序里 worker 线程各自 acquire/录制；「谁录、几条线程录」是应用层决策，框架不藏线程。</li>
+    <li><b>保序</b>：同上——所有并发录制的 Cmd 在<b>提交时刻</b>线性化，没有任何运行时协商。</li>
+    <li><b>对本项目</b>：<code>Cmd : CmdPool</code> 关系与 <code>workCommandList : 设备池</code> 关系一模一样；本项目连「数组顺序即执行顺序」的提交语义都相同（VK 一次 submit 内按提交顺序执行）。</li>
+  </ul>
+
+  <!-- Diligent -->
+  <h3 id="s34" class="anchor">3.4 Diligent Engine <span class="tag">deferred context · 接口命名教科书</span></h3>
+  <p>接口设计最接近教科书：全部 <code>I*</code> 纯虚接口 + <code>RefCntAutoPtr</code> 智能指针，命令上下文分 <b>immediate（1 个）和 deferred（N 个）</b>，直接对应 D3D11 的线程模型，在 Vulkan/D3D12 上用各自的命令缓冲实现。</p>
+  <table>
+    <tr><th>接口</th><th>角色</th><th>对应本项目</th></tr>
+    <tr><td><code>IRenderDevice</code></td><td>资源工厂：<code>CreateBuffer/CreateTexture/CreateGraphicsPipelineState/CreateDeferredContext</code></td><td><code>IRHIDevice</code></td></tr>
+    <tr><td><code>IDeviceContext</code></td><td>命令上下文（immediate/deferred 同一接口，类型见 <code>DeviceContextDesc::ContextType</code>）</td><td><code>IRHICommandList</code></td></tr>
+    <tr><td><code>ICommandList</code></td><td>deferred 录制产物，交给 immediate 执行</td><td>workCommandList 本体</td></tr>
+    <tr><td><code>ISwapChain</code></td><td>换链：<code>GetCurrentBackBufferRTV/GetDepthBufferDSV/Present</code></td><td class="dim">藏在 device 内（nativeHandles 暴露换链信息）</td></tr>
+    <tr><td><code>IPipelineState</code> + <code>IShaderResourceBinding</code></td><td>PSO + 「这套着色器要的资源绑定包」（SRB，可按对象缓存）</td><td><code>PipelineHandle</code> + <code>UniformBlockHandle</code></td></tr>
+    <tr><td><code>IBuffer/ITexture/ITextureView/ISampler</code></td><td>资源与视图分离（缓冲视图 = 顶点/常量/结构化…）</td><td><code>*Handle</code>（视图隐含在绑定里）</td></tr>
+  </table>
+  <p><b>画一个 box</b>（官方 Tutorial 风格，结构字段为示意）：</p>
+<pre>RefCntAutoPtr&lt;IRenderDevice&gt;  pDevice;
+RefCntAutoPtr&lt;IDeviceContext&gt; pCtx;      <span class="cm">// immediate context</span>
+RefCntAutoPtr&lt;ISwapChain&gt;     pSwap;
+RenderDeviceFactoryVk::CreateDeviceAndSwapChain(env, EngineVkCreateInfo{},
+                                                &amp;pDevice, &amp;pCtx, &amp;pSwap);
+
+GraphicsPipelineStateCreateInfo ci;
+ci.PSODesc.Name = "box";  ci.pVS = pVS;  ci.pPS = pPS;  <span class="cm">/* 布局/格式/深度… */</span>
+RefCntAutoPtr&lt;IPipelineState&gt; pPSO;
+pDevice-&gt;CreateGraphicsPipelineState(ci, &amp;pPSO);
+RefCntAutoPtr&lt;IBuffer&gt; pVB;
+pDevice-&gt;CreateBuffer(BuffDesc, &amp;vbData, &amp;pVB);
+
+<span class="cm">// 每帧</span>
+auto* pRTV = pSwap-&gt;GetCurrentBackBufferRTV();
+pCtx-&gt;SetRenderTargets(1, &amp;pRTV, pDSV, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+pCtx-&gt;ClearRenderTarget(pRTV, clearColor);
+pCtx-&gt;SetPipelineState(pPSO);
+pCtx-&gt;CommitShaderResources(pSRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+IBufferView* pVBV = pVB-&gt;GetDefaultView(BUFFER_VIEW_VERTEX_BUFFER);
+Uint64 off = 0;
+pCtx-&gt;SetVertexBuffers(0, 1, &amp;pVBV, &amp;off, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+pCtx-&gt;Draw(DrawAttribs{ <span class="cm">/*NumVertices*/</span>36, DRAW_FLAG_VERIFY_ALL });
+pSwap-&gt;Present();</pre>
+  <p><b>多线程怎么用</b>（deferred context，官方多线程示例 Tutorial13 模式）：</p>
+<pre><span class="cm">// 每个工作线程一个 deferred context（IRenderDevice 创建，同一 IDeviceContext 接口）</span>
+pDef-&gt;Begin(<span class="cm">/*ImmediateContextId*/</span>0);       <span class="cm">// 声明将来归哪个 immediate 执行</span>
+pDef-&gt;SetPipelineState(pPSO);
+pDef-&gt;Draw(...);                             <span class="cm">// 录制，与 immediate 同一套方法</span>
+RefCntAutoPtr&lt;ICommandList&gt; pList;
+pDef-&gt;FinishCommandList(&amp;pList);             <span class="cm">// 封包</span>
+pCtx-&gt;ExecuteCommandLists(1, &amp;pList);        <span class="cm">// immediate 统一执行（含 barrier 整理）</span></pre>
+  <ul class="tl">
+    <li><b>线程管理</b>：应用自管线程，每个 deferred context 只给一个线程用；资源创建线程安全。</li>
+    <li><b>硬约束</b>（官方文档明说）：deferred 命令列表<b>必须当帧 Begin 并当帧执行</b>——资源生命周期管理挂在帧 fence 上，跨帧的列表没法保证引用的资源还活着。</li>
+    <li><b>对本项目</b>：这条硬约束与本项目「工作列表显式创建、显式销毁，不许每帧隐式累积」（IRHIDevice.h 注释）完全一致——业界同样的坑，同样的约定。另外 SRB（着色器资源绑定包）是 Diligent 独有的好设计：把「某对象用哪组资源」变成可缓存对象，本项目 <code>UniformBlockHandle</code> 是它的简化版。</li>
+  </ul>
+
+  <!-- Filament -->
+  <h3 id="s35" class="anchor">3.5 Filament <span class="tag">CommandStream · 命令流单生产者</span></h3>
+  <p>Google 的 PBR 渲染器（Android/桌面）。它选了另一条路：<b>主线程所有 API 调用不直接执行</b>，而是编译成命令追加进环形缓冲（CommandStream），渲染线程按序排空执行。多线程并行不发生在录制上，而在录制之外（剔除、蒙皮、材质编译走自研 JobSystem）。</p>
+  <table>
+    <tr><th>类</th><th>角色</th><th>对应本项目</th></tr>
+    <tr><td><code>Engine</code></td><td>一切入口：create/destroy 所有上层对象；内部持有渲染线程与命令流</td><td><code>RenderSystem</code></td></tr>
+    <tr><td><code>Backend</code> enum + <code>Platform</code></td><td>后端选择 + 平台桥（窗口/上下文/换链交给平台实现）</td><td><code>rhi::Backend</code> + <code>NativeWindow</code>（同思路）</td></tr>
+    <tr><td><code>Driver</code>（DriverAPI）</td><td>后端实现接口，约二百个纯虚方法（createVertexBuffer/draw/update3DImage…），VulkanDriver/MetalDriver/OpenGLDriver 各实现一份</td><td><code>IRHIDevice + IRHICommandList</code> 合体后的后端面</td></tr>
+    <tr><td><code>Handle&lt;HwTexture&gt;</code></td><td>不透明句柄；<b>Hw 前缀 = hardware 对象</b>，客户端对象与硬件对象用前缀区分</td><td><code>*Handle</code>（命名可借鉴 Hw 思路）</td></tr>
+    <tr><td><code>CommandStream / CommandBuffer&lt;T&gt;</code></td><td>每个 Driver 方法编译成一个命令模板追加进循环缓冲；渲染线程 drain</td><td class="dim">本项目 VK 走「任务→直接录命令」，没有中间命令流</td></tr>
+    <tr><td><code>Renderer/View/Scene/VertexBuffer/IndexBuffer/Material</code></td><td>上层场景图——用户画 box 永远不碰后端</td><td><code>render/object/*</code> 可绘制对象</td></tr>
+  </table>
+  <p><b>画一个 box</b>（场景图层，示意；注意用户从头到尾没碰过 RHI）：</p>
+<pre>Engine*    engine   = Engine::create();
+SwapChain* swap     = engine-&gt;createSwapChain(window);
+Renderer*  renderer = engine-&gt;createRenderer();
+Scene* scene = engine-&gt;createScene();  View* view = engine-&gt;createView();
+
+VertexBuffer* vb = VertexBuffer::Builder()
+        .vertexCount(8).bufferCount(1)
+        .attribute(VertexAttribute::POSITION, 0, VertexAttribute::Type::FLOAT3, 0, 12)
+        .build(*engine);
+IndexBuffer* ib = IndexBuffer::Builder().indexCount(36).buffer(...).build(*engine);
+MaterialInstance* mi = boxMaterial-&gt;createInstance();
+
+Entity box = EntityManager::get().create();
+RenderableManager::Builder(1)
+        .geometry(0, RenderableManager::PrimitiveType::TRIANGLES, vb, ib, 0, 36)
+        .material(0, mi)
+        .build(*engine, box);
+scene-&gt;addEntity(box);
+
+<span class="cm">// 每帧——真正"画"只要三行</span>
+if (renderer-&gt;beginFrame(swap)) { renderer-&gt;render(view); renderer-&gt;endFrame(); }
+engine-&gt;flush();                    <span class="cm">// 主线程等待渲染线程执行完已录制的命令</span></pre>
+  <p><b>多线程怎么用</b>：应用层不录命令；并行发生在引擎内部：</p>
+<pre><span class="cm">// JobSystem（fork-join）跑与命令无关的 CPU 重活：</span>
+<span class="cm">//   视锥剔除 / 阴影剔除 / 蒙皮 / 材质管线编译</span>
+<span class="cm">// CommandStream 单生产者：只有主线程追加命令，渲染线程排空——</span>
+<span class="cm">//   优点：录制零锁零争用；缺点：命令生成本身吃单核</span></pre>
+  <ul class="tl">
+    <li><b>线程管理</b>：Engine 内部一个渲染线程 + JobSystem worker 池；<code>flush()</code> 是显式同步点。</li>
+    <li><b>对本项目</b>：Filament 证明了「单生产者命令流 + 外围并行」在中等规模是够用的。本项目已经选了 C 模式（多线程录制），天花板更高，但 Filament 的 <b>Hw 前缀命名</b>（客户端对象 vs 硬件对象一眼可辨）值得在命名层吸收。</li>
+  </ul>
+
+  <!-- Metal -->
+  <h3 id="s36" class="anchor">3.6 Metal 原生 <span class="tag">parallel encoder · 本项目第三后端的直译对象</span></h3>
+  <p>Metal 是「每线程一条命令缓冲」模式的源头：<code>MTLCommandQueue</code> 线程安全，每线程从队列拿一条 <code>MTLCommandBuffer</code> 自己编码，commit 顺序即 GPU 执行顺序。独有绝活：<b>MTLParallelRenderCommandEncoder</b>——同一个 render pass 内部也能多线程并行编码，合并时仍是一个完整 pass。</p>
+  <p><b>画一个 box</b>：</p>
+<pre>id&lt;MTLCommandBuffer&gt; cb  = [_queue commandBuffer];              <span class="cm">// 每线程一条</span>
+id&lt;MTLRenderCommandEncoder&gt; rce =
+    [cb renderCommandEncoderWithDescriptor:rpDesc];             <span class="cm">// 一个 pass 一个 encoder</span>
+[rce setRenderPipelineState:_psp];
+[rce setVertexBuffer:_vb offset:0 atIndex:0];
+[rce drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:36];
+[rce endEncoding];
+[cb commit];                                                    <span class="cm">// 提交顺序 = GPU 执行顺序</span></pre>
+  <p><b>单 pass 并行编码</b>（主流 API 独一份）：</p>
+<pre><span class="cm">// 同一个 render pass 拆给多线程并行编码：</span>
+id&lt;MTLParallelRenderCommandEncoder&gt; par =
+    [cb parallelRenderCommandEncoderWithDescriptor:rpDesc];
+<span class="cm">// 线程 A：[par renderCommandEncoder] → 画 skybox 那部分</span>
+<span class="cm">// 线程 B：[par renderCommandEncoder] → 画不透明体那部分</span>
+<span class="cm">// 全部 endEncoding 后合并为一个 pass，顺序即子编码器结束顺序</span></pre>
+  <ul class="tl">
+    <li><b>对本项目</b>：Metal 后端落地时，<code>MTLCommandBuffer ≈ workCommandList</code>、<code>MTLRenderCommandEncoder ≈ beginRenderPass…endRenderPass</code>，映射几乎零摩擦。而「单 pass 多任务」的场景（本项目任务模型里的②清屏+地面→③不透明块），MoltenVK/Vulkan 需要 RENDER_PASS_CONTINUE 的 secondary 命令缓冲才等价——本项目任务模型按任务顺序串接，天然规避了这个复杂度。</li>
+  </ul>
+</section>
+
+<!-- ============ 4 画 box 共性 ============ -->
+<section id="s4" class="anchor">
+  <div class="sec-head">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="3" y="6" width="10" height="7" rx="1"/><path d="M5 6V4a3 3 0 016 0v2"/></svg>
+    <span class="sec-num">4</span><span class="sec-title">画 box 的共性：所有引擎都是同一段舞</span>
+  </div>
+  <p class="lead">把五家的 box 代码摆在一起，步骤完全收敛——差异只在每一步用什么词。</p>
+  <table>
+    <tr><th>#</th><th>步骤</th><th>UE5</th><th>bgfx</th><th>Forge</th><th>Diligent</th><th>Metal</th><th>本项目</th></tr>
+    <tr><td>1</td><td>建设备/队列</td><td>RHI 模块注册</td><td><code>bgfx::init</code></td><td><code>initRenderer+initQueue</code></td><td><code>CreateDeviceAndSwapChain</code></td><td><code>MTLCreateSystemDefaultDevice</code></td><td><code>DeviceDesc→创建</code></td></tr>
+    <tr><td>2</td><td>建资源（顶点/索引/着色器）</td><td><code>RHICreateVertexBuffer…</code></td><td><code>createVertexBuffer…</code></td><td><code>addBuffer/addPipeline</code></td><td><code>CreateBuffer/CreateGraphicsPipelineState</code></td><td><code>newBufferWithBytes…</code></td><td><code>device-&gt;createBuffer/…</code></td></tr>
+    <tr><td>3</td><td>开 Pass（RT+清屏）</td><td>RDG/手动</td><td><code>setViewClear</code></td><td><code>cmdBindRenderTargets</code></td><td><code>SetRenderTargets+Clear*</code></td><td><code>renderCommandEncoderWithDescriptor</code></td><td><code>beginRenderPass</code></td></tr>
+    <tr><td>4</td><td>绑管线</td><td><code>SetGraphicsPipelineState</code></td><td><code>setState+submit</code></td><td><code>cmdBindPipeline</code></td><td><code>SetPipelineState+CommitShaderResources</code></td><td><code>setRenderPipelineState</code></td><td><code>bindPipeline</code></td></tr>
+    <tr><td>5</td><td>绑数据（VB/IB/uniform）</td><td><code>SetStreamSource</code></td><td><code>setVertexBuffer/setUniform</code></td><td><code>cmdBindVertexBuffer+DescriptorSet</code></td><td><code>SetVertexBuffers+SRB</code></td><td><code>setVertexBuffer:atIndex:</code></td><td><code>bindVertexBuffer/setUniform</code></td></tr>
+    <tr><td>6</td><td>draw</td><td><code>DrawIndexedPrimitive</code></td><td><code>submit(view,prog)</code></td><td><code>cmdDraw/cmdDrawIndexed</code></td><td><code>Draw/DrawIndexed</code></td><td><code>drawPrimitives…</code></td><td><code>drawIndexed</code></td></tr>
+    <tr><td>7</td><td>收尾+提交/呈现</td><td>RHI 线程排空</td><td><code>frame()</code></td><td><code>endCmd+queueSubmit</code></td><td><code>ExecuteCommandLists+Present</code></td><td><code>endEncoding+commit</code></td><td><code>endRenderPass+endFrame</code></td></tr>
+  </table>
+  <p><b>读表结论</b>：①「绑管线」和「绑数据」在所有 API 里都是独立步骤——谁把 uniform 绑定塞进管线谁吃亏；②bgfx 的 <code>submit</code> 把「draw+提交给 view」合成一步，是唯一例外，代价是 Pass 表达力弱（本项目 <code>beginRenderPass</code> 的显式 desc 是更好的权衡）；③本项目六步词形 <code>create*/beginRenderPass/bindPipeline/bind*/draw*</code> 与 Diligent 几乎逐词对应。</p>
+</section>
+
+<!-- ============ 5 多线程对比 ============ -->
+<section id="s5" class="anchor">
+  <div class="sec-head">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4h12M2 8h12M2 12h12"/><circle cx="5" cy="4" r="1.4" fill="currentColor" stroke="none"/><circle cx="10" cy="8" r="1.4" fill="currentColor" stroke="none"/><circle cx="7" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
+    <span class="sec-num">5</span><span class="sec-title">多线程：在哪里管理 · cmd 从哪取 · 怎么绑线程</span>
+  </div>
+  <p class="lead">五家引擎 + Metal，收敛成三种模式。判断题只有一个：多线程的并行发生在哪一段——生成数据、录命令，还是执行命令。</p>
+  <table>
+    <tr><th></th><th><span class="chip c-app">A 命令流·单生产者</span></th><th><span class="chip c-rhi">B 两级线程流水线</span></th><th><span class="chip c-vk">C 每线程录制单元</span></th></tr>
+    <tr><td>代表</td><td>Filament（CommandStream）<br>Godot RenderingServer 命令队列<br>bgfx 内部渲染线程</td><td>UE5<br>（Game→Render→RHI）</td><td>bgfx 应用侧 Encoder<br>The Forge Cmd<br>Diligent deferred context<br>Metal commandBuffer<br>Vulkan secondary</td></tr>
+    <tr><td>并行发生在</td><td>录制之外：剔除/排序/材质编译（JobSystem）</td><td>「生成绘制数据」：worker 造 FMeshDrawCommand</td><td>录制本身：N 线程同时编码</td></tr>
+    <tr><td>录制产物</td><td>环形缓冲里的 functor/POD 命令</td><td>命令链表（POD+函数指针）</td><td>每线程一份独立命令缓冲/编码器流</td></tr>
+    <tr><td>保序机制</td><td>单生产者天然有序</td><td>渲染线程单点合成</td><td>提交时数组顺序线性化</td></tr>
+    <tr><td>帧同步</td><td><code>flush()</code>/帧边界信号量</td><td>Fence / FlushRenderingCommands（+1 帧延迟）</td><td>帧屏障：等所有单元结束（<code>frame()</code>）或显式 fence</td></tr>
+    <tr><td>线程在谁手里</td><td>引擎内部（渲染线程）+ 引擎 JobSystem</td><td>引擎内部（三个具名线程+任务图）</td><td><b>应用手里</b>（引擎只提供池和屏障）</td></tr>
+    <tr><td>优点</td><td>零锁零争用；后端实现简单</td><td>吞吐上限最高；命令可缓存复用</td><td>录制吞吐随核数扩展；语义贴近 Vulkan</td></tr>
+    <tr><td>代价</td><td>命令生成吃单核；延迟一帧</td><td>复杂度最高；跨线程调试难</td><td>应用要自己管线程与顺序；小规模得不偿失</td></tr>
+    <tr><td>适用规模</td><td>中小场景（万级 draw 以下）</td><td>超大世界</td><td>draw 数千～数万</td></tr>
+  </table>
+
+  <h3 class="anchor" id="s51">5.1 线程在哪里管理（谁建、谁拥有、活多久）</h3>
+  <table>
+    <tr><th>引擎</th><th>线程谁建</th><th>归属与生命周期</th><th>本项目对应</th></tr>
+    <tr><td><span class="chip c-vk">本项目</span></td><td><code>RenderSystem::threadPool()</code> 懒建（<code>mtThreads&gt;1</code> 才建；不够自动扩）</td><td>RenderSystem <b>唯一持有点</b>，线程与进程同寿；各 pass 经 <code>record(pool)</code> 参数借用、不存储不归属；线程常驻，任务每帧进出</td><td>—</td></tr>
+    <tr><td>bgfx</td><td>应用建工作线程；库内部另有 1 条渲染线程（<code>BGFX_CONFIG_MULTITHREADED</code>）</td><td>应用侧线程自管；库内线程隐藏</td><td>我们的池 ≈ bgfx 的应用侧；<b>没有</b>库内渲染线程（submit 在主线程）</td></tr>
+    <tr><td>The Forge</td><td>应用（框架自带 fiber 任务调度器可用）</td><td>应用；框架只提供 <code>CmdPool</code> 等基础设施</td><td>同向</td></tr>
+    <tr><td>Diligent</td><td>应用</td><td>应用；设备提供 deferred context 创建</td><td>同向</td></tr>
+    <tr><td>UE5</td><td>引擎内部：Game / Render / RHI 三条具名线程 + TaskGraph worker 池</td><td>引擎全管，应用不可见</td><td>我们没有固定「渲染线程」——主线程兼任合成与提交</td></tr>
+    <tr><td>Filament</td><td>Engine 内部：1 条渲染线程 + JobSystem worker</td><td>引擎全管</td><td>JobSystem ≈ 我们的池，但只跑 CPU 任务（剔除/编译），不录命令</td></tr>
+    <tr><td>Metal</td><td>应用（官方建议每线程一条 commandBuffer）</td><td>应用；<code>MTLCommandQueue</code> 线程安全共享</td><td>同向</td></tr>
+  </table>
+  <p>线程池本体（<code>src/core/threadPool.h</code>，30 行，没有花活）：</p>
+<pre>pool.submit(fn);   <span class="cm">// 主线程提交：pending+1，闭包加锁入队，notify_one</span>
+pool.waitAll();    <span class="cm">// 主线程等：pending==0 才返回（条件变量）</span>
+<span class="cm">// workerLoop：等队列 → 弹闭包 → fn() → pending-1；减到 0 时唤醒主线程</span>
+<span class="cm">// macOS：worker 显式 QoS=USER_INTERACTIVE（否则默认调度到能效核，录制慢 ~4 倍）</span></pre>
+
+  <h3 class="anchor" id="s52">5.2 cmd（命令列表）从哪里取</h3>
+  <table>
+    <tr><th>引擎</th><th>主录制入口</th><th>并行单元从哪来</th><th>归属与复用</th></tr>
+    <tr><td><span class="chip c-vk">本项目</span></td><td><code>device-&gt;commandList()</code>（设备私有主列表，建设备时建一根）</td><td><code>ensureWorkCommandLists(N)</code> 扩容 + <code>workCommandList(i)</code> <b>按下标借</b></td><td>归设备（<code>_workLists</code> 向量）；只增不缩、<b>跨帧复用</b>；每帧 <code>beginFrameSlot</code> 重置命令缓冲 + 环 + owner；显式销毁走延迟回收</td></tr>
+    <tr><td>bgfx</td><td>扁平函数直调（默认 encoder 0）</td><td><code>bgfx::begin()</code> 从<b>编码器池</b>取（默认 8 槽，槽满返回 NULL）</td><td>池归 Context；<code>begin/end</code> 配对，帧内归还</td></tr>
+    <tr><td>The Forge</td><td><code>beginCmd(pCmd)</code></td><td>每线程自己的 <code>CmdPool</code> → <code>initCmd</code></td><td>pool 应用创建（绑 Queue）；<b>pool 每线程一个</b>是硬规则</td></tr>
+    <tr><td>Diligent</td><td>immediate context（建设备时带出）</td><td><code>IRenderDevice::CreateDeferredContext</code>（每工作线程一条）</td><td>deferred 归设备；列表<b>当帧闭合</b></td></tr>
+    <tr><td>UE5</td><td><code>FRHICommandListImmediate</code>（渲染线程私有）</td><td>RDG pass lambda 在 worker 上并行执行，各录各段</td><td>worker 不持有列表；命令链表归渲染线程单点合成</td></tr>
+    <tr><td>Metal</td><td>共享 <code>MTLCommandQueue</code>（线程安全）</td><td>每线程 <code>[queue commandBuffer]</code></td><td>buffer 用完即弃；queue 长期复用</td></tr>
+  </table>
+  <p>本项目 VK 端实现（<code>VulkanDevice.cpp</code>）：</p>
+<pre><span class="cm">// 借：只扩不缩，跨帧复用（每帧 beginFrameSlot 重置，不必每帧新建）</span>
+void VulkanDevice::ensureWorkCommandLists(int count) {
+    while (_workLists.size() &lt; count) createCommandList();
+    <span class="cm">// 每根 = 主级 VkCommandBuffer + 每帧槽一个 uniform 环 + 一组描述符集</span>
+}
+IRHICommandList* VulkanDevice::workCommandList(int index) {
+    return 越界 ? commandList() : _workLists[index].get();
+}</pre>
+
+  <h3 class="anchor" id="s53">5.3 cmd 怎么和线程关联：两种模型</h3>
+  <table>
+    <tr><th></th><th><span class="chip c-vk">列表跟任务走</span></th><th><span class="chip c-core">列表跟线程走</span></th></tr>
+    <tr><td>代表</td><td><b>本项目</b>、UE（RDG pass lambda）</td><td>bgfx（TLS Encoder）/ Forge（每线程 CmdPool）/ Diligent（每线程 deferred context）/ Metal（每线程 commandBuffer）</td></tr>
+    <tr><td>关联动作</td><td>主线程 submit 时闭包<b>按任务序号捕获列表</b>；哪个池线程弹到闭包，就用哪个线程录</td><td>线程先取编码器（begin / Pool / Context / queue），再决定录什么</td></tr>
+    <tr><td>保序</td><td>任务序号 = 列表序号 = 提交序</td><td>提交时数组顺序线性化</td></tr>
+    <tr><td>优点</td><td>细粒度切块 + 池动态领取 = 天然负载均衡；无 TLS 机器；串行/并行同一份任务代码</td><td>线程↔编码器绑定清晰、调试直观；每个线程的录制量可预估</td></tr>
+    <tr><td>代价</td><td>列表数 = 任务数（切得细 → 列表多，每帧多一轮 begin/end）</td><td>负载均衡靠应用自己拆任务；线程数固定则块粒度粗</td></tr>
+  </table>
+  <div class="svgbox">
+  <svg viewBox="0 0 980 200" font-family="var(--mono)" font-size="11.5">
+    <text x="230" y="18" fill="#a98bff" text-anchor="middle" font-weight="bold">跟任务走（本项目）</text>
+    <text x="750" y="18" fill="#4cc2ff" text-anchor="middle" font-weight="bold">跟线程走（bgfx / Forge / Diligent / Metal）</text>
+    <line x1="490" y1="8" x2="490" y2="192" stroke="#202733"/>
+    <g stroke="#202733" fill="#12161d">
+      <rect x="30" y="60" width="150" height="40" rx="7"/><rect x="210" y="60" width="150" height="40" rx="7"/><rect x="390" y="60" width="150" height="40" rx="7"/>
+      <rect x="30" y="130" width="110" height="34" rx="7"/><rect x="170" y="130" width="110" height="34" rx="7"/><rect x="310" y="130" width="110" height="34" rx="7"/>
+      <rect x="530" y="60" width="120" height="40" rx="7"/><rect x="680" y="60" width="120" height="40" rx="7"/><rect x="830" y="60" width="120" height="40" rx="7"/>
+      <rect x="560" y="130" width="100" height="34" rx="7"/><rect x="690" y="130" width="100" height="34" rx="7"/><rect x="820" y="130" width="100" height="34" rx="7"/>
+    </g>
+    <g fill="#c9d1db" text-anchor="middle">
+      <text x="105" y="84">任务 t0 → 捕获 L0</text><text x="285" y="84">任务 t1 → 捕获 L1</text><text x="465" y="84">任务 t2 → 捕获 L2</text>
+      <text x="85" y="151">W0 弹到 t1</text><text x="225" y="151">W1 弹到 t2</text><text x="365" y="151">W2 弹到 t0</text>
+      <text x="590" y="84">W0: begin()</text><text x="740" y="84">W1: begin()</text><text x="890" y="84">W2: begin()</text>
+      <text x="610" y="151">Encoder A</text><text x="740" y="151">Encoder B</text><text x="870" y="151">Encoder C</text>
+    </g>
+    <g fill="#5e6876" text-anchor="middle" font-size="10.5">
+      <text x="240" y="188">列表绑定在任务上；线程只是执行者——同一份任务代码串行也能跑</text>
+      <text x="750" y="188">编码器绑定在线程上；线程自己决定录什么</text>
+    </g>
+    <g stroke="#5e6876" stroke-width="1.2" fill="none">
+      <path d="M105,100 v26"/><path d="M285,100 v26"/><path d="M465,100 v26"/>
+      <path d="M590,100 v26"/><path d="M740,100 v26"/><path d="M890,100 v26"/>
+    </g>
+  </svg></div>
+  <p>本项目的关联发生在<b>主线程 submit 那一刻</b>（<code>ScenePass.cpp</code>，真实代码）：</p>
+<pre><span class="cm">// 任务表：每项 = void(IRHICommandList*) 闭包；顺序即场景绘制顺序</span>
+tasks.push_back([...](rhi::IRHICommandList* list){ m_shadowPass-&gt;record(list, ...); });  <span class="cm">// ① 阴影</span>
+emitChunks(opaque, mt);   <span class="cm">// ③ 不透明块 ×k（2×线程数细切 → 池动态领取，负载均衡）</span>
+...
+if (mt) {
+    device-&gt;ensureWorkCommandLists(static_cast&lt;int&gt;(tasks.size()));
+    for (i in tasks)
+        pool-&gt;submit([run = tasks[i], list = device-&gt;workCommandList(i)] { run(list); });
+        <span class="cm">//                ↑ 此刻在主线程，把列表按序号钉进闭包</span>
+    pool-&gt;waitAll();                      <span class="cm">// 主线程只等，不录</span>
+} else {
+    for (auto&amp; t : tasks) t(cmd);         <span class="cm">// 串行：同一份任务表内联主列表（GL / 关 MT）</span>
+}</pre>
+  <p class="note">一条列表一帧内只许一个线程碰——Debug 构建 <code>claimThread()</code> 校验（违者日志报错）；owner 在每帧 <code>beginFrameSlot</code> 重置，所以「哪个线程用哪条列表」每帧可以不同，随任务分配漂移。</p>
+  <div class="card">
+    <h4>常见疑问：需要「一个线程一个 cmd」吗？和 Vulkan 冲突吗？</h4>
+    <ul class="tl">
+      <li><b>Vulkan 只要求「同一时刻一个线程」，不要求「固定一个线程」</b>：一条 VkCommandBuffer 任意时刻只许一个线程访问（external sync）；帧 N 由线程 A 录、帧 N+1 重置后由线程 B 录完全合法。本项目「一任务一条」天然满足——任务闭包保证一条列表永远只被一个线程录。</li>
+      <li><b>所以不需要一线程一条</b>。Forge/Diligent/bgfx 的一线程一条是<b>管理约定</b>（分配局部性、调试直观），不是 Vulkan 要求；UE RDG 的一任务一段（同本项目）同样合法。本项目 6~12 条列表/帧、每列表每帧一次 reset+begin（µs 级），不值得改。</li>
+      <li><b>池的规则也满足</b>：Vulkan 要外部同步的是池的 <i>分配 / 释放 / 整池重置</i>——本项目全在主线程（<code>ensureWorkCommandLists</code> 扩容、beginFrame 里统一 reset+begin）；worker 只做 vkCmd* 录制，只碰自己的命令缓冲。且 spec 明确 <code>vkBeginCommandBuffer/vkResetCommandBuffer/vkEndCommandBuffer</code> 只要求命令缓冲本身外部同步——将来想让 worker 各自 begin/end 也合法。</li>
+      <li><b>唯一真正禁止的用法</b>：一条命令缓冲跨线程「接力录」（A 录一半交 B 继续）——本项目不存在这种用法。</li>
+      <li><b>何时才值得改成一线程一条</b>：任务数远大于线程数（每帧几十条列表）时——换 Forge 形态：每线程固定一条列表、任务抢列表录、提交前按任务号排序（保序逻辑从列表下标移到提交时排序）。这是应用层策略变化，与 Vulkan 无冲突。</li>
+    </ul>
+  </div>
+
+  <h3 class="anchor" id="s54">5.4 逐引擎深入对比（源码级：线程在哪建 · cmd 怎么拿 · 和线程什么关系）</h3>
+  <table>
+    <tr><th>引擎</th><th>线程在哪建（源码位置）</th><th>cmd 获取与录制</th><th>cmd 和线程的关系</th><th>保序机制</th><th>与本项目同异</th></tr>
+    <tr>
+      <td>bgfx</td>
+      <td>库内藏一条：<code>bgfx::init</code> → <code>Context::init</code> 里 <code>m_thread.init(renderThread, this, 0, "bgfx - renderer backend thread")</code>（bgfx.cpp:2677）；工作线程由应用建</td>
+      <td>扁平函数<b>就是录制</b>（<code>setVertexBuffer/submit</code> 直写当前编码器）。工作线程 <code>begin()</code> 拿编码器：用 <b>TLS 线程号</b> <code>s_threadIndex</code> 区分身份——API 线程给 encoder 0，工作线程加锁从池里 <code>alloc()</code>（bgfx.cpp:3100-3125）</td>
+      <td><b>跟线程走</b>（线程身份驱动）：begin 的返回指针由线程自己持有、end 归还；靠约定一线程一编码器，非强校验</td>
+      <td><code>frame()</code> 屏障等全部编码器 → 按 view 合并排序 → 交库内渲染线程执行</td>
+      <td>他们多一层「库内渲染线程」（submit 挪出去）；我们 submit 在主线程。每编码器独立 uniform 缓冲——<b>已同构</b>（我们的每列表环）</td>
+    </tr>
+    <tr>
+      <td>The Forge</td>
+      <td>应用用框架自带 TaskScheduler（<code>Common_3/Utilities/ThirdParty/OpenSource/TaskScheduler/</code>，fiber 任务系统：MTScheduler + MPMC 队列 + fiber 上下文）</td>
+      <td>任务函数体内从<b>该线程的 CmdPool</b> 拿 Cmd（<code>CmdPoolDesc{pQueue, mTransient}</code>——pool 绑队列）→ <code>beginCmd</code> 录 → <code>endCmd</code></td>
+      <td><b>线程拥有池，任务拥有 Cmd</b>：pool 每线程一个是硬规则；Cmd 在任务里现拿现用</td>
+      <td>全部 Cmd 收数组 → 一次 <code>queueSubmit</code>，<b>数组顺序=GPU 顺序</b>（提交时定序）</td>
+      <td><b>结构同构</b>，只差池归属：他们 pool 归应用/每线程，我们归设备共享；「提交时定序」与我们一致</td>
+    </tr>
+    <tr>
+      <td>Diligent</td>
+      <td>应用（std::thread，官方 Tutorial13；库本身不建线程）</td>
+      <td>init 时 <code>CreateDeferredContext(N)</code> 每工作线程一条；<b>context 即 cmd</b>：Begin → 同一 IDeviceContext 接口录 → <code>FinishCommandList</code> 出 ICommandList</td>
+      <td><b>跟线程走（强约定）</b>：一条 deferred context 只给一个线程；<code>Begin(ImmediateContextId)</code> 预声明将来归哪个 immediate 执行</td>
+      <td><code>ExecuteCommandLists</code> 按 immediate 上的调用顺序执行 + 集中整理 barrier；列表当帧闭合</td>
+      <td>他们「一线程一条 context」（条数=线程数），我们「一任务一条列表」（条数=任务数）；他们的 barrier 集中在 immediate——我们的 barrier 已在 Pass 边界规划</td>
+    </tr>
+    <tr>
+      <td>UE5</td>
+      <td>引擎启动：RenderingThread.cpp 的 <code>StartRenderingThread()</code> 建 FRenderingThread（FRunnable）；RHI 线程独立开关（可关）；worker 归 TaskGraph</td>
+      <td>渲染线程持 <code>FRHICommandListImmediate</code>；RDG 把 pass lambda 派到任务图<b>并行执行</b>，各 lambda 往自己的命令段落录，按 pass 依赖顺序并回 immediate；mesh 级并行 = worker 生成 FMeshDrawCommand 数据 + 并行翻译</td>
+      <td><b>跟任务走（与本项目同思路）</b>：pass lambda 携带自己的命令列表，worker 只是执行者；合成点在渲染线程单点</td>
+      <td>RDG 依赖图定序；命令链表物理顺序=执行顺序；Game→Render→RHI 靠 Fence</td>
+      <td>「任务闭包携带列表 + 按序合并」<b>同一思路</b>；多出的两级线程是为超大世界拿吞吐（延迟换）</td>
+    </tr>
+    <tr>
+      <td>Filament</td>
+      <td>Engine 创建时起渲染线程（filament/src/details/Engine.cpp「Render thread / command queue」）；JobSystem 另有 worker 池跑 CPU 任务</td>
+      <td><b>不暴露</b>：主线程 API 调用被编译成命令塞进 CommandStream 环形缓冲，渲染线程排空执行 Driver 方法</td>
+      <td><b>无关</b>——单生产者，主线程是唯一录制者，线程模型对用户透明</td>
+      <td>单队列天然有序；<code>flush()</code> / 帧边界同步</td>
+      <td>相反极：我们多生产者直录命令缓冲，他们单生产者间接命令流（为多后端一致性，不为本机吞吐）</td>
+    </tr>
+    <tr>
+      <td>Metal</td>
+      <td>应用；系统不建线程</td>
+      <td>共享 <code>MTLCommandQueue</code>（线程安全）上每线程 <code>[queue commandBuffer]</code>；encoder 由 commandBuffer 派生</td>
+      <td><b>跟线程走</b>；<code>MTLParallelRenderCommandEncoder</code> 是唯一「单 pass 多线程编码」例外</td>
+      <td>commit 顺序 = GPU 顺序</td>
+      <td>同 Forge 形态；未来 Metal 后端即「workCommandList ↔ MTLCommandBuffer」直映射</td>
+    </tr>
+  </table>
+  <h4 class="subh">同构度判定：每个维度谁和我们一样</h4>
+  <table>
+    <tr><th>维度</th><th>本项目</th><th>UE5</th><th>The Forge</th><th>Diligent</th><th>bgfx</th><th>Filament</th><th>Metal</th></tr>
+    <tr><td>线程归属</td><td>引擎层（RenderSystem）</td><td>引擎</td><td>应用</td><td>应用</td><td>应用+库内 1 条</td><td>引擎</td><td>应用</td></tr>
+    <tr><td>列表归属</td><td><b>任务</b>（闭包捕获）</td><td><b>任务</b>（RDG lambda）✓</td><td>任务现拿（pool 每线程）</td><td>线程</td><td>线程（TLS 身份）</td><td>—</td><td>线程</td></tr>
+    <tr><td>获取时机</td><td>每帧借、跨帧复用</td><td>pass 执行时</td><td>任务体内</td><td>init 时建好</td><td>每帧 begin</td><td>无</td><td>每帧拿 buffer</td></tr>
+    <tr><td>保序</td><td>列表序=提交序</td><td>依赖图+链表序</td><td>提交数组序 ✓</td><td>Execute 调用序</td><td>frame 屏障+view 排序</td><td>单队列</td><td>commit 序</td></tr>
+    <tr><td>判定</td><td>—</td><td><span class="ok">同思路</span></td><td><span class="ok">结构同构</span></td><td>备选形态</td><td><span class="ok">uniform 环已同构</span></td><td>不同路</td><td>后端目标</td></tr>
+  </table>
+  <h4 class="subh">接口设计合理性评估（对照五家逐一过）</h4>
+  <table>
+    <tr><th>我们的接口面</th><th>业界对应</th><th>判定</th></tr>
+    <tr><td>资源创建（IRHIDevice）与命令录制（IRHICommandList）分成两个接口</td><td>五家全部如此（FDynamicRHI/FRHICommandList、add/Cmd、IRenderDevice/IDeviceContext、Driver 分 create/draw）</td><td class="ok">合理——全行业一致</td></tr>
+    <tr><td>句柄 {id,gen} + 显式 destroy + 代际校验</td><td>bgfx/Filament 句柄族；比 Diligent 的 RefCnt 更适合跨后端隔离</td><td class="ok">合理</td></tr>
+    <tr><td>管线创建期全烘焙（附件格式进 PSO）</td><td>Forge/Diligent/UE 同路；与 Vulkan 语义一致</td><td class="ok">合理</td></tr>
+    <tr><td>beginRenderPass/endRenderPass 成对 + RenderPassDesc 显式清屏</td><td>Forge cmdBindRenderTargets、Diligent SetRenderTargets、Metal encoder 生命周期、VK dynamic rendering</td><td class="ok">合理</td></tr>
+    <tr><td>每-draw uniform 小块（setDrawUniforms/setUniform）</td><td>bgfx 同款；Forge/Diligent 的 DescriptorSet/SRB 更重</td><td class="ok">合理（当前规模）</td></tr>
+    <tr><td>beginFrame 返回 bool（失败=整帧跳过）</td><td>业界罕见（Diligent/bgfx 走无返回值路径）——但这是 swapchain 失效的诚实处理，比吞错误好</td><td class="ok">合理（独家但更好）</td></tr>
+    <tr><td>同步全部隐藏（beginFrame/endFrame 内部 fence+submit+present）</td><td>Diligent/bgfx/Filament 隐藏；Forge/Metal 显式</td><td class="ok">合理（单队列引擎够用；上异步上传队列时再小范围暴露）</td></tr>
+    <tr><td><code>workCommandList(i)</code> 的下标同时承担「池下标 + 任务号 + 提交位次」三重语义</td><td>Forge 把顺序放进提交数组（显式参数）；我们编码在下标里（隐式）</td><td class="no">可用但契约浓度高——是接口面最脆弱的隐式约定；建议注释/命名强调（如 workCommandList(taskIndex)），不动实现</td></tr>
+    <tr><td>两套列表获取并存（createCommandList + ensure/workCommandList 池）</td><td>业界各只有一套（begin / pool / deferred）</td><td class="no">轻度冗余——长期合并成一套「Encoder 池」语义；契约冻结期不动</td></tr>
+    <tr><td><code>setDrawUniforms(UniformBlockHandle, ...)</code> 的句柄在 VK 后端被忽略</td><td>无对应（bgfx uniform 是真实绑定语义）</td><td class="no">历史包袱（GL 兼容哑参数）——契约已写明就不算缺陷，但它是暗坑；理想形态是去掉句柄，v2 冻结期不动</td></tr>
+    <tr><td>setUniform 按字符串名字</td><td>bgfx/Diligent 按预解析句柄/反射绑定</td><td class="dim">合理但每调用有查找（已缓存命中）；性能演进方向=uniform 句柄预解析</td></tr>
+    <tr><td>没有显式提交接口（藏在 endFrame）</td><td>Diligent ExecuteCommandLists / Forge queueSubmit 是显式的</td><td class="dim">当前规模合理；上多队列时需要补（§7 建议 3）</td></tr>
+  </table>
+  <div class="card">
+    <h4>最终判定：实现和接口是否合理</h4>
+    <ul class="tl">
+      <li><b>实现合理</b>：任务模型 + 设备列表池 + 每列表独立帧槽环 + 帧尾一次 submit——与 Forge 结构同构、与 UE RDG 的任务化录制同思路、uniform 环与 bgfx 同构。三个坐标都落在主流解上，方向不用改。</li>
+      <li><b>接口骨架合理</b>：创建/录制分离、句柄化、管线烘焙、Pass 边界、同步隐藏——五点全部与业界对齐。</li>
+      <li><b>接口面三处弱点</b>（都不急）：下标三合一的隐式契约、两套列表获取并存、UniformBlockHandle 哑参数——记录在案，契约冻结期不动，v3 时一并清理。</li>
+      <li><b>实现层三处修复</b>：P0 实例缓冲、P1 描述符池锁、P2 warmup 预检——见 §7 清单，其中 P0 建议尽快。</li>
+    </ul>
+  </div>
+
+  <h3 class="anchor" id="s55">5.5 一帧的完整链路（Vulkan 后端）</h3>
+  <table>
+    <tr><th>#</th><th>阶段</th><th>谁</th><th>代码位置</th></tr>
+    <tr><td>1</td><td><code>beginFrame</code>：等本槽 fence → acquire 图像 → 重置<b>所有</b>工作列表本槽的命令缓冲与 uniform 环</td><td>主线程</td><td><code>VulkanDevice::beginFrame</code> / <code>VulkanCommandList::beginFrameSlot</code></td></tr>
+    <tr><td>2</td><td>剔除 + 排序（含透明排序）→ 生成平坦任务表 ①阴影 ②清屏+地面 ③不透明×k ④天空 ⑤透明×m ⑥选中</td><td>主线程</td><td><code>ScenePass::record</code> 前半</td></tr>
+    <tr><td>3</td><td>分发：ensure 列表池 → 每任务 submit（闭包捕获按序号的列表）→ <code>waitAll</code>。串行路径 = 同一份任务表内联主列表</td><td>主线程提交 / 池线程录制</td><td><code>ScenePass.cpp</code> 分发段</td></tr>
+    <tr><td>4</td><td>拾取 + UI/选中叠加录在主列表（每帧最后）</td><td>主线程</td><td><code>RenderSystem::renderFrame</code> / <code>drawOverlay</code></td></tr>
+    <tr><td>5</td><td><code>endFrame</code>：收集<b>用过的</b>工作列表（按创建序）→ 主列表（含 present 屏障）→ <b>一次</b> <code>vkQueueSubmit</code> → present → 换帧槽</td><td>主线程</td><td><code>VulkanDevice::endFrame</code></td></tr>
+  </table>
+  <div class="svgbox">
+  <svg viewBox="0 0 980 330" font-family="var(--mono)" font-size="11.5">
+    <defs><marker id="ar2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0L8,4L0,8z" fill="#5e6876"/></marker></defs>
+    <g stroke="#202733" fill="#12161d">
+      <rect x="20" y="34" width="180" height="46" rx="8"/><rect x="230" y="34" width="180" height="46" rx="8"/>
+      <rect x="440" y="34" width="180" height="46" rx="8"/><rect x="650" y="34" width="160" height="46" rx="8"/>
+      <rect x="20" y="140" width="140" height="40" rx="8"/><rect x="180" y="140" width="140" height="40" rx="8"/><rect x="340" y="140" width="140" height="40" rx="8"/>
+      <rect x="640" y="128" width="130" height="26" rx="7" stroke="#2b3441"/><rect x="640" y="160" width="130" height="26" rx="7" stroke="#2b3441"/><rect x="640" y="192" width="130" height="26" rx="7" stroke="#2b3441"/>
+      <rect x="830" y="128" width="130" height="90" rx="8" stroke="#2b3441" stroke-dasharray="4 3"/>
+      <rect x="20" y="252" width="560" height="50" rx="8"/>
+    </g>
+    <g fill="#c9d1db" text-anchor="middle" font-size="11">
+      <text x="110" y="53">主线程①剔除/排序</text><text x="320" y="53">②生成任务表</text>
+      <text x="530" y="53">③submit×N + waitAll</text><text x="730" y="53">④endFrame 收集+提交</text>
+      <text x="90" y="164">W0: run(t1)</text><text x="250" y="164">W1: run(t0)</text><text x="410" y="164">W2: run(t3)</text>
+      <text x="705" y="145">L0(阴影)</text><text x="705" y="177">L1(清屏+地面)</text><text x="705" y="209">L2(不透明块0..)</text>
+      <text x="895" y="145" fill="#5e6876">GPU</text>
+      <text x="895" y="170" font-size="10.5" fill="#8b95a3">按数组顺序执行</text>
+      <text x="300" y="273">主列表：拾取 / UI 叠加 / present 屏障 —— 永远最后</text>
+    </g>
+    <g fill="#5e6876" font-size="10.5" text-anchor="middle">
+      <text x="705" y="250">设备列表池（跨帧复用，每帧重置）</text>
+    </g>
+    <g stroke="#5e6876" stroke-width="1.2" fill="none" marker-end="url(#ar2)">
+      <path d="M200,57 h30"/><path d="M410,57 h30"/><path d="M620,57 h30"/>
+      <path d="M110,80 V136"/><path d="M250,80 V136"/><path d="M410,80 V136"/>
+      <path d="M530,80 V124"/>
+      <path d="M530,80 C610,100 640,110 700,124"/>
+      <path d="M705,218 V248"/>
+      <path d="M810,150 h16"/>
+    </g>
+    <text x="620" y="96" fill="#5e6876" font-size="10.5" text-anchor="middle">一次 vkQueueSubmit</text>
+  </svg></div>
+  <p class="note"><b>一处更正</b>（对上一版文档的修正）：VK 路径的工作列表就是<b>真实的主级 VkCommandBuffer</b>——worker 录完由 endFrame 统一提交（先录满、后提交），并不是「边录边执行」；「立即执行」只发生在 GL 后端（工作列表退化为立即执行的主列表）。</p>
+
+  <h3 class="anchor" id="s56">5.6 线程安全边界（已核实）与三处已知隐患</h3>
+  <table>
+    <tr><th>判定</th><th>事项</th><th>依据</th></tr>
+    <tr><td class="ok">安全</td><td>同一 VB/纹理被阴影任务与主场景任务跨线程绑定</td><td>绑定只写本列表的命令缓冲（VkBuffer 只读引用）；GPU 侧两个 Pass 是并发<b>读</b>顶点，无需 barrier</td></tr>
+    <tr><td class="ok">安全</td><td>同一对象阴影/主场景各写一份 draw uniform</td><td>UniformBlockHandle 在 VK 被忽略，数据经 thread_local 暂存写进<b>各列表自己的</b>帧内环——两线程写的是两块内存</td></tr>
+    <tr><td class="ok">安全</td><td>惰性资源创建（渲染层/设备层）</td><td>渲染层 <code>s_rhiResMutex</code>/<code>s_texSharedMutex</code>；设备层 <code>_createMutex</code>（递归）</td></tr>
+    <tr><td class="ok">安全</td><td>录制期间读场景数据</td><td>任务表主线程生成后 waitAll，期间无人改场景；动画矩阵是录制时刻的纯函数</td></tr>
+    <tr><td class="no">隐患 P0</td><td>实例矩阵 <code>updateBuffer</code> 在录制路径内直写映射内存</td><td><code>drawImpl/drawShadow/drawSelection</code> 对同一 <code>m_rhiInstanceVB</code>：MT 下两线程并发 memcpy；且缓冲不分帧槽，串行 VK 也有跨帧 in-flight 写撞读。修法：上传挪出录制路径（主线程生成任务表前统一提交）或按帧槽双缓冲</td></tr>
+    <tr><td class="no">隐患 P1</td><td>环扩容触发描述符分配无锁</td><td><code>VulkanDescriptors::createFrameSet/growFramePool</code>：两线程同时环满扩容 → 并发分配同一 VkDescriptorPool（external sync 违规）。加一把锁即可</td></tr>
+    <tr><td class="no">隐患 P2</td><td>设备资源表 warmup 读竞态</td><td><code>bufferRes/textureRes</code> 纯读无锁；新对象首帧惰性创建插入 HandleTable 与其他线程的读并发。修法：分发任务前主线程串行预检惰性创建</td></tr>
+    <tr><td class="dim">不适用</td><td>GL 后端以上全部</td><td>工作列表退化为立即执行的主列表，全程串行</td></tr>
+  </table>
+
+  <h3 class="anchor" id="s57">5.7 使用规则与新 Pass 接入配方</h3>
+  <ul class="tl">
+    <li><b>录制路径只读资源</b>：任务闭包里只 bind/draw；动态数据（实例矩阵等）在生成任务表<b>之前</b>由主线程统一提交（P0 修复后这条自动成立）。</li>
+    <li><b>per-draw uniform 各列表各写各的</b>：同一对象阴影/主场景各调一次 <code>setDrawUniforms</code> 是正确用法（各进各的环），别「优化」成共享一次写入。</li>
+    <li><b>别在 MT 录制中途让新对象首次入场</b>：惰性创建留给任务分发前的预检（P2 修复前尤其）。</li>
+    <li><b>别写依赖并行时序的代码</b>：GL 无并行录制；并行与否、哪个线程跑哪个任务都是帧内浮动的。</li>
+  </ul>
+<pre><span class="cm">// 新 Pass 想并行：照 ScenePass 四步抄</span>
+void MyPass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
+                    Scene* scene, RenderSettings* st, ThreadPool* pool) {
+    <span class="cm">// ① 主线程：剔除/排序/切任务（闭包只捕只读数据，list 形参留给分发方）</span>
+    std::vector&lt;std::function&lt;void(rhi::IRHICommandList*)&gt;&gt; tasks = ...;
+    <span class="cm">// ② 并行判定：池非空 且 后端==Vulkan 且 任务量值得拆（门禁同 ScenePass）</span>
+    if (pool &amp;&amp; device-&gt;backend() == rhi::Backend::Vulkan) {
+        device-&gt;ensureWorkCommandLists((int)tasks.size());  <span class="cm">// ③ 列表池扩容（跨帧复用）</span>
+        for (size_t i = 0; i &lt; tasks.size(); ++i)
+            pool-&gt;submit([run = tasks[i],
+                          list = device-&gt;workCommandList((int)i)] { run(list); });
+        pool-&gt;waitAll();                                    <span class="cm">// ④ 主线程只等</span>
+    } else {
+        for (auto&amp; t : tasks) t(cmd);                       <span class="cm">// GL/串行：内联主列表，画面一致</span>
+    }
+}</pre>
+</section>
+
+<!-- ============ 6 命名 ============ -->
+<section id="s6" class="anchor">
+  <div class="sec-head">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4h10M3 8h7M3 12h9"/></svg>
+    <span class="sec-num">6</span><span class="sec-title">命名规范对照</span>
+  </div>
+  <p class="lead">前缀即架构：看头文件名就知道谁是谁。</p>
+  <table>
+    <tr><th>引擎</th><th>前缀规律</th><th>设备</th><th>命令</th><th>资源</th><th>评注</th></tr>
+    <tr><td>UE5</td><td><code>F</code>=具体类，<code>I</code>=接口，资源带 <code>RHI</code> 中缀</td><td><code>FDynamicRHI</code></td><td><code>FRHICommandList</code></td><td><code>FRHIBuffer…</code></td><td>命名即分层：F vs I 一眼分虚实</td></tr>
+    <tr><td>bgfx</td><td>扁平函数 <code>bgfx::xxx</code>，句柄 <code>*Handle</code></td><td class="dim">无显式</td><td><code>Encoder</code></td><td><code>VertexBufferHandle…</code></td><td>库不装引擎：没有 Device 类，init 即一切</td></tr>
+    <tr><td>Forge</td><td>C 函数三段式：<code>initXxx/addXxx/cmdXxx</code></td><td><code>Renderer</code></td><td><code>Cmd + cmd*</code></td><td><code>Buffer/Texture</code></td><td>函数名自带头部（cmd 前缀=录制的，add 前缀=建资源的）</td></tr>
+    <tr><td>Diligent</td><td><code>I*</code>=接口 + <code>RefCntAutoPtr&lt;T&gt;</code></td><td><code>IRenderDevice</code></td><td><code>IDeviceContext</code></td><td><code>IBuffer…</code></td><td>纯虚接口 + 智能指针，最「教科书」，跨 ABI 最稳</td></tr>
+    <tr><td>Filament</td><td>后端对象 <code>Hw</code> 前缀 + <code>Handle&lt;T&gt;</code></td><td><code>Driver</code></td><td><code>CommandStream</code></td><td><code>Handle&lt;HwTexture&gt;</code></td><td>前缀辨「客户端 vs 硬件」两层</td></tr>
+    <tr><td>Metal</td><td><code>MTL</code> 前缀 + <code>id&lt;协议&gt;</code></td><td><code>MTLDevice</code></td><td><code>MTLCommandBuffer/Encoder</code></td><td><code>MTLBuffer…</code></td><td>「Buffer 一词三用」（队列缓冲/命令缓冲/顶点缓冲）要靠类型名硬记</td></tr>
+    <tr><td><span class="chip c-vk">本项目</span></td><td><code>IRHI*</code>=抽象，<code>Vulkan*/GL*</code>=后端，<code>Vk*</code>=SDK 保留</td><td><code>IRHIDevice</code>→<code>VulkanDevice/GLDevice</code></td><td><code>IRHICommandList</code></td><td><code>*Handle{id,gen}</code></td><td>与 UE/Diligent 同路（I 辨虚实、后端前缀辨实现）；句柄风格与 bgfx/Filament 同族；三前缀分层与 CLAUDE.md 约定一致</td></tr>
+  </table>
+  <p><b>两个命名建议</b>（见 §7 展开）：①文档与注释把 <code>workCommandList</code> 的概念统一叫 <b>Encoder（编码器）</b>——bgfx/Forge/Metal/Vulkan 社区通用的词，新人查资料命中率最高；②若未来把「提交所有工作列表」提为显式 API，用 Diligent/Forge 的词 <code>executeCommandLists / queueSubmit</code>，不要发明新词。</p>
+</section>
+
+<!-- ============ 7 落地建议 ============ -->
+<section id="s7" class="anchor">
+  <div class="sec-head">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2v8M8 10l-3-3M8 10l3-3M3 13h10"/></svg>
+    <span class="sec-num">7</span><span class="sec-title">对本项目 RHI 的落地建议</span>
+  </div>
+  <p class="lead">逐条对着 <code>src/rhi/</code> 现状说：哪些保持、哪些吸收、哪些明确不吸收（并记录为什么）。</p>
+  <h3>保持不动（已被业界印证）</h3>
+  <table>
+    <tr><th>现状</th><th>业界对应</th></tr>
+    <tr><td>强类型句柄 <code>{id, gen}</code> + 代际校验计划（V3-1）</td><td>bgfx <code>*Handle</code>、Filament <code>Handle&lt;Hw*&gt;</code> 同族；比对象指针更适合双后端隔离</td></tr>
+    <tr><td>管线创建期烘焙（<code>GraphicsPipelineDesc</code> 含附件格式）</td><td>Forge/Diligent/UE 同路；「附件格式进 PSO」与 Vulkan 语义一致</td></tr>
+    <tr><td><code>beginFrame</code> 返回 bool（失败=跳帧录制）</td><td>比 Diligent/Filament 的异常路径更显式，V3-0 止血项方向正确</td></tr>
+    <tr><td>工作列表池：设备持有、pass 借用、按创建顺序提交</td><td>= bgfx Encoder 池 / Forge Cmd 池的结构；「录制顺序=提交顺序」是行业共同硬约束</td></tr>
+    <tr><td>每-draw uniform 小块（<code>UniformValue</code>）</td><td>bgfx 同款； Forge/Diligent 的对应物（DescriptorSet/SRB）更重，当前规模不必上</td></tr>
+  </table>
+  <h3>建议吸收（按性价比排序）</h3>
+  <table>
+    <tr><th>#</th><th>建议</th><th>出处</th><th>成本</th></tr>
+    <tr><td>1</td><td><b>术语统一</b>：公共头注释与架构文档把工作列表概念标注为「Encoder（编码器）」，写明对应关系 workCommandList≈Encoder≈Cmd≈deferred context≈MTLCommandBuffer</td><td>bgfx/Forge/Metal</td><td>零代码，只改注释与文档</td></tr>
+    <tr><td>2</td><td><b>--mt-stats 细化</b>：每条工作列表单独计时（录制/提交两段），对齐 bgfx EncoderStats 的粒度</td><td>bgfx</td><td>小（计时点已存在）</td></tr>
+    <tr><td>3</td><td><b>设备加「提交工作列表」显式语义位</b>：若多列表路径复杂化，考虑 <code>executeCommandLists(lists[])</code> 形态的显式提交接口（GL 后端 no-op）</td><td>Diligent <code>ExecuteCommandLists</code> / Forge <code>queueSubmit</code></td><td>中（动 IRHIDevice 契约，须升 RhiContractVersion）</td></tr>
+    <tr><td>4</td><td><b>剔除/排序并行化预案</b>：worker 只生成任务数据、不碰 RHI，单点合成任务列表——为「并行生成、串行录制」留好演进路线</td><td>UE <code>FMeshDrawCommand</code></td><td>大（先不做，写进架构文档演进节）</td></tr>
+  </table>
+  <h3>明确不吸收（记录理由，防止反复）</h3>
+  <table>
+    <tr><th>不吸收项</th><th>理由</th></tr>
+    <tr><td>UE 的三线程流水线（独立 RHI 线程）</td><td>多一帧延迟换吞吐，当前 draw 量（<code>--stress</code> 压测千级）远未触顶；VK 单 submit 已把 CPU 提交成本压平</td></tr>
+    <tr><td>Filament 的 CommandStream 中间层</td><td>本项目任务模型已直接到 vkCmd*，中间命令流是为「单渲染线程」模式服务的，引入只会加内存拷贝</td></tr>
+    <tr><td>Diligent 的 RefCntAutoPtr 引用计数资源</td><td>句柄+显式 destroy（V3-1 代际校验）已覆盖生命周期；引用计数会引入跨线程原子开销与析构顺序陷阱（本项目已有 A3 教训）</td></tr>
+    <tr><td>Forge 的显式 Fence/Semaphore 暴露</td><td>引擎内部单队列消费得起隐式同步；暴露给上层只增加误用面。waitIdle/deviceLost 已够调试用</td></tr>
+  </table>
+  <h3 class="anchor" id="s75">线程安全修复清单（2026-12-21 代码走读发现，按优先级）</h3>
+  <table>
+    <tr><th>#</th><th>问题</th><th>位置</th><th>修法</th><th>成本</th></tr>
+    <tr><td>P0</td><td>实例矩阵 upload 在录制路径内：MT 下阴影/主场景两线程并发 memcpy 同一 <code>m_rhiInstanceVB</code>；缓冲不分帧槽，串行 VK 也有跨帧 in-flight 写撞读</td><td><code>mesh_pass.cpp</code> drawImpl / drawShadow / drawSelection 三处 <code>updateBuffer</code></td><td>上传挪出录制路径：主线程生成任务表前统一提交；或按帧槽双缓冲（UE/bgfx 同款）</td><td>中</td></tr>
+    <tr><td>P1</td><td>环扩容时 <code>createFrameSet/growFramePool</code> 无锁：并发分配同一 VkDescriptorPool（external sync 违规）</td><td><code>VulkanDescriptors.cpp</code></td><td>函数内加锁</td><td>一行</td></tr>
+    <tr><td>P2</td><td>设备资源表 warmup 读竞态：惰性创建插入 HandleTable 与其他线程纯读并发</td><td><code>VulkanDevice.h</code> bufferRes / textureRes</td><td>任务分发前主线程串行预检惰性创建（或读路径加 shared_mutex）</td><td>小</td></tr>
+  </table>
+
+  <h3 class="anchor" id="s76">通用架构判定：「只加后端实现」现在成立吗</h3>
+  <p>先纠正一个说法：<b>GL 现在不是直译</b>——按项目自己的设计原则（RhiTypes.h 头注释），VK 后端 = 直译（薄封装），GL 后端 = <b>模拟器/翻译器</b>：把 Vulkan 语义的显式调用翻译回 GL 状态机（beginRenderPass→FBO+Pass 边界状态保存/恢复、深度语义换 Reversed-Z、sRGB 开关）。这正是业界标准姿势：<b>抽象层用现代 API 的语义，老 API 做模拟</b>（bgfx 的 GL 后端同样做 sRGB/状态机模拟）。</p>
+  <p>而「一份抽象接口 + N 个后端目录 + 工厂分支」这个形态，本项目<b>已经是</b>——实测证据：<code>src/rhi/</code> = 纯虚接口 + <code>gl/</code>、<code>vk/</code> 两个后端目录 + <code>RHIFactory</code> switch + <code>ENGINE_HAS_VULKAN</code> 条件编译；render 层零后端分支（全代码只有两处 <code>backend()</code> 引用：调试面板显示字符串、MT 门禁）。市面引擎同构：</p>
+  <table>
+    <tr><th>引擎</th><th>抽象接口</th><th>后端实现放哪</th><th>加新后端要动什么</th></tr>
+    <tr><td>Diligent</td><td>IRenderDevice / IDeviceContext 纯虚</td><td>GraphicsEngineVulkan / D3D11 / D3D12 / Metal / WebGPU 各自工程</td><td>新工程实现同一接口</td></tr>
+    <tr><td>bgfx</td><td>bgfx.h 扁平 API（内部 Context）</td><td>src/renderer_vk / gl / mtl / d3d11 / d3d12 / webgpu.cpp 各一文件</td><td>新 renderer_xxx.cpp + RendererType 枚举值</td></tr>
+    <tr><td>The Forge</td><td>IGraphics.h 一份 C 接口</td><td>Common_3/Graphics/Direct3D12 | Metal | Vulkan 三个目录</td><td>新目录实现同一组函数</td></tr>
+    <tr><td>Filament</td><td>backend/DriverAPI.h 一份纯虚 Driver</td><td>VulkanDriver / OpenGLDriver / MetalDriver / WebGPUDriver</td><td>新 Driver + Backend 枚举值</td></tr>
+    <tr><td>UE5</td><td>FDynamicRHI / IRHICommandContext</td><td>D3D12RHI / VulkanRHI / MetalRHI 独立模块</td><td>新 RHI 模块注册</td></tr>
+    <tr><td><span class="chip c-vk">本项目</span></td><td>IRHIDevice / IRHICommandList 纯虚</td><td>src/rhi/gl、src/rhi/vk 两个目录</td><td>新目录 + RHIFactory case + CMake 开关——<b>同一形态</b></td></tr>
+  </table>
+  <p><b>结论：形态正确。但「只加后端」成立的前提是先补掉四件事</b>（按必须性排序）：</p>
+  <table>
+    <tr><th>#</th><th>缺口</th><th>现状</th><th>要做什么</th></tr>
+    <tr><td>1</td><td>render 层 MT 门禁是硬编码后端判断</td><td><code>ScenePass.cpp:145</code> <code>backend()==Vulkan</code>——接 Metal/DX 后并行录制会被这个分支挡死（这是 render 层唯一一处真实后端分支）</td><td>改成能力查询：DeviceCapabilities 加 <code>parallelRecording</code>（VK / Metal / DX12 = true，GL = false）</td></tr>
+    <tr><td>2</td><td>updateBuffer 的生效语义没有契约</td><td>现在是「host 直写、立即生效」——DX12 没有直写这条路（必须上传堆 + copy 命令），Metal 还分 shared / managed 内存</td><td>契约写明「何时对 GPU 可见、与帧的关系」（业界：Diligent 把更新做进命令流；bgfx update 自带 frame-lag）；同时修 P0——DX 后端第一天就会踩</td></tr>
+    <tr><td>3</td><td>着色器工具链只有 GL / VK 两条</td><td>res/shaders（GLSL 直编）+ res/shaders_vk（GLSL→SPIR-V 构建期）</td><td>照 SPIR-V 模式加 res/shaders_mtl（.metal→metallib）与 res/shaders_dx（HLSL→DXIL，DXC）；DeviceDesc.shaderRootPath 已预留「按后端传变体目录」机制，接口不用改</td></tr>
+    <tr><td>4</td><td>MT 语义写死「只对 Vulkan 成立」</td><td>IRHIDevice.h 硬约束二的表述</td><td>改成「支持并行录制的后端」（Metal / DX12 每线程命令缓冲天然成立，映射已验证）；GL 保持退化；setSrgbWrite 这类 GL 语义残留维持「no-op 默认」模式即可</td></tr>
+  </table>
+  <p class="note">上表 1、4 是一次小改；2 与 §7 的 P0 是同一件事的两面；3 是构建脚本工作（无架构变化）。四件补完，「接 Metal/DX = 新增 src/rhi/mt 或 src/rhi/dx 目录 + factory case」这个目标成立。</p>
+
+  <h3>Metal 映射细节（第三后端直译对照）</h3>
+  <table>
+    <tr><th>RHI 抽象</th><th>Metal 对应物</th><th>摩擦点</th></tr>
+    <tr><td><code>IRHIDevice</code></td><td><code>MTLDevice</code> + <code>MTLCommandQueue</code></td><td class="dim">无</td></tr>
+    <tr><td><code>workCommandList</code></td><td><code>MTLCommandBuffer</code>（每线程一条，天然成立）</td><td class="dim">无</td></tr>
+    <tr><td><code>beginRenderPass/endRenderPass</code></td><td><code>MTLRenderCommandEncoder</code> 生命周期</td><td>同一 pass 多列表并行需 <code>MTLParallelRenderCommandEncoder</code> 或拆 pass</td></tr>
+    <tr><td><code>setUniform</code>（bgfx 风格小块）</td><td><code>setVertexBuffer:atIndex:</code> + <code>setFragmentBytes:length:atIndex:</code></td><td>固定布局需与 GLSL/HLSL 对齐（同 VK push constant 做法）</td></tr>
+    <tr><td>Reversed-Z / sRGB</td><td>深度比较反向 + <code>MTLPixelFormatBGRA8_sRGB</code></td><td class="dim">两后端契约已就位，直译</td></tr>
+  </table>
+</section>
+
+<!-- ============ 8 来源 ============ -->
+<section id="s8" class="anchor">
+  <div class="sec-head">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 3h6l4 4v6H3z"/><path d="M9 3v4h4"/></svg>
+    <span class="sec-num">8</span><span class="sec-title">接口核对来源</span>
+  </div>
+  <p class="lead">本文所有「非示意」接口名均核对以下源码/文档（2026-12-21 抓取）。</p>
+  <ul class="tl">
+    <li>bgfx：[include/bgfx/bgfx.h（Encoder/begin/end/Limits.maxEncoders 注释）](https://github.com/bkaradzic/bgfx/blob/master/include/bgfx/bgfx.h)</li>
+    <li>The Forge：[Common_3/Graphics/Interfaces/IGraphics.h（Cmd/CmdPool/QueueSubmitDesc/cmd* 函数）](https://github.com/ConfettiFX/The-Forge)、[2017 Retrospective（多线程命令生成设计目标）](https://theforge.dev/retrospective/2017)</li>
+    <li>Diligent：[GraphicsEngine/interface/DeviceContext.h（Begin/FinishCommandList/ExecuteCommandLists）](https://github.com/DiligentGraphics/DiligentCore/blob/master/Graphics/GraphicsEngine/interface/DeviceContext.h)、[Managing Resource Lifetimes（deferred 列表当帧约束）](https://diligentgraphics.com/diligent-engine/architecture/d3d12/managing-resource-lifetimes)</li>
+    <li>UE5：[Render Dependency Graph 官方文档](https://dev.epicgames.com/documentation/unreal-engine/render-dependency-graph-in-unreal-engine)、[剖析虚幻渲染体系（三线程/RHI 线程机制）](https://www.cnblogs.com/timlly/p/14588598.html)、[UnrealFest 2025：UE5.6 RHI 提交管道](https://zhuanlan.zhihu.com/p/1979531911455068784)</li>
+    <li>Filament：[google/filament 仓库（backend/DriverAPI、CommandStream）](https://github.com/google/filament)</li>
+  </ul>
+</section>
+
+<footer>
+  RHI 设计参考 · 生成于 2026-12-21 · 接口名以官方源码为准，标注「示意」的代码块为简化伪码 ·
+  相关文档：<a href="架构设计.html">架构设计.html</a> · <a href="架构图解.html">架构图解.html</a>
+</footer>
+
+</div>
+</body>
+</html>

@@ -9,8 +9,9 @@
 #include "render/model/model.h"
 #include "core/log/LogMacros.h"
 #include "core/math/matrix.h"
-#include "rhi/IRHIDevice.h"
-#include "rhi/IRHICommandList.h"
+#include "rhi/IRenderDevice.h"
+#include "rhi/IDeviceContext.h"
+#include <glm/gtc/type_ptr.hpp>
 
 namespace {
 
@@ -32,7 +33,7 @@ Matrix ShadowPass::shadowLightVP() const {
 }
 
 // ---- 惰性创建阴影管线 + 深度 RT ----
-void ShadowPass::ensureResources(rhi::IRHIDevice* device) {
+void ShadowPass::ensureResources(rhi::IRenderDevice* device) {
     if (!device || m_shadowInitTried) return;
     m_shadowInitTried = true;
 
@@ -57,7 +58,7 @@ void ShadowPass::ensureResources(rhi::IRHIDevice* device) {
     sd.depth     = { true, true };
     sd.attachment.colorCount  = 0;                 // 纯深度管线
     sd.attachment.depthFormat = rhi::Format::Depth32F;
-    m_shadowPipeline = device->createPipeline(sd);
+    m_shadowPipeline = device->createPipelineState(sd);
 
     rhi::RenderTargetDesc rtd;
     rtd.width  = 1024;
@@ -74,31 +75,68 @@ void ShadowPass::ensureResources(rhi::IRHIDevice* device) {
     }
 }
 
-// ---- 录制阴影深度图 ----
-void ShadowPass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
-                        Scene* scene, RenderSettings* settings, ThreadPool* /*pool*/) {
-    if (!settings->drawShadowPass || !cmd || !scene) return;
+// ---- 产出本帧阴影深度任务（整体一条，不拆批）----
+bool ShadowPass::appendTasks(std::vector<FrameTask>& out,
+                             rhi::IRenderDevice* device, Scene* scene,
+                             RenderSettings* settings) {
+    if (!device || !scene || !settings->drawShadowPass) return true;
+
+    // 首帧惰性资源在主线程预检（P2：避免任务线程并发建资源）
+    ensureResources(device);
+    if (!m_shadowRT.valid() || !m_shadowPipeline.valid()) return true;
+
+    out.push_back([this, device, scene](rhi::IDeviceContext* list) {
+        if (!list) return;
+        rhi::RenderPassDesc sp;
+        sp.renderTarget = m_shadowRT;
+        sp.clearColor   = false;   // 纯深度目标无颜色附件
+        sp.clearDepth   = true;
+        list->beginRenderPass(sp);
+        list->pushDebugLabel("Shadow");
+        const Matrix lightVP = correctedLightVP();
+        uint32_t drawn = 0;
+        for (auto& obj : scene->GetObjs()) {
+            if (auto model = std::dynamic_pointer_cast<Model>(obj)) {
+                if (model->drawShadow(list, m_shadowPipeline, lightVP)) ++drawn;
+            }
+        }
+        if (!m_loggedOnce && drawn > 0) {
+            m_loggedOnce = true;
+            ENGINE_LOG_INFO("[SHADOW] shadow pass recording %u model(s) into 1024x1024 depth map", drawn);
+        }
+        list->popDebugLabel();
+        list->endRenderPass();
+    });
+    return true;
+}
+
+// ---- v5：帧图 emit（与 appendTasks 同源；步级常量 = uLightMat）----
+void ShadowPass::emitSteps(rhi::FrameGraph& graph, rhi::IRenderDevice* device,
+                          Scene* scene, RenderSettings* settings) {
+    if (!device || !scene || !settings->drawShadowPass) return;
     ensureResources(device);
     if (!m_shadowRT.valid() || !m_shadowPipeline.valid()) return;
 
-    rhi::RenderPassDesc sp;
-    sp.renderTarget = m_shadowRT;
-    sp.clearColor   = false;   // 纯深度目标无颜色附件
-    sp.clearDepth   = true;
-    cmd->beginRenderPass(sp);
-    cmd->pushDebugLabel("Shadow");
+    const uint32_t s = graph.addStep();
+    rhi::RenderStep& st = graph.stepMutable(s);
+    st.target     = m_shadowRT;
+    st.clearDepth = true;          // 纯深度目标（无颜色附件）
+    st.writes     = rhi::RB_Shadow;   // 依赖声明：场景步 reads 据此推屏障/layout 转换
+
+    // 步级常量：光空间矩阵（名字不含 Proj/MVP → pack 不做 Reversed-Z 修正，
+    // 与 legacy setUniform 路径一致——矩阵在 correctedLightVP 已修正好）
     const Matrix lightVP = correctedLightVP();
+    device->packStepUniform(m_shadowPipeline, "uLightMat",
+                            rhi::UniformValue::fromMat4(glm::value_ptr(Matrix::toMatrix(lightVP))), st);
+
     uint32_t drawn = 0;
     for (auto& obj : scene->GetObjs()) {
         if (auto model = std::dynamic_pointer_cast<Model>(obj)) {
-            if (model->drawShadow(cmd, m_shadowPipeline, lightVP)) ++drawn;
+            if (model->emitShadowPacket(graph, s, device, m_shadowPipeline, lightVP)) ++drawn;
         }
     }
-    static bool logged = false;
-    if (!logged && drawn > 0) {
-        logged = true;
-        ENGINE_LOG_INFO("[SHADOW] shadow pass recording %u model(s) into 1024x1024 depth map", drawn);
+    if (!m_loggedOnce && drawn > 0) {
+        m_loggedOnce = true;
+        ENGINE_LOG_INFO("[SHADOW] graph path: %u model(s) into shadow step", drawn);
     }
-    cmd->popDebugLabel();
-    cmd->endRenderPass();
 }

@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RHI 重写方案 · 数据驱动录制</title>
+<style>
+:root{
+  --bg:#0b0e13; --panel:#12161d; --panel2:#161c25;
+  --line:#202733; --line2:#2b3441;
+  --tx:#c9d1db; --tx2:#8b95a3; --tx3:#5e6876;
+  --ok:#3ddc97; --warn:#f0b429; --bad:#ff8f6b; --lv:#a98bff;
+  --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
+  --sans:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden}
+body{background:var(--bg);color:var(--tx);font-family:var(--sans);font-size:14px;line-height:1.5}
+.app{display:flex;height:100vh}
+
+aside{width:262px;flex:none;border-right:1px solid var(--line);background:#0d1117;transition:width .18s ease;
+  display:flex;flex-direction:column;overflow-y:auto}
+.brand{padding:18px 18px 12px;border-bottom:1px solid var(--line)}
+.brand .eb{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--tx3)}
+.brand h1{font-size:17px;font-weight:650;margin-top:4px}
+.brand h1 span{color:var(--lv)}
+.brand p{font-size:11.5px;color:var(--tx2);margin-top:6px;line-height:1.55}
+nav{padding:10px 10px 20px}
+nav .nitem{display:flex;gap:10px;align-items:baseline;padding:9px 10px;border-radius:8px;cursor:pointer;
+  color:var(--tx2);border:1px solid transparent;margin-bottom:2px}
+nav .nitem:hover{background:var(--panel2);color:var(--tx)}
+nav .nitem.on{background:var(--panel);border-color:var(--line2);color:#e6ecf4}
+nav .nitem .n{font-family:var(--mono);font-size:11px;color:var(--tx3);flex:none}
+nav .nitem.on .n{color:var(--lv)}
+nav .nitem .nt{font-size:13.5px;font-weight:600;line-height:1.35}
+nav .nitem .nd{display:block;font-size:11px;color:var(--tx3);font-weight:400;margin-top:2px}
+.navfoot{margin-top:auto;padding:12px 18px;border-top:1px solid var(--line);font-size:11px;color:var(--tx3);line-height:1.6}
+body.collapsed aside{width:0;border-right:0;overflow:hidden}
+body.collapsed aside>*{visibility:hidden}
+
+main{flex:1;min-width:0;display:flex;flex-direction:column}
+.mhead{flex:none;height:54px;display:flex;align-items:center;gap:12px;padding:0 22px;border-bottom:1px solid var(--line)}
+.mhead .num{font-family:var(--mono);font-size:12px;color:var(--ok);border:1px solid var(--line2);border-radius:5px;padding:1px 8px}
+.mhead h2{font-size:16px;font-weight:650}
+.mhead .hint{margin-left:auto;font-size:11.5px;color:var(--tx3)}
+#navToggle{flex:none;width:30px;height:30px;border-radius:7px;border:1px solid var(--line2);
+  background:var(--panel);color:var(--tx2);cursor:pointer;font-size:14px;line-height:1;
+  display:flex;align-items:center;justify-content:center;margin-left:14px}
+#navToggle:hover{color:#e6ecf4;border-color:var(--tx3)}
+
+.stage{flex:1;min-height:0;padding:14px 20px 18px;overflow:auto}
+.screen{display:none;height:100%;min-height:0}
+.screen.on{display:block}
+
+h3.lead{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--tx3);
+  font-family:var(--mono);font-weight:500;margin-bottom:8px}
+.grid{display:grid;gap:14px}
+.g2{grid-template-columns:1fr 1fr}
+.g3{grid-template-columns:repeat(3,1fr)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card.vk{border-color:#3b3357;background:#141021}
+.card h4{font-size:13.5px;font-weight:650;margin-bottom:8px;color:#e6ecf4}
+.card h4 .tag{font-family:var(--mono);font-size:10.5px;font-weight:500;color:var(--tx3);margin-left:6px}
+.card p{font-size:12.5px;color:var(--tx2);line-height:1.6}
+.card ul{list-style:none;font-size:12.5px;color:var(--tx2);line-height:1.75}
+.card li{padding-left:14px;position:relative}
+.card li:before{content:"";position:absolute;left:0;top:.62em;width:5px;height:5px;border-radius:1px;background:var(--tx3)}
+.card li b{color:#dfe6ee;font-weight:600}
+.mono{font-family:var(--mono);font-size:12px;color:#cfe3f2}
+.pill{display:inline-block;font-family:var(--mono);font-size:10.5px;padding:1px 7px;border-radius:20px;
+  border:1px solid var(--line2);color:var(--tx2);margin-left:6px}
+.pill.ok{color:var(--ok);border-color:#1d4a38}
+.pill.bad{color:var(--bad);border-color:#4a2a22}
+.pill.vk{color:#c9b8ff;border-color:#3b3357}
+
+/* 层 */
+.layers{display:flex;flex-direction:column;gap:0}
+.layer{display:flex;align-items:stretch;border:1px solid var(--line2);border-radius:9px;background:var(--panel2);overflow:hidden}
+.layer+.layer{margin-top:26px;position:relative}
+.layer+.layer:before{content:"";position:absolute;left:26px;top:-26px;height:26px;width:1px;background:var(--line2)}
+.layer .lb{width:96px;flex:none;display:flex;flex-direction:column;justify-content:center;padding:10px 12px;
+  border-right:1px solid var(--line);font-family:var(--mono);font-size:11px;color:var(--tx3);letter-spacing:.06em}
+.layer .lb b{display:block;font-family:var(--sans);font-size:13.5px;color:#e6ecf4;letter-spacing:0;margin-top:2px}
+.layer .lc{padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.chip{font-family:var(--mono);font-size:11.5px;padding:3px 9px;border-radius:6px;border:1px solid var(--line2);color:var(--tx2)}
+.chip.vk{color:#c9b8ff;border-color:#3b3357;background:#171327}
+.chip.i{color:#dfe6ee;border-color:var(--line2);background:#12161d}
+
+/* 流程 */
+.flow{display:flex;align-items:stretch;gap:0}
+.step{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:11px 12px}
+.step .sn{font-family:var(--mono);font-size:10.5px;color:var(--tx3)}
+.step .st{font-size:13px;font-weight:650;margin:2px 0 5px;color:#e6ecf4}
+.step .sd{font-size:11.5px;color:var(--tx2);line-height:1.55}
+.arrow{flex:none;width:22px;display:flex;align-items:center;justify-content:center;color:var(--tx3);font-size:15px}
+.do{border-left-color:var(--ok)!important}
+.dont{border-left-color:var(--bad)!important}
+
+/* 表 */
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;font-weight:600;color:var(--tx3);font-size:11px;letter-spacing:.06em;text-transform:uppercase;
+  padding:6px 8px;border-bottom:1px solid var(--line2)}
+td{padding:7px 8px;border-bottom:1px solid var(--line);color:var(--tx2);vertical-align:top}
+td.f{font-family:var(--mono);color:#cfe3f2;font-size:12px;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+
+pre{background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:11px 13px;overflow:auto;
+  font-family:var(--mono);font-size:11.5px;line-height:1.65;color:#c8d4e2}
+pre .c{color:#5e6876}
+pre .k{color:#a98bff}
+pre .t{color:#8ecae6}
+
+/* 时间轴 */
+.tl{display:grid;grid-template-columns:74px 1fr;gap:6px 10px;align-items:center}
+.tl .who{font-family:var(--mono);font-size:11px;color:var(--tx3);text-align:right}
+.tl .lane{display:flex;height:26px;border-radius:5px;overflow:hidden;border:1px solid var(--line);background:#0d1117}
+.blk{display:flex;align-items:center;justify-content:center;font-size:11px;color:#cfd8e3;
+  border-right:1px solid #0b0e13;white-space:nowrap;overflow:hidden}
+.b1{background:#1b2230}.b2{background:#1d2a24}.b3{background:#231d33}.b4{background:#242b1d}.b5{background:#2a2120}
+.kv{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.kv .k{font-family:var(--mono);font-size:11px;color:var(--tx3);border:1px solid var(--line);border-radius:5px;padding:2px 7px}
+.diag{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.sets{display:flex;gap:5px;flex-wrap:wrap}
+.set{width:30px;height:34px;border-radius:5px;border:1px solid var(--line2);background:#12161d;
+  display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:10.5px;color:var(--tx3)}
+.set.s0{border-color:#3b3357;background:#171327;color:#c9b8ff}
+.set.bad{border-color:#4a2a22;background:#1e1614;color:#ffb9a5}
+.hr{height:1px;background:var(--line);margin:12px 0}
+.note{font-size:11.5px;color:var(--tx3);line-height:1.6}
+.big{font-family:var(--mono);font-size:20px;font-weight:700;color:#e6ecf4}
+.big.s{font-size:15px}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand">
+      <div class="eb">architecture / rewrite</div>
+      <h1>RHI <span>重写方案</span></h1>
+      <p>数据驱动录制：Build 做决定，Record 只发射。</p>
+    </div>
+    <nav id="nav"></nav>
+    <div class="navfoot">← → 翻页 · <span style="font-family:var(--mono)">[</span> 收起目录</div>
+  </aside>
+  <main>
+    <div class="mhead">
+      <button id="navToggle">☰</button>
+      <span class="num" id="mnum">01</span>
+      <h2 id="mtitle">分层与铁律</h2>
+      <span class="hint" id="mhint"></span>
+    </div>
+    <div class="stage" id="stage">
+
+      <!-- ================= 01 ================= -->
+      <section class="screen on" data-title="分层与铁律" data-hint="四层，四条不变量">
+        <div class="grid g2" style="grid-template-columns:1.05fr .95fr">
+          <div>
+            <h3 class="lead">依赖方向单向：app → render → rhi → 平台</h3>
+            <div class="layers">
+              <div class="layer">
+                <div class="lb">L3<b>app</b></div>
+                <div class="lc">
+                  <span class="chip i">main / GlfwHost</span>
+                  <span class="chip i">DebugPanel</span>
+                  <span class="chip i">ImGui 渲染</span>
+                </div>
+              </div>
+              <div class="layer">
+                <div class="lb">L2<b>render</b></div>
+                <div class="lc">
+                  <span class="chip i">Renderer 帧编排</span>
+                  <span class="chip i">DrawList</span>
+                  <span class="chip i">Pass ×7</span>
+                  <span class="chip i">PipelineCache</span>
+                  <span class="chip i">FrameAllocator</span>
+                </div>
+              </div>
+              <div class="layer">
+                <div class="lb">L1<b>rhi</b></div>
+                <div class="lc">
+                  <span class="chip vk">Device</span>
+                  <span class="chip vk">CommandList</span>
+                  <span class="chip vk">Queue</span>
+                  <span class="chip vk">BarrierBatch</span>
+                  <span class="chip vk">资源句柄</span>
+                </div>
+              </div>
+              <div class="layer">
+                <div class="lb">L0<b>平台</b></div>
+                <div class="lc">
+                  <span class="chip">GLFW</span>
+                  <span class="chip">volk</span>
+                  <span class="chip">VMA</span>
+                  <span class="chip">SPIRV-Reflect</span>
+                </div>
+              </div>
+            </div>
+            <p class="note" style="margin-top:12px">RHI 只做「贴 API」：它认识 VkBuffer，不认识材质、灯光、uniform 名字。语义便利层全部上移到 L2。</p>
+          </div>
+          <div>
+            <h3 class="lead">四条不变量（写进接口，不靠注释）</h3>
+            <div class="grid" style="gap:10px">
+              <div class="card"><h4>① 录制期只 emit</h4>
+                <p>Record 阶段禁止 <span class="mono">create* / destroy* / lock / string 比较 / 读单例</span>。参数只有 POD。</p></div>
+              <div class="card"><h4>② 一条 CommandList 同时只属于一个线程</h4>
+                <p>生命周期由 Renderer 在帧边界收回，接口上不提供跨线程共享入口。</p></div>
+              <div class="card"><h4>③ 销毁只按 fence value</h4>
+                <p>没有「固定滞后 N 帧」这种常数。<span class="mono">DeferredReleaser</span> 每帧比较槽位 fence。</p></div>
+              <div class="card"><h4>④ 决定必须可缓存</h4>
+                <p>PSO / 绑定包 / LOD / 剔除结果都是 POD，能跨帧复用；不能复用的说明它本该在 Build。</p></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 02 ================= -->
+      <section class="screen" data-title="一帧六个阶段" data-hint="Build 决定，Record 发射">
+        <div class="flow">
+          <div class="step"><div class="sn">01</div><div class="st">Begin</div>
+            <div class="sd">等本槽 fence · reset FrameAllocator · 开启各 CommandList</div></div>
+          <div class="arrow">›</div>
+          <div class="step"><div class="sn">02</div><div class="st">Build</div>
+            <div class="sd">剔除 / LOD / 实例打包 → 写 FrameAllocator → 产出 DrawPacket 数组</div></div>
+          <div class="arrow">›</div>
+          <div class="step"><div class="sn">03</div><div class="st">Sort</div>
+            <div class="sd">u64 排序键：pass → pipeline → binding → depth；可选 merge</div></div>
+          <div class="arrow">›</div>
+          <div class="step"><div class="sn">04</div><div class="st">Warmup</div>
+            <div class="sd">仅新对象：建 PSO / 绑定包 / 传纹理。之后录制期不再创建任何资源</div></div>
+          <div class="arrow">›</div>
+          <div class="step"><div class="sn">05</div><div class="st">Record</div>
+            <div class="sd">parallel_for 分段，每 worker 一条 list，逐条 emit</div></div>
+          <div class="arrow">›</div>
+          <div class="step"><div class="sn">06</div><div class="st">Submit</div>
+            <div class="sd">主线程一次 submit（按段序）→ present</div></div>
+        </div>
+
+        <div class="grid g3" style="margin-top:16px">
+          <div class="card do" style="border-left:3px solid var(--ok)"><h4>Build 里允许</h4>
+            <ul>
+              <li>读场景 / 相机 / 设置</li>
+              <li>建 PSO 描述、算绑定包键</li>
+              <li>往分配器写字节</li>
+              <li>排序、合并、生成间接参数</li>
+            </ul></div>
+          <div class="card dont" style="border-left:3px solid var(--bad)"><h4>Record 里禁止</h4>
+            <ul>
+              <li><b>create / destroy 资源</b></li>
+              <li>任何 mutex / shared_mutex</li>
+              <li>按名字查 uniform</li>
+              <li>读单例（Camera / Light）</li>
+              <li>new / vector push_back</li>
+            </ul></div>
+          <div class="card"><h4>为什么值得这么分</h4>
+            <ul>
+              <li>emit 变成<span class="mono">每 draw 固定 ~30 条 API 调用</span></li>
+              <li>可预算、可测量、可分账</li>
+              <li>DrawPacket 数组可排序 → 绑定次数从 9 降到 2</li>
+              <li>跨帧缓存 → 静态几何的 Build 成本趋近 0</li>
+            </ul></div>
+        </div>
+      </section>
+
+      <!-- ================= 03 ================= -->
+      <section class="screen" data-title="线程与归属" data-hint="谁建、谁有、活多久">
+        <h3 class="lead">主线程只做 Build / Submit，工作线程只做 emit</h3>
+        <div class="tl">
+          <div class="who">main</div>
+          <div class="lane">
+            <div class="blk b1" style="flex:14">Begin · 等 fence</div>
+            <div class="blk b1" style="flex:18">Build（并行 cull）</div>
+            <div class="blk b1" style="flex:8">Sort</div>
+            <div class="blk b1" style="flex:10">Warmup</div>
+            <div class="blk b3" style="flex:10">submit</div>
+            <div class="blk b1" style="flex:6">present</div>
+          </div>
+          <div class="who">worker 0</div>
+          <div class="lane">
+            <div class="blk b2" style="flex:60">cull 区段 → 自己的 DrawPacket 区间</div>
+            <div class="blk b4" style="flex:30">Record：emit 自己的段</div>
+            <div class="blk b2" style="flex:10">或许 cull 下一帧</div>
+          </div>
+          <div class="who">worker 1</div>
+          <div class="lane">
+            <div class="blk b2" style="flex:60">cull 区段</div>
+            <div class="blk b4" style="flex:30">Record：emit 自己的段</div>
+            <div class="blk b2" style="flex:10">或许 cull 下一帧</div>
+          </div>
+          <div class="who">GPU</div>
+          <div class="lane">
+            <div class="blk b5" style="flex:88">上一帧 / 上上帧的 commands</div>
+            <div class="blk b5" style="flex:22">本帧</div>
+          </div>
+        </div>
+
+        <div class="hr"></div>
+        <h3 class="lead">对象归属表</h3>
+        <table>
+          <tr><th>对象</th><th>创建者</th><th>拥有者</th><th>数量</th><th>生命周期</th></tr>
+          <tr><td class="f">Device / Queue</td><td>main</td><td>Renderer</td><td>1</td><td>全程</td></tr>
+          <tr><td class="f">CommandList</td><td>Device</td><td>Renderer</td><td>1 + W</td><td>跨帧常驻，每帧每槽一条 cmd buffer</td></tr>
+          <tr><td class="f">FrameAllocator</td><td>Renderer</td><td>Renderer</td><td>framesInFlight × (1 + W) 子块</td><td>帧末整体 reset，零 free</td></tr>
+          <tr><td class="f">DrawPacket[]</td><td>main（Build）</td><td>Renderer</td><td>1</td><td>帧内有效，容量跨帧复用</td></tr>
+          <tr><td class="f">Texture / Buffer / PSO / BindingSet</td><td>main（Warmup / 加载）</td><td>Device</td><td>—</td><td>u32 索引句柄 + fence 回收</td></tr>
+          <tr><td class="f">BarrierBatch</td><td>Renderer</td><td>Renderer</td><td>1</td><td>每 pass 边界清空</td></tr>
+        </table>
+        <p class="note" style="margin-top:10px">W = 并行录制线程数（0 表示串行）。<b>串行和并行走同一份 DrawPacket</b>，只有 emit 循环的循环边界不同，像素逐位一致。</p>
+      </section>
+
+      <!-- ================= 04 ================= -->
+      <section class="screen" data-title="DrawPacket" data-hint="24 字节一条，索引化，可排序">
+        <div class="grid g2" style="grid-template-columns:1fr 1fr">
+          <div>
+            <h3 class="lead">结构：只有索引和偏移，没有句柄、没有指针</h3>
+            <pre><span class="c">// L2 的数据，L1 不认识它</span>
+<span class="k">struct</span> DrawPacket {
+  <span class="t">uint32_t</span> pipeline;        <span class="c">// 索引</span>
+  <span class="t">uint32_t</span> binding;         <span class="c">// 材质绑定包索引</span>
+  <span class="t">uint32_t</span> vb, ib;
+  <span class="t">uint32_t</span> indexCount, instanceCount;
+  <span class="t">uint32_t</span> firstIndex, baseVertex;
+  <span class="t">uint32_t</span> constantsOff;    <span class="c">// set0 动态偏移</span>
+  <span class="t">uint32_t</span> instanceOff;     <span class="c">// binding1 顶点流</span>
+  <span class="t">uint8_t</span>  pass, flags;
+};                          <span class="c">// 共 36B，排序后连续</span></pre>
+            <div class="kv">
+              <span class="k">索引 u32 → 排序键天然</span>
+              <span class="k">无指针 → 可 memcpy 缓存</span>
+              <span class="k">可跨帧复用</span>
+            </div>
+          </div>
+          <div>
+            <h3 class="lead">两个阶段的分工</h3>
+            <pre><span class="c">// Build：允许做一切决定</span>
+<span class="k">for</span> (<span class="k">auto</span>&amp; obj : visible) {
+  <span class="k">auto</span> p = cache.get(obj.mesh, obj.material);
+  dp.pipeline = p.pipelineIdx;
+  dp.binding  = p.bindingIdx;
+  dp.constantsOff = alloc.copy(&amp;u, <span class="k">sizeof</span> u);
+  dp.instanceOff  = alloc.copy(mats, n*<span class="k">sizeof</span>(mat4));
+}
+
+<span class="c">// Record：只发射</span>
+<span class="k">for</span> (<span class="k">auto</span>&amp; d : range) {
+  <span class="k">auto</span>&amp; ps = pso[d.pipeline];
+  <span class="k">if</span> (ps != last) { cl.bindPipeline(ps); last = ps; }
+  cl.bindSet(d.binding, d.constantsOff);
+  cl.bindVertex(d.vb); cl.bindDynamicVertex(1, d.instanceOff);
+  cl.bindIndex(d.ib);
+  cl.drawIndexed(d.indexCount, d.instanceCount, d.firstIndex);
+}</pre>
+          </div>
+        </div>
+        <div class="grid g3" style="margin-top:14px">
+          <div class="card"><h4>缓存键</h4><p><span class="mono">(mesh, material, pass, 变体标志)</span> → 4 个索引 + PSO。<b>静态几何只算一次</b>，之后每帧只更新偏移。</p></div>
+          <div class="card"><h4>动态数据</h4><p>实例矩阵、蒙皮、UI 顶点全部来自 FrameAllocator，写进各 worker 私有子块。<b>没有跨线程写同一块内存</b>。</p></div>
+          <div class="card"><h4>排序键</h4><p><span class="mono">pass &lt;&lt; 56 | pipeline &lt;&lt; 40 | binding &lt;&lt; 24 | depth</span><br>一次 u64 比较决定全部状态切换顺序。</p></div>
+        </div>
+      </section>
+
+      <!-- ================= 05 ================= -->
+      <section class="screen" data-title="绑定模型" data-hint="每绘制从 9 个 set 降到 2 个">
+        <div class="grid g2">
+          <div class="card" style="border-color:#4a2a22">
+            <h4>现状：1 + N 个 set <span class="pill bad">9 binds/draw</span></h4>
+            <div class="sets" style="margin:10px 0">
+              <div class="set s0">0</div><div class="set bad">1</div><div class="set bad">2</div>
+              <div class="set bad">3</div><div class="set bad">4</div><div class="set bad">5</div>
+              <div class="set bad">6</div><div class="set bad">7</div><div class="set bad">8</div>
+            </div>
+            <ul>
+              <li>每张纹理一个 set（槽 5..8 恒为白纹理）</li>
+              <li>去重缓存被「每绘制换动态偏移」必然打掉</li>
+              <li>PSO 之间 layout 不同 → 切管线要全重绑</li>
+            </ul>
+          </div>
+          <div class="card vk">
+            <h4>目标：2 个 set，layout 全帧固定 <span class="pill vk">2 binds/draw</span></h4>
+            <div class="sets" style="margin:10px 0">
+              <div class="set s0">0</div><div class="set s0">1</div>
+            </div>
+            <ul>
+              <li><b>set0</b> 帧常量：view/proj/light/shadowVP/时间 — 每帧一个环，动态偏移</li>
+              <li><b>set1</b> 材质包：纹理数组 + 标量参数 — 有 descriptorIndexing 就走 bindless，纹理索引进 push constant</li>
+              <li>逐绘制数据走 <b>push constant 128B</b> + instance buffer，不进 set</li>
+            </ul>
+          </div>
+        </div>
+        <div class="grid g3" style="margin-top:14px">
+          <div class="card"><h4>切换成本</h4><p>所有 PSO 共享同一个 <span class="mono">PipelineLayout{set0,set1}+push</span>，切管线<b>不需要</b>重绑 set。</p></div>
+          <div class="card"><h4>退化路径</h4><p>无 descriptorIndexing 的平台（部分 MoltenVK 组合）：set1 变成「每材质一个」，但<b>每次绘制仍然只绑 2 个 set</b>。</p></div>
+          <div class="card"><h4>uniform 不再按名</h4><p>名字→偏移在 PSO 创建期用 SPIRV-Reflect 解析成表，Build 期直接写字节。<b>录制期零字符串比较</b>。</p></div>
+        </div>
+      </section>
+
+      <!-- ================= 06 ================= -->
+      <section class="screen" data-title="内存与生命周期" data-hint="分配器不做 free，销毁只认 fence">
+        <div class="grid g2" style="grid-template-columns:1.1fr .9fr">
+          <div>
+            <h3 class="lead">FrameAllocator：帧内只增，帧末整体回收</h3>
+            <pre><span class="c">// per frame-slot per-thread 子块，互不相交 → 无锁</span>
+slot0 ┃ main 8MB ┃ w0 2MB ┃ w1 2MB ┃
+slot1 ┃ main 8MB ┃ w0 2MB ┃ w1 2MB ┃
+      <span class="c">↑ Begin 时 cursor=0，整块复用</span>
+
+<span class="k">auto</span> off = fa.alloc(n, 256);   <span class="c">// 256B 对齐，返回偏移</span>
+fa.copy(dst, src, n);</pre>
+            <ul class="card" style="margin-top:10px;list-style:none">
+              <li>没有 malloc/free、没有游标竞争、没有环满扩容</li>
+              <li>所有动态数据（uniform / 实例 / 蒙皮 / UI 顶点）都从这里来</li>
+              <li>VK 端直接映射，写完后一次 flush 或 HOST_COHERENT</li>
+            </ul>
+          </div>
+          <div>
+            <h3 class="lead">DeferredReleaser：按 fence 值，不按帧数</h3>
+            <div class="card">
+              <p><span class="mono">release(handle, slotOfLastUse)</span></p>
+              <div class="hr"></div>
+              <p>Begin 时读该槽 fence 的 timeline 值：</p>
+              <p class="mono" style="margin-top:6px;color:#3ddc97">signalValue ≥ lastUseValue → 真正销毁</p>
+              <p style="margin-top:8px">没有 <span class="mono">kLagFrames = 2</span> 这种常数，深帧在飞、swapchain 重建、设备丢失都不会提前回收。</p>
+            </div>
+            <div class="card" style="margin-top:10px">
+              <h4>上传走 copy queue</h4>
+              <p>staging 环 + timeline semaphore；graphics 队列在 Begin 等待 <span class="mono">uploadValue</span>。<b>不再 queueWaitIdle</b>，也不再挡整帧。</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 07 ================= -->
+      <section class="screen" data-title="里程碑与取舍" data-hint="按周可验收，不达标就不往上堆">
+        <div class="grid g2" style="grid-template-columns:1.15fr .85fr">
+          <div>
+            <h3 class="lead">里程碑（每步有验收口径）</h3>
+            <table>
+              <tr><th>阶段</th><th>内容</th><th>验收</th><th>估</th></tr>
+              <tr><td class="f">M0</td><td>冻结 IRenderDevice / ICommandList / 资源句柄 / Queue 四个头</td><td>两后端三角，validation 零 error</td><td>2d</td></tr>
+              <tr><td class="f">M1</td><td>DrawList + Sort + 单线程 emit</td><td>5000 draw 的 Record &lt; 2ms</td><td>5d</td></tr>
+              <tr><td class="f">M2</td><td>FrameAllocator + 帧槽 + DeferredReleaser</td><td>连续跑 10 分钟无泄漏、无提前销毁</td><td>3d</td></tr>
+              <tr><td class="f">M3</td><td>copy queue 上传 + BarrierBatch</td><td>加载 200 张纹理无整帧停等</td><td>3d</td></tr>
+              <tr><td class="f">M4</td><td>并行 cull + 并行 emit</td><td>与串行 PPM diff = 0</td><td>3d</td></tr>
+              <tr><td class="f">M5</td><td>CAD 特性：pick ID / 宽线 / 剖切 / 多视口 / 蒙皮</td><td>逐项对齐现有效果</td><td>按周</td></tr>
+              <tr><td class="f">M6</td><td>multi-draw indirect（仅当 M1–M4 仍不达标）</td><td>10k draw 帧时间再降 30%</td><td>可选</td></tr>
+            </table>
+            <p class="note" style="margin-top:10px">M4 做完就到顶了：<b>并行 emit 通常不是瓶颈，剔除和状态切换才是</b>。顺序反了会做很多白工。</p>
+            <div class="card" style="margin-top:12px;border-color:var(--warn)">
+              <h4>当前进度 <span class="pill warn">2026-12-23</span></h4>
+              <p>已落地<b>数据驱动录制的初版（阶段 1a，串行翻译）</b>：契约 <code>FrameGraph / FrameArena / DrawPacket / RenderStep</code>、VK 帧 arena + 翻译器 + Build 期 <code>packUniform</code>、<code>MeshPass/Sky/ShadowPass/ScenePass</code> 的 emit、<code>--graph=1</code> 开关。</p>
+              <p style="margin-top:6px"><b>验收已过</b>：纯 Model+Sky 场景（含动画骨骼、透明 xray）<code>--graph=0 vs --graph=1</code> 逐字节一致、0 validation error；含 Line/Text/选中/拾取/多视口时自动回退 legacy 闭包路径。</p>
+              <p style="margin-top:8px"><b>接手待办</b>：① 命名对齐本文档——<code>FrameGraph→DrawList</code>、<code>FrameArena→FrameAllocator</code>，去掉通用 <code>addStep</code> 改固定 pass 结构；② secondary 并行翻译（当前 <code>dispatchGraphSerial</code> 串行，<code>--mt</code> 未生效）；③ copy queue 上传 + DeferredReleaser 替代 <code>kLagFrames</code>；④ 补齐 Line/Text/选中/拾取/多视口的 emit 后删除 legacy 闭包路径。</p>
+            </div>
+          </div>
+          <div>
+            <h3 class="lead">与现方案的关系</h3>
+            <div class="card"><h4>保留 <span class="pill ok">骨架</span></h4>
+              <ul><li>GL / VK 双后端 + capability 门禁</li><li>帧在飞 2 个槽位</li><li>动态数据走帧内环 + 动态偏移</li><li>任务顺序 = 执行顺序的契约</li></ul></div>
+            <div class="card" style="margin-top:10px"><h4>删除 <span class="pill bad">负债</span></h4>
+              <ul><li>std::function 闭包任务表</li><li>按名 uniform 反射查找</li><li>每纹理一个 descriptor set</li><li>kLagFrames 常数 / recursive create mutex</li><li>HandleTable 读写锁（改为主线程独占创建）</li></ul></div>
+            <div class="card" style="margin-top:10px"><h4>新增 <span class="pill vk">机制</span></h4>
+              <ul><li>DrawPacket / DrawList</li><li>FrameAllocator</li><li>BarrierBatch（按 usage 推导）</li><li>DeferredReleaser（fence）</li><li>copy queue + Uploader</li></ul></div>
+            <div class="card" style="margin-top:10px"><h4>否决清单</h4>
+              <p>通用 FrameGraph（pass 固定 7 个，收益 &lt; 调试成本）· 常驻 secondary buffer（等拆批真的变多再上）· 全量 bindless（按能力分支）· 拿 Diligent 换仓。</p></div>
+          </div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<script>
+const secs = [...document.querySelectorAll('.screen')];
+const nav  = document.getElementById('nav');
+const mnum = document.getElementById('mnum');
+const mtit = document.getElementById('mtitle');
+const mhint= document.getElementById('mhint');
+let cur = 0;
+
+secs.forEach((s, i) => {
+  const d = document.createElement('div');
+  d.className = 'nitem' + (i === 0 ? ' on' : '');
+  d.innerHTML = '<span class="n">' + String(i+1).padStart(2,'0') + '</span>' +
+                '<span><span class="nt">' + s.dataset.title + '</span>' +
+                '<span class="nd">' + s.dataset.hint + '</span></span>';
+  d.onclick = () => go(i);
+  nav.appendChild(d);
+});
+
+function go(i) {
+  cur = (i + secs.length) % secs.length;
+  secs.forEach((s, k) => s.classList.toggle('on', k === cur));
+  [...nav.children].forEach((n, k) => n.classList.toggle('on', k === cur));
+  mnum.textContent = String(cur + 1).padStart(2, '0');
+  mtit.textContent = secs[cur].dataset.title;
+  mhint.textContent = secs[cur].dataset.hint;
+  document.getElementById('stage').scrollTop = 0;
+}
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight') go(cur + 1);
+  if (e.key === 'ArrowLeft')  go(cur - 1);
+  if (e.key === '[') document.body.classList.toggle('collapsed');
+  if (e.key === 'Escape') document.body.classList.toggle('collapsed');
+});
+document.getElementById('navToggle').onclick = () => document.body.classList.toggle('collapsed');
+go(0);
+</script>
+</body>
+</html>

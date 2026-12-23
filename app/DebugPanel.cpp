@@ -6,7 +6,7 @@
 //
 #include "DebugPanel.h"
 #include "SceneDemo.h"
-#include "rhi/IRHIDevice.h"
+#include "rhi/IRenderDevice.h"
 #include "RenderSystem.h"
 #include "scene.h"
 #include "model/model.h"
@@ -15,7 +15,7 @@
 #include <cstdlib>
 #include <string>
 
-void DebugPanel::draw(RenderSettings& settings, const rhi::IRHIDevice* device) {
+void DebugPanel::draw(RenderSettings& settings, const rhi::IRenderDevice* device) {
     if (!ImGui::BeginMainMenuBar()) return;
 
     // ---- 左侧：后端信息 ----

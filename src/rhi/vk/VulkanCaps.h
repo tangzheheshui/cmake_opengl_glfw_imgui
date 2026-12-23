@@ -40,7 +40,7 @@ struct VulkanCaps {
     // 设备扩展是否可用（按名字精确匹配）
     bool hasExtension(const char* name) const;
 
-    // 能力表（供 IRHIDevice::capabilities() 与启动日志使用）
+    // 能力表（供 IRenderDevice::capabilities() 与启动日志使用）
     std::vector<DeviceCapability> toCapabilities() const;
     void log() const;   // ENGINE_LOG_INFO 逐行打印
 };

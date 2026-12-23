@@ -114,6 +114,9 @@ void VulkanDescriptors::growFramePool() {
 bool VulkanDescriptors::createFrameSet(VkBuffer ringBuffer, uint32_t tag, VkDescriptorSet& outSet) {
     outSet = VK_NULL_HANDLE;
     if (ringBuffer == VK_NULL_HANDLE) return false;
+    // P1：多个录制线程的 uniform 环可能同帧各自扩容并发进入这里——
+    // vkAllocateDescriptorSets / growFramePool 都是外部同步操作，必须串行化。
+    std::lock_guard<std::mutex> lk(_frameSetMutex);
     if (_framePools.empty()) growFramePool();
 
     VkDescriptorSetAllocateInfo dai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};

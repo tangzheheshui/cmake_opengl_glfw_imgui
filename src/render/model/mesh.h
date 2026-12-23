@@ -18,27 +18,35 @@
 #include "model_data.h"
 #include "math/matrix.h"
 #include "rhi/RhiTypes.h"
+#include "rhi/detail/FrameGraph.h"
 
-namespace rhi { class IRHICommandList; }
+namespace rhi { class IDeviceContext; class IRenderDevice; }
 class MeshPass;
 
 class Mesh {
 public:
     Mesh(std::shared_ptr<MeshData> meshData, std::shared_ptr<Material> matData);
-    bool draw(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, int numViewpoit = 1, float opacity = 1.0f);
+    bool draw(rhi::IDeviceContext* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, int numViewpoit = 1, float opacity = 1.0f);
     void setBoneMat(std::shared_ptr<std::vector<glm::mat4>> mat, int boneCount = -1);   // E6/R2：count = 实际用到的骨骼数
     // 几何共享（合批前置）：模型解析缓存取回 MeshData 用
     std::shared_ptr<MeshData> meshData() const;
     // PBR：取材质（供 Model::setMetallic/setRoughness 等写入 PBR 参数）
     std::shared_ptr<Material> material() const;
     // D2: RHI 拾取绘制经 MeshPass（pick 管线由调用方传入）
-    bool drawPick(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline,
+    bool drawPick(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle pickPipeline,
                      const Matrix& viewProj, const std::vector<Matrix>& matModel, uint16_t pickID);
     // V3-18：阴影 Pass 绘制（经 MeshPass 的深度专用管线）
-    bool drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline,
+    bool drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadowPipeline,
                        const Matrix& lightVP, const std::vector<Matrix>& matModel);
+    // v5：帧图 emit（经 MeshPass 的 Build 版路径）
+    bool emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+                         const Matrix& viewProj, const std::vector<Matrix>& matModel,
+                         uint32_t flags, float opacity);
+    bool emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+                          rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP,
+                          const std::vector<Matrix>& matModel);
     // D8 扩展：选中效果叠加层（描边/线框）
-    bool drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
+    bool drawSelection(rhi::IDeviceContext* cmd, const Matrix& viewProj,
                           const std::vector<Matrix>& matModel, int style);
     // R1：材质纹理变化后失效绑定缓存
     void invalidateTexBinds();

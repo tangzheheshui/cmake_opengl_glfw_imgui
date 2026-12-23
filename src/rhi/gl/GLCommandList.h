@@ -10,7 +10,7 @@
 #ifndef GLCommandList_h
 #define GLCommandList_h
 
-#include "../IRHICommandList.h"
+#include "../IDeviceContext.h"
 #include <map>
 #include <string>
 #include <utility>
@@ -21,7 +21,7 @@ namespace rhi {
 
 class GLDevice;
 
-class GLCommandList final : public IRHICommandList {
+class GLCommandList final : public IDeviceContext {
 public:
     explicit GLCommandList(GLDevice* device);
     ~GLCommandList() override;
@@ -29,9 +29,14 @@ public:
     void beginRenderPass(const RenderPassDesc& desc) override;
     void endRenderPass() override;
 
-    void bindPipeline(PipelineHandle pipeline) override;
+    void bindPipeline(PipelineStateHandle pipeline) override;
     void setUniform(const char* name, const UniformValue& value) override;
-    void setDrawUniforms(UniformBlockHandle block, const void* data, uint32_t size) override;
+    void setDrawConstants(const void* data, uint32_t size) override;
+    void updateBuffer(BufferHandle buffer, const void* data,
+                      uint32_t size, uint32_t offset = 0) override;
+    bool bindDynamicVertexBuffer(uint32_t binding, const void* data, uint32_t size) override;
+    bool bindDynamicIndexBuffer(const void* data, uint32_t size) override;
+    void setShaderBinding(ShaderBindingHandle binding) override;
     void bindVertexBuffer(BufferHandle buffer, uint32_t binding = 0) override;
     void bindIndexBuffer(BufferHandle buffer) override;
     void bindTexture(TextureHandle texture, uint32_t slot = 0,
@@ -86,8 +91,11 @@ private:
     void restoreState(const GLStateSnapshot& s);
 
     GLDevice* _device = nullptr;
+    // v4：动态顶点/索引 scratch（bindDynamic* 按需创建/扩容）
+    BufferHandle _dynVB, _dynIB;
+    uint32_t _dynVBSize = 0, _dynIBSize = 0;
 
-    PipelineHandle _curPipeline;
+    PipelineStateHandle _curPipeline;
     BufferHandle   _curVertexBuffer;
     BufferHandle   _curInstanceBuffer;   // 实例率数据流（binding1）
     BufferHandle   _curIndexBuffer;

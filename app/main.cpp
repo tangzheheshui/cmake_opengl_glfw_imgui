@@ -25,7 +25,7 @@
 #include "app/SceneDemo.h"
 #include "tests/SceneTests.h"
 #include "FontManager.h"
-#include "rhi/IRHIDevice.h"
+#include "rhi/IRenderDevice.h"
 #include "fs/FilePathUtil.h"
 #include "debug/CrashBacktrace.h"
 

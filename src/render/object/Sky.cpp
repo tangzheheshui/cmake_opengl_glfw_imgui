@@ -8,8 +8,9 @@
 #include "Sky.h"
 #include "render/camera/camera.h"
 #include "render/RenderSystem.h"
-#include "rhi/IRHIDevice.h"
-#include "rhi/IRHICommandList.h"
+#include "rhi/IRenderDevice.h"
+#include "rhi/IDeviceContext.h"
+#include "rhi/detail/FrameGraph.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <cstring>
 #include <vector>
@@ -33,7 +34,7 @@ static const float kSkyVertices[] = {
      1.0f, -1.0f, -1.0f,  -1.0f, -1.0f,  1.0f,   1.0f, -1.0f,  1.0f,
 };
 
-bool Sky::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
+bool Sky::draw(rhi::IDeviceContext* cmd, const Matrix &mtx) {
     (void)cmd; (void)mtx;   // Sky 走 drawSky（RenderSystem 直接调），draw 仅占位
     return false;
 }
@@ -44,7 +45,7 @@ void Sky::setCubeImage(const std::array<std::string, 6> &imgs) {
 
 
 // ================= M4.3: RHI 路径 =================
-void Sky::ensureGpuResources(rhi::IRHIDevice* device) {
+void Sky::ensureGpuResources(rhi::IRenderDevice* device) {
     if (m_rhiBuilt) return;
 
     rhi::GraphicsPipelineDesc desc;
@@ -61,7 +62,8 @@ void Sky::ensureGpuResources(rhi::IRHIDevice* device) {
     // 天空盒：深度测试开 + LEQUAL + 不写深度（远景绘制标准做法）
     desc.depth     = { true, false, true };
     desc.blend     = { false };
-    m_rhiPipeline = device->createPipeline(desc);
+    desc.attachment.samples = RenderSystem::mainTargetSamples(device);   // V3-15 契约
+    m_rhiPipelineState = device->createPipelineState(desc);
 
     rhi::BufferDesc vbDesc;
     vbDesc.size = sizeof(kSkyVertices);
@@ -119,16 +121,48 @@ void Sky::ensureGpuResources(rhi::IRHIDevice* device) {
     td.generateMips = true;
     td.sampler.maxAnisotropy = 8.0f;
     m_rhiCubeTex = device->createTexture(td);
+
+    // v5：cubemap 槽 3 静态包（帧图路径用；legacy 路径仍走 drawSky 的 bindTexture）
+    rhi::ShaderBindingDesc sd{};
+    sd.textures[3] = m_rhiCubeTex;
+    sd.textureCount = 4;
+    m_rhiSrb = device->createShaderBinding(m_rhiPipelineState, sd);
+
     m_rhiBuilt = true;
 }
 
-bool Sky::drawSky(rhi::IRHICommandList* cmd, const Matrix &viewMat, const Matrix &projMat) {
+// v5：天空盒 emit——单绘制步：uViewMat@0/uProjMat@64 皆步级常量（pack 进
+// stepPush），packet 只带几何与纹理包。
+bool Sky::emitSkyPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+                       const Matrix& viewMat, const Matrix& projMat) {
+    if (!device) return false;
+    ensureGpuResources(device);
+    if (!m_rhiPipelineState.valid() || !m_rhiVB.valid() || !m_rhiCubeTex.valid()) return false;
+
+    rhi::RenderStep& st = graph.stepMutable(stepIdx);
+    const glm::mat4 v = Matrix::toMatrix(viewMat);
+    const glm::mat4 p = Matrix::toMatrix(projMat);
+    device->packStepUniform(m_rhiPipelineState, "uViewMat",
+                            rhi::UniformValue::fromMat4(glm::value_ptr(v)), st);
+    device->packStepUniform(m_rhiPipelineState, "uProjMat",
+                            rhi::UniformValue::fromMat4(glm::value_ptr(p)), st);
+
+    rhi::DrawPacket pk{};
+    pk.pipeline    = m_rhiPipelineState;
+    pk.srb         = m_rhiSrb;
+    pk.vb          = m_rhiVB;
+    pk.vertexCount = 36;   // 6 面 × 2 三角 × 3 顶点（非索引）
+    st.draws.push_back(std::move(pk));
+    return true;
+}
+
+bool Sky::drawSky(rhi::IDeviceContext* cmd, const Matrix &viewMat, const Matrix &projMat) {
     auto* device = RenderSystem::getInstance().rhiDevice();
     if (!device) return false;
     ensureGpuResources(device);
-    if (!m_rhiPipeline.valid() || !m_rhiVB.valid() || !m_rhiCubeTex.valid()) return false;
+    if (!m_rhiPipelineState.valid() || !m_rhiVB.valid() || !m_rhiCubeTex.valid()) return false;
 
-    cmd->bindPipeline(m_rhiPipeline);
+    cmd->bindPipeline(m_rhiPipelineState);
     glm::mat4 v = Matrix::toMatrix(viewMat);
     glm::mat4 p = Matrix::toMatrix(projMat);
     cmd->setUniform("uViewMat", rhi::UniformValue::fromMat4(glm::value_ptr(v)));

@@ -1,28 +1,30 @@
 //
-//  IRHIDevice.h
-//  RHI 抽象层 - 设备接口（资源创建 + 帧循环控制）
+//  IRenderDevice.h
+//  RHI 抽象层 - 设备接口（资源创建 + 帧循环控制 + 上下文/SRB 工厂）
+//  v4：接口命名与语义对齐 Diligent（IRenderDevice/IDeviceContext/PipelineState/
+//  SRB/FinishCommandList/ExecuteCommandLists）；句柄模型与帧循环保留自研。
 //
-#ifndef IRHIDevice_h
-#define IRHIDevice_h
+#ifndef IRenderDevice_h
+#define IRenderDevice_h
 
 #include "RhiTypes.h"
+#include "detail/FrameGraph.h"
 #include <cstddef>
 #include <memory>
 #include <vector>
 
 namespace rhi {
 
-class IRHICommandList;
+class IDeviceContext;
 
-class IRHIDevice {
+class IRenderDevice {
 public:
-    virtual ~IRHIDevice() = default;
+    virtual ~IRenderDevice() = default;
 
     virtual Backend    backend() const = 0;
     virtual DeviceInfo info() const = 0;
 
     // 结构化设备能力（调试面板展示 + 启动日志 + 上层路径选择）。
-    // GL 后端在 B2 与 Vulkan 对齐；默认空表（0/false = 未知）。
     virtual DeviceCapabilities capabilities() const { return {}; }
 
     // ---- v2 对象级销毁（B0 冻结）----
@@ -30,7 +32,7 @@ public:
     // GL/VK 均在 B0 实现 buffer/texture/pipeline；uniform block 随 device 回收（E1 细化）。
     virtual void destroyBuffer(BufferHandle) {}
     virtual void destroyTexture(TextureHandle) {}
-    virtual void destroyPipeline(PipelineHandle) {}
+    virtual void destroyPipelineState(PipelineStateHandle) {}
     virtual void destroyUniformBlock(UniformBlockHandle) {}
 
     // ---- V3-1：句柄有效性查询 ----
@@ -38,7 +40,7 @@ public:
     // 增加 id 范围 + gen 代际校验，访问已销毁/越界句柄返回 false 而非静默误用。
     virtual bool alive(BufferHandle h)   const { return h.valid(); }
     virtual bool alive(TextureHandle h)  const { return h.valid(); }
-    virtual bool alive(PipelineHandle h) const { return h.valid(); }
+    virtual bool alive(PipelineStateHandle h) const { return h.valid(); }
     virtual bool alive(SamplerHandle h)  const { return h.valid(); }
 
     // ---- v2 采样器（B2 GL / B3 VK 生效；默认不支持）----
@@ -60,12 +62,7 @@ public:
     // v1：句柄由后端内部表管理；对象级销毁在 M2 补齐（当前随 device 析构统一回收）。
     virtual BufferHandle   createBuffer(const BufferDesc& desc) = 0;
     virtual TextureHandle  createTexture(const TextureDesc& desc) = 0;
-    virtual PipelineHandle createPipeline(const GraphicsPipelineDesc& desc) = 0;
-
-    // 运行期更新 buffer 内容（data 区间 [offset, offset+size) 必须 ≤ 创建时的大小）
-    // GL: glBufferSubData；Vulkan: staging 拷贝或 HOST_VISIBLE 直写
-    virtual void updateBuffer(BufferHandle buffer, const void* data,
-                              uint32_t size, uint32_t offset = 0) = 0;
+    virtual PipelineStateHandle createPipelineState(const GraphicsPipelineDesc& desc) = 0;
 
     // 绘制级 uniform 块：每个绘制对象独立一块（避免共享 UBO 的逐帧覆盖问题）。
     // GL 后端返回哑句柄（数据经 setDrawUniforms 按名直传）；Vulkan 后端为
@@ -98,34 +95,28 @@ public:
     // C1b 起由 RenderSystem::renderFrame 统一调用。
     virtual void present() {}
 
-    // 命令录制（每帧从 device 获取，框架内部可复用同一实例）
-    virtual IRHICommandList* commandList() = 0;
+    // ---- v4：录制上下文（Diligent 语义：每条上下文单线程录制）----
+    // immediate 恒 1 条（主线程：串行内联 + executeCommandLists + 帧收尾）；
+    // deferred 按段常驻（分发层每段指派一条、段数 == 池线程数，同一帧内
+    // 每条至多录一段），由 finishCommandList / immediate 的
+    // executeCommandLists 显式收发。
+    // GL 后端：deferred 返回主上下文（立即执行，串行语义不变）。
+    // 纪律（对齐 Diligent，契约级）：
+    //   · 一条上下文同一时刻只允许一个线程录制；
+    //   · deferred 的命令必须当帧 finishCommandList 并执行（资源生命周期挂帧 fence）；
+    //   · 多线程共享资源需显式状态管理——单元尾部屏障由后端自动插入。
+    // 生命周期：上下文由设备持有、跨帧复用；上层不得每帧新建。
+    virtual IDeviceContext* immediateContext() = 0;
+    virtual IDeviceContext* createContext(bool /*deferred*/) { return immediateContext(); }
+    virtual void destroyContext(IDeviceContext*) {}
 
-    // ---- V3-6：附加命令列表（多列表录制）----
-    // 取一个工作列表，把一帧的部分录制工作放进去；一帧内可以取多个。
-    // 提交顺序：所有用到的工作列表（按创建顺序）→ 主列表。主列表最后执行，
-    // 负责最终呈现前的收尾（现在的 UI 叠加就在主列表里）。
-    // 语义保证：最终画面与"按上述顺序录在同一个列表上"完全一致。
-    // 硬约束一：录制顺序必须等于提交顺序。GL 后端返回主列表、命令立即执行，
-    //   只有"先录工作列表、再录主列表"才与 Vulkan 的提交顺序等价；不等价不崩
-    //   不报错，只是画面顺序错。
-    // 硬约束二：多线程并行录制只对 Vulkan 后端成立（一条列表只给一个线程用）。
-    //   GL 后端天然串行，上层不得据此假设两端等价。
-    // OpenGL 后端没有"延迟提交"，这里返回主列表本身，命令按调用顺序立即执行。
-    virtual IRHICommandList* createCommandList() { return commandList(); }
-
-    // 多线程录制：附加命令列表池（每条是一份独立主级列表，按创建顺序提交）。
-    // 池由设备持有，pass 借用：先 ensure 数量，再按下标借列表。
-    // GL 后端退化：ensure no-op，借用返回主列表（立即执行）。
-    virtual void ensureWorkCommandLists(int /*count*/) {}
-    virtual IRHICommandList* workCommandList(int /*index*/) { return commandList(); }
-
-    // 结束一条工作列表的生命周期（必须是 createCommandList 的返回值；传主列表无效）。
-    // 硬约束：工作列表由上层显式创建、显式销毁，不允许每帧隐式累积。
-    // 若上层按帧创建，必须在该帧录制结束后配对调用本函数；设备会等 GPU 用完
-    // 再真正释放（与资源销毁同一套延迟回收）。
-    // OpenGL 后端：没有工作列表（createCommandList 返回主列表），本函数 no-op。
-    virtual void destroyCommandList(IRHICommandList* /*list*/) {}
+    // ---- v4：着色器资源绑定包（SRB，Diligent 模式）----
+    // 管线创建期已反射资源变量；把静态资源集（材质纹理）与管线绑定成可缓存
+    // 对象，绘制时 setShaderBinding 一次生效。逐帧变化的动态纹理仍走
+    // bindTexture（低层通道）。绑定对象随设备存活（缓存性质，槽位不复用）。
+    virtual ShaderBindingHandle createShaderBinding(PipelineStateHandle pipeline,
+                                                    const ShaderBindingDesc& desc) { (void)pipeline; (void)desc; return {}; }
+    virtual void destroyShaderBinding(ShaderBindingHandle) {}
 
     // ---- 原生句柄（app 层接入第三方库用，如 ImGui Vulkan backend）----
     struct NativeHandles {
@@ -149,6 +140,27 @@ public:
 
     // 等待 GPU 完成（调试/销毁前用；GL: glFinish；Vulkan: vkDeviceWaitIdle）
     virtual void waitIdle() = 0;
+
+    // ---- v5：帧图（数据驱动录制；见 detail/FrameGraph.h）----
+    // 支持声明：false = 后端未接帧图，分发器整帧回退闭包路径（GL 现状）。
+    virtual bool supportsFrameGraph() const { return false; }
+    // 每帧 Build 前调用一次：把本帧槽位的 arena 后备（VK=持久映射）与
+    // 各区配置（对齐/零块/定长块）绑给图。后端持有存储，图持有游标。
+    virtual void bindFrameArena(FrameArena& arena) { (void)arena; }
+    // Build 期 uniform 打包（主线程；录制的 setUniform 的 Build 版）：
+    //   packStepUniform：解析名字→偏移/类型，写入 step.stepPush（步级常量，
+    //     如 uViewProj/uLightMat/uViewMat——本步所有绘制共用一份）。
+    //   packDrawUniform：写入调用方的 64B 每对象块（emit 侧随后整块进 arena P 区）。
+    // 两者的名字→偏移解析与录制期 setUniform 同源（VK=SPIR-V 反射表；
+    // Reversed-Z 修正规则一致：名字含 Proj/MVP 才修正）。返回 false = 管线未用该名。
+    virtual bool packStepUniform(PipelineStateHandle pipeline, const char* name,
+                                 const UniformValue& value, RenderStep& step) {
+        (void)pipeline; (void)name; (void)value; (void)step; return false;
+    }
+    virtual bool packDrawUniform(PipelineStateHandle pipeline, const char* name,
+                                 const UniformValue& value, uint8_t (&block)[kPushObjectSize]) {
+        (void)pipeline; (void)name; (void)value; (void)block; return false;
+    }
     // 设备丢失（驱动重置/TDR）：true 后渲染停止，上层应保存现场并重建设备。
     virtual bool deviceLost() const { return false; }
 
@@ -159,9 +171,9 @@ public:
     virtual uint64_t nativeBuffer(BufferHandle h)   const { (void)h; return 0; }
     virtual uint64_t nativeTexture(TextureHandle h) const { (void)h; return 0; }
     virtual uint64_t nativeSampler(SamplerHandle h) const { (void)h; return 0; }
-    virtual uint64_t nativePipeline(PipelineHandle h) const { (void)h; return 0; }
+    virtual uint64_t nativePipeline(PipelineStateHandle h) const { (void)h; return 0; }
 };
 
 } // namespace rhi
 
-#endif /* IRHIDevice_h */
+#endif /* IRenderDevice_h */

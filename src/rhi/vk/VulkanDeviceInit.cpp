@@ -93,10 +93,11 @@ VulkanDevice::VulkanDevice(const DeviceDesc& desc, std::string& outError)
     // 白纹理创建完才知道它们的描述符集，这里交给 VulkanDescriptors 做兜底
     _descs.setFallbackSets(_textures.get(_whiteTex.id).set,
                            _textures.get(_whiteCubeTex.id).set);
-    _commandList = std::make_unique<VulkanCommandList>(this);
+    _commandList = std::make_unique<VulkanCommandList>(this, /*deferred*/false);
     if (!_commandList->initCommandBuffers(_frames.slotCount())) {
         ENGINE_LOG_ERROR("[VK] primary command list init failed");
     }
+    setupUnitPool();   // v3：把"怎么建一条录制单元"挂给单元池（簿记见 detail/CommandUnitPool.h）
     _initialized = true;
 }
 
@@ -111,9 +112,15 @@ VulkanDevice::~VulkanDevice() {
     // （RenderSystem::shutdown 释放 pick RT 等）刚入队的条目尚未 flush，
     // 若先跑分配器统计会误报 live>0，且回收顺序颠倒
     _delQueue.flushAll();
+    // v5：帧图 arena（buffer + 内存随分配器统计前释放）
+    for (auto& a : _arena) {
+        if (a.buffer) vkDestroyBuffer(_device, a.buffer, nullptr);
+        _memAlloc.free(a.mem);
+    }
+    _arena.clear();
     destroySwapchainObjects();
     _frames.shutdown();
-    _workLists.clear();       // 工作列表释放自己的命令缓冲
+    _units.clearNow();        // 录制单元释放自己的命令缓冲（此处 GPU 已空闲）
     _commandList.reset();
     if (_commandPool)       vkDestroyCommandPool(_device, _commandPool, nullptr);
     // E1：先走子分配器统计/告警，资源对象内存在随行销毁
@@ -594,6 +601,8 @@ void VulkanDevice::createDescriptorObjects() {
     if (!_descs.init(_device, minAlign, &_memAlloc, texSlots, nameFn)) {
         ENGINE_LOG_ERROR("[VK] descriptor objects init failed");
     }
+    // v5：帧图 arena（per-slot 持久映射 buffer + set0）——帧图路径的数据底座
+    createFrameArena();
     // 默认 uniform block：未显式持有 block 的绘制（冒烟三角形/贴图四边形）使用。
     // V3-2 起只是身份与尺寸记录，没有 GPU 资源。
     _defaultUniformBlock = createUniformBlock(kDrawUniformsSize);

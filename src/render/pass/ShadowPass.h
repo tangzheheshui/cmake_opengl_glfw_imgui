@@ -6,20 +6,26 @@
 #pragma once
 
 #include "rhi/RhiTypes.h"
+#include "rhi/detail/FrameGraph.h"
 #include "Pass.h"
 
 class Scene;
 struct RenderSettings;
 class Matrix;
-namespace rhi { class IRHIDevice; class IRHICommandList; }
+namespace rhi { class IRenderDevice; class IDeviceContext; }
 
 class ShadowPass : public Pass {
 public:
-    // 录制阴影深度图到 shadowTexture()。调用方已 beginFrame。
-    // pool：帧级录制线程池（当前整体录在一条命令列表上，不拆批；忽略）
-    void record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
-                Scene* scene, RenderSettings* settings,
-                ThreadPool* pool = nullptr) override;
+    // 产出本帧阴影深度任务（整体一条，不拆批）；drawShadowPass 关闭时空转。
+    // 分发由 RenderSystem::dispatchFrameTasks 统一执行。
+    bool appendTasks(std::vector<FrameTask>& out,
+                     rhi::IRenderDevice* device, Scene* scene,
+                     RenderSettings* settings) override;
+
+    // v5：帧图 emit——往图里加阴影步（纯深度 RT + 光空间矩阵步级常量）。
+    // 与 appendTasks 同源同序（阴影步在本帧步表最前）。
+    void emitSteps(rhi::FrameGraph& graph, rhi::IRenderDevice* device, Scene* scene,
+                   RenderSettings* settings);
 
     // 阴影贴图（主场景地面 PCF 采样用）
     rhi::TextureHandle shadowTexture() const { return m_shadowTex; }
@@ -27,10 +33,11 @@ public:
     Matrix shadowLightVP() const;
 
 private:
-    void ensureResources(rhi::IRHIDevice* device);
+    void ensureResources(rhi::IRenderDevice* device);
 
-    rhi::PipelineHandle     m_shadowPipeline;
+    rhi::PipelineStateHandle     m_shadowPipeline;
     rhi::RenderTargetHandle m_shadowRT;
     rhi::TextureHandle      m_shadowTex;
     bool                    m_shadowInitTried = false;
+    bool                    m_loggedOnce = false;   // 原函数级 static（任务化后跑在 worker）
 };

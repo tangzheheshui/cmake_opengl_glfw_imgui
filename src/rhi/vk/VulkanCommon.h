@@ -8,12 +8,13 @@
 #include <vulkan/vulkan.h>
 // windows.h（经 vulkan_win32.h 引入）里 wingdi.h 有打印机 API `DeviceCapabilities`，
 // 且 #define DeviceCapabilities DeviceCapabilitiesW，会顶掉 RhiTypes.h 的同名结构体。
-// 这里 #undef 掉，让后续 IRHIDevice.h/VkDevice.h 里的 DeviceCapabilities 指向我们的类型。
+// 这里 #undef 掉，让后续 IRenderDevice.h/VkDevice.h 里的 DeviceCapabilities 指向我们的类型。
 #undef DeviceCapabilities
 #include "../RhiTypes.h"
 #include "log/LogMacros.h"
 #include "VulkanMemoryAllocator.h"
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 namespace rhi {
@@ -143,6 +144,27 @@ constexpr uint32_t kBoneDataSize = kMaxBones * 64;   // 6400B
 // 采样槽位上限（= 描述符集 set1..setN，N 由设备 maxBoundDescriptorSets 裁）。
 // CAD 材质典型：albedo/normal/roughness/metal/emissive/AO/…，4 个不够。
 constexpr uint32_t kMaxTexSlots = 8;
+
+// ---- B3b：GL 约定 clip 空间 → Vulkan Reversed-Z [0,1] ----
+// GL 投影把视锥映射到 z∈[-1,1]（近=-1/远=+1），Vulkan 裁剪体是 z∈[0,1]。
+// 对"含投影矩阵"的 mat4 做后乘修正：z_clip' = 0.5*(w_clip - z_clip)，即
+// 近平面 → 1（最近）、远平面 → 0（最远），配合管线 GREATER 比较 + 清屏 0
+// （Reversed-Z：浮点深度精度集中在近端，CAD 大深跨场景必需）。
+// 仅修正 MVP 类矩阵；uViewMat 是纯视图矩阵（天空盒），不参与深度映射，保持原样。
+// v5：从 VulkanCommandList.cpp 移到公共头——setUniform（录制期）与
+// packStepUniform/packDrawUniform（Build 期）共用同一份修正语义。
+inline void applyReversedZCorrection(float* m16) {
+    for (int c = 0; c < 4; ++c) {
+        float*       z = m16 + c * 4 + 2;   // glm 列主序：元素[row][col]在 col*4+row
+        const float* w = m16 + c * 4 + 3;
+        *z = 0.5f * (*w - *z);   // z 行：z' = 0.5*w - 0.5*z；w 行不变
+    }
+}
+// 判定哪些名字的矩阵需要修正（uMatrixMVP/uViewProj/uProjMat 含 Proj/MVP；
+// uViewMat/uLightMat 不含——uLightMat 由调用侧预先修正）
+inline bool needsReversedZFix(const char* name) {
+    return std::strstr(name, "Proj") != nullptr || std::strstr(name, "MVP") != nullptr;
+}
 
 } // namespace rhi
 

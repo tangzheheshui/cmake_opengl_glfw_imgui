@@ -7,8 +7,8 @@
 #include "camera/CameraController.h"
 #include "FontManager.h"
 #include "rhi/RHIFactory.h"
-#include "rhi/IRHIDevice.h"
-#include "rhi/IRHICommandList.h"
+#include "rhi/IRenderDevice.h"
+#include "rhi/IDeviceContext.h"
 #include "fs/FilePathUtil.h"
 #include <cstdlib>
 #include <algorithm>
@@ -94,10 +94,12 @@ void RenderSystem::update() {
 void RenderSystem::BeginDraw() {
 
 }
-
 // ---- C1b：统一帧流程。宿主每帧调用一次 renderFrame() ----
-//   beginFrame → RHI 场景（含阴影/拾取/叠加/UI）→ endFrame → present
-// 零后端分支：GL 的 sRGB 等状态由 GLCommandList 在 Pass 边界处理。
+// beginFrame → 组装统一帧任务表 → dispatchFrameTasks（唯一分发点）→ endFrame → present
+// 帧任务表（顺序 = 执行顺序）：拾取 → 阴影 → 清屏+地面 → 不透明块×k → 天空
+// → 透明块×m → 选中 → UI。所有绘制同等对待，没有"主列表特殊元素"；
+// 主列表只剩设备内部的 present 屏障。零后端分支：GL 的 sRGB 等状态由
+// GLCommandList 在 Pass 边界处理。
 void RenderSystem::renderFrame() {
     if (!m_rhiDevice) {
         // 设备创建失败的退化路径：宿主 UI 自行绘制
@@ -107,15 +109,35 @@ void RenderSystem::renderFrame() {
     // V3-0：beginFrame 失败（swapchain 过期/重建中）= 本帧跳过全部录制
     if (!m_rhiDevice->beginFrame()) return;
 
-    // B4/D2 验证设施：渲染在帧内录制，回读推迟到下一帧（上一帧已提交）
-    rhi::IRHICommandList* cmd = m_rhiDevice->commandList();
-    m_pickPass.record(cmd, m_rhiDevice, mCurScene.get(), &m_settings);
+    // v5：帧图路径（--graph=1 且本帧状态被覆盖；Build 在主线程，惰性资源在此）
+    if (m_settings.useGraph && graphEligibleThisFrame()) {
+        renderFrameGraph();
+        return;
+    }
+    renderFrameLegacy();
+}
+
+// ---- v4 闭包路径（既有主流程，原样保留；帧图路径的对照组）----
+void RenderSystem::renderFrameLegacy() {
     rhi::RenderPassDesc rpLoad;
     rpLoad.clearColor = false;
     rpLoad.clearDepth = false;
-    // 线程池是帧级服务：RenderSystem 唯一持有，各 pass 经 record() 参数借用（不存储）
-    m_scenePass.record(cmd, m_rhiDevice, mCurScene.get(), &m_settings, threadPool());
-    drawOverlay(cmd, rpLoad);
+
+    ThreadPool* pool = threadPool();
+    std::vector<FrameTask> tasks;
+    bool parallelSafe = true;
+    // ⓪ 拾取：GPU 段（ID 图）为任务；CPU 回读在分发后主线程做
+    parallelSafe = m_pickPass.appendTasks(tasks, m_rhiDevice, mCurScene.get(), &m_settings) && parallelSafe;
+    // ① 阴影深度
+    parallelSafe = m_shadowPass.appendTasks(tasks, m_rhiDevice, mCurScene.get(), &m_settings) && parallelSafe;
+    // ②~⑥ 清屏+地面 / 不透明块 / 天空 / 透明块 / 选中
+    parallelSafe = m_scenePass.appendTasks(tasks, m_rhiDevice, mCurScene.get(), &m_settings) && parallelSafe;
+    // ⑦ UI overlay（最后一个任务 = 全局最后执行；保留 GL 的 sRGB 关编码）
+    tasks.push_back([this, rpLoad](rhi::IDeviceContext* list) { drawOverlay(list, rpLoad); });
+
+    const double wallMs = dispatchFrameTasks(tasks, pool, parallelSafe);
+    m_scenePass.finishStats(wallMs);
+    m_pickPass.collectResult(m_rhiDevice, mCurScene.get(), &m_settings);   // 主线程回读（隔帧节奏）
 
     m_rhiDevice->endFrame();
     m_rhiDevice->present();   // GL: 宿主 swapBuffers 回调 / VK: vkQueuePresentKHR
@@ -131,28 +153,174 @@ void RenderSystem::renderFrame() {
     }
 }
 
+
 // 过渡别名：保留一个迭代（旧主循环入口），内部转调统一帧流程
 void RenderSystem::draw() {
     renderFrame();
 }
 
-// 多线程录制的线程池：mtThreads 个工作线程（不再 n-1——主线程只提交+等待，
-// 池内 N 个线程就是 N 路并行录制）。唯一持有点是 RenderSystem；
-// 各 pass 经 Pass::record 的 pool 参数借用，不存储、不归属任何单个 pass。
+// ================= v5：帧图路径（--graph=1；详录见 rhi/detail/FrameGraph.h）=================
+
+// 稳态判定：图路径阶段 1 只覆盖"无状态性交互"的帧。任一未覆盖状态 → 整帧走
+// 闭包路径（两条路径同帧同景逐像素一致是本阶段的验收命题，宁可回退不可近似）：
+//   · 选中/悬停：Model::draw 的实例分拆（E7）未 emit
+//   · 线框显示模式 / 多视口 / 拾取请求：drawSelection / tile / pick 未 emit
+//   · 非 Model 可绘制物（Line/Text/ImageRectangle）：emit 未写
+//   · 后端未接帧图（GL）：supportsFrameGraph 为 false
+bool RenderSystem::graphEligibleThisFrame() const {
+    if (!m_rhiDevice || !m_rhiDevice->supportsFrameGraph()) return false;
+    if (m_pickPass.hasPendingRequest()) return false;
+    const RenderSettings& st = m_settings;
+    if (st.displayMode != 0) return false;
+    if (st.viewportCount > 1) return false;
+    if (st.selectedId != 0) return false;
+    if (st.hoverEnabled && st.hoverId != 0) return false;
+    if (!mCurScene) return false;
+    for (auto& obj : mCurScene->GetObjs()) {
+        if (!std::dynamic_pointer_cast<Model>(obj)) return false;
+    }
+    return true;
+}
+
+// Build（主线程，pass::emitSteps 产步产包）→ freeze → 串行翻译 → 提交呈现。
+// 步序与闭包路径的任务序一致：阴影 → 清屏+地面 → 不透明 → 天空 → 透明 → UI 回调。
+void RenderSystem::renderFrameGraph() {
+    m_graph.clear();
+    m_rhiDevice->bindFrameArena(m_graph.arena);   // 本槽位后备 + 四区配置
+
+    auto cam = mCurScene->GetActiveCamera();
+    m_shadowPass.emitSteps(m_graph, m_rhiDevice, mCurScene.get(), &m_settings);
+    if (!m_scenePass.emitSteps(m_graph, m_rhiDevice, mCurScene.get(), &m_settings, cam)) {
+        // 内容未覆盖（非 Model 可绘制物）→ 本帧整体回退闭包组装（直调，不再入
+        // renderFrame——避免 eligibility 判断与 emit 判定将来漂移造成递归）。
+        // Build 早已退：arena 尚未 alloc，回退安全。
+        renderFrameLegacy();
+        return;
+    }
+    {   // UI overlay：回调步（恒主线程；内部继续经典 context API，自管 render pass）
+        const uint32_t s = m_graph.addStep();
+        rhi::RenderPassDesc rpLoad;
+        rpLoad.clearColor = false;
+        rpLoad.clearDepth = false;
+        m_graph.stepMutable(s).callback =
+            [this, rpLoad](rhi::IDeviceContext* c) { drawOverlay(c, rpLoad); };
+    }
+    m_graph.freeze();
+    dispatchGraphSerial(m_graph);
+
+    m_pickPass.collectResult(m_rhiDevice, mCurScene.get(), &m_settings);   // 主线程回读（无请求时空转）
+    m_rhiDevice->endFrame();
+    m_rhiDevice->present();
+}
+
+// 阶段 1a：串行翻译（primary 逐步执行）。阶段 1b 在此替换为 secondary 分段并行。
+void RenderSystem::dispatchGraphSerial(rhi::FrameGraph& graph) {
+    rhi::IDeviceContext* ctx = m_rhiDevice->immediateContext();
+    for (uint32_t i = 0; i < graph.stepCount(); ++i) {
+        const rhi::RenderStep& step = graph.step(i);
+        if (step.isCallback()) { step.callback(ctx); continue; }
+        ctx->beginStep(step);
+        if (!step.draws.empty())
+            ctx->executePackets(graph, step.draws.data(),
+                                 static_cast<uint32_t>(step.draws.size()));
+        ctx->endStep();
+    }
+}
+
+// 多线程录制的线程池：数量跟随 settings.mtThreads（P2 修复：旧版只增不减，
+// 面板 8→2 后仍按 8 路分段）。数量变化即重建——线程创建有代价，但只在改
+// 设置的那一帧发生，稳态零成本；重建时机在帧首（上一帧 dispatch 已 waitAll），
+// 无任务在飞，join 安全。唯一持有点是 RenderSystem；各 pass 经 Pass::record
+// 的 pool 参数借用，不存储、不归属任何单个 pass。
+// 按 maxParallelRecordings 裁剪（与 dispatchFrameTasks 门禁同一份能力依据）：
+// GL（=1）永不建池；VK 封顶硬件能力——顺带挡掉 --mt=100 这类值把分段数
+// 和上下文数（每条 2×1MB 环）撑爆的路径。
 ThreadPool* RenderSystem::threadPool() {
-    const int need = m_settings.mtThreads;
-    if (need <= 1) return nullptr;
-    if (!m_threadPool || m_threadPool->threadCount() < need) {
+    const uint32_t cap = m_rhiDevice ? m_rhiDevice->capabilities().maxParallelRecordings : 1;
+    int need = m_settings.mtThreads;
+    if (cap > 1 && need > static_cast<int>(cap)) need = static_cast<int>(cap);
+    if (cap <= 1 || need <= 1) {
+        m_threadPool.reset();   // 串行（或后端不支持并行录制）：池即回收
+        return nullptr;
+    }
+    if (!m_threadPool || m_threadPool->threadCount() != need) {
         m_threadPool = std::make_unique<ThreadPool>(need);
     }
     return m_threadPool.get();
+}
+
+// ---- 帧级统一分发（唯一入口；ScenePass 旧的内部分发已删除）----
+// 并行 = 录制单元够（acquireRecordUnits/recordUnit，按创建序一次 submit）；
+// 不够、池不存在或 parallelSafe=false（多视口 tile 状态任务）= 整帧内联主列表。
+// 两条路径同一份任务闭包，画面逐像素一致。
+double RenderSystem::dispatchFrameTasks(std::vector<FrameTask>& tasks,
+                                        ThreadPool* pool, bool parallelSafe) {
+    if (tasks.empty()) return 0.0;
+    const auto t0 = std::chrono::high_resolution_clock::now();
+    rhi::IDeviceContext* ctx = m_rhiDevice->immediateContext();
+    // 帧级能力门禁（P0/P1）：maxParallelRecordings==1 的后端（GL）整帧必须串行
+    // ——GL 上下文只在主线程 current，worker 线程上的 GL 调用全部静默丢失。
+    // 此前门禁只在 ScenePass 拆块处，GL + mtThreads>1 时帧任务照样进池（画面丢）。
+    const bool parallel = pool && parallelSafe
+        && m_rhiDevice->capabilities().maxParallelRecordings > 1;
+    if (parallel) {
+        // v4（Diligent 语义）：deferred 上下文跟段走——每段一条常驻上下文，
+        // 段数 == 池线程数（每帧每条上下文至多录一段，claimThread 的单线程
+        // 检查依赖这一点）。注意不是"跟线程走"：池是共享队列，线程与段不
+        // 保证一一对应；改动态领取（chunk >> 线程数）时须同步改上下文归属
+        //（secondary cmd buffer 或每线程多缓冲），否则同一上下文会被重复录制。
+        // FinishCommandList 封包后，主线程按段序 executeCommandLists
+        //（m_collect 槽位即段号，数组序 = 执行序）。
+        ensureWorkerContexts(pool->threadCount());
+        // v4：连续分段指派——每段一段连续任务、一个命令缓冲。段序 = 任务序，
+        // 提交数组按段序排 = 执行序正确；分段不跨任务边界。
+        const int W = pool->threadCount();
+        const int n = static_cast<int>(tasks.size());
+        const int per = (n + W - 1) / W;
+        std::vector<std::pair<int, int>> ranges;   // [begin, end)
+        for (int w = 0, b0 = 0; w < W && b0 < n; ++w) {
+            const int c = std::min(per, n - b0);
+            ranges.push_back({ b0, b0 + c });
+            b0 += c;
+        }
+        m_collect.assign(ranges.size(), nullptr);
+        for (size_t wi = 0; wi < ranges.size(); ++wi) {
+            const int w = static_cast<int>(wi);
+            pool->submit([wi, rng = ranges[wi], w, &tasks, this](int) {
+                rhi::IDeviceContext* c = m_workerCtxs[w];
+                for (int i = rng.first; i < rng.second; ++i) tasks[i](c);
+                m_collect[wi] = c->finishCommandList();   // 段末封包一次（含尾部屏障）
+            });
+        }
+        pool->waitAll();
+        ctx->executeCommandLists(static_cast<uint32_t>(m_collect.size()),
+                                 m_collect.data());
+    } else {
+        for (auto& t : tasks) t(ctx);
+    }
+    return std::chrono::duration<double, std::milli>(
+        std::chrono::high_resolution_clock::now() - t0).count();
+}
+
+// ---- V3-15 契约补全：主帧缓冲采样数（声明见 RenderSystem.h）----
+uint32_t RenderSystem::mainTargetSamples(const rhi::IRenderDevice* device) {
+    if (!device) return 1;
+    rhi::IRenderDevice::NativeHandles nh;
+    return device->nativeHandles(nh) ? nh.msaaSamples : 1;
+}
+
+// v4：每段一条常驻 deferred 上下文（段数 = 池线程数；GL 走不到这里——
+// 帧级能力门禁在 dispatchFrameTasks，GL + mtThreads>1 也恒串行）
+void RenderSystem::ensureWorkerContexts(int n) {
+    while (static_cast<int>(m_workerCtxs.size()) < n)
+        m_workerCtxs.push_back(m_rhiDevice->createContext(true));
 }
 
 // RHI_AUTOTEST=1：自动化交互自检（选中 → 换材质 → 点空白取消选中）
 
 
 // UI/验证叠加（独立 render pass，load 保留场景颜色与深度）
-void RenderSystem::drawOverlay(rhi::IRHICommandList* cmd, const rhi::RenderPassDesc& rpLoad) {
+void RenderSystem::drawOverlay(rhi::IDeviceContext* cmd, const rhi::RenderPassDesc& rpLoad) {
     cmd->beginRenderPass(rpLoad);
     if (m_overlayFn) {
         cmd->setSrgbWrite(false);   // GL：关 sRGB 写编码，保持 ImGui 字节外观

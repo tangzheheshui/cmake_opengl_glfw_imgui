@@ -178,7 +178,7 @@ void GLCommandList::endRenderPass() {
     _curRenderTarget = RenderTargetHandle{};
 }
 
-void GLCommandList::bindPipeline(PipelineHandle pipeline) {
+void GLCommandList::bindPipeline(PipelineStateHandle pipeline) {
     if (!pipeline.valid()) return;
     _curPipeline = pipeline;
 
@@ -457,8 +457,61 @@ void GLCommandList::flushUniforms() {
     _pendingUniforms.clear();
 }
 
-void GLCommandList::setDrawUniforms(UniformBlockHandle block, const void* data, uint32_t size) {
-    (void)block;   // GL 按名直传，block 为哑句柄
+// ---- v4：SRB 生效（GL 立即语义：按槽位立即绑定，同 bindTexture 路径）----
+void GLCommandList::setShaderBinding(ShaderBindingHandle binding) {
+    if (!binding.valid()) return;
+    uint32_t cnt = 0;
+    const TextureHandle* tex = _device->shaderBindingTextures(binding, cnt);
+    if (!tex) return;
+    for (uint32_t i = 0; i < cnt; ++i)
+        bindTexture(tex[i], i, nullptr);
+}
+
+// ---- v4：缓冲更新（GL 立即语义：glBufferSubData；deferred 即 immediate）----
+void GLCommandList::updateBuffer(BufferHandle buffer, const void* data,
+                                 uint32_t size, uint32_t offset) {
+    _device->updateBuffer(buffer, data, size, offset);
+}
+
+// ---- v4：动态顶点数据（GL 立即语义：scratch 缓冲按需扩容 + 更新 + 绑定）----
+bool GLCommandList::bindDynamicVertexBuffer(uint32_t binding, const void* data, uint32_t size) {
+    if (!data || size == 0) return false;
+    if (!_dynVB.valid() || _dynVBSize < size) {
+        if (_dynVB.valid()) _device->destroyBuffer(_dynVB);
+        rhi::BufferDesc d;
+        d.size = size * 2;
+        d.usage = rhi::BUF_VERTEX | rhi::BUF_CPU_WRITE;
+        d.initialData = data;
+        _dynVB = _device->createBuffer(d);
+        _dynVBSize = size * 2;
+        if (!_dynVB.valid()) return false;
+    } else {
+        _device->updateBuffer(_dynVB, data, size, 0);
+    }
+    bindVertexBuffer(_dynVB, binding);
+    return true;
+}
+
+// ---- v4：动态索引数据（同上）----
+bool GLCommandList::bindDynamicIndexBuffer(const void* data, uint32_t size) {
+    if (!data || size == 0) return false;
+    if (!_dynIB.valid() || _dynIBSize < size) {
+        if (_dynIB.valid()) _device->destroyBuffer(_dynIB);
+        rhi::BufferDesc d;
+        d.size = size * 2;
+        d.usage = rhi::BUF_INDEX | rhi::BUF_CPU_WRITE;
+        d.initialData = data;
+        _dynIB = _device->createBuffer(d);
+        _dynIBSize = size * 2;
+        if (!_dynIB.valid()) return false;
+    } else {
+        _device->updateBuffer(_dynIB, data, size, 0);
+    }
+    bindIndexBuffer(_dynIB);
+    return true;
+}
+
+void GLCommandList::setDrawConstants(const void* data, uint32_t size) {
     // 按引擎约定字段名拆解为 glUniform*（布局约定见 src/render/DrawUniforms.h）
     if (!data || size < sizeof(engine::DrawUniforms) || !_curPipeline.valid()) return;
     const auto* u = static_cast<const engine::DrawUniforms*>(data);

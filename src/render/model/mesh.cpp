@@ -16,7 +16,7 @@ Mesh::Mesh(std::shared_ptr<MeshData> meshData, std::shared_ptr<Material> matData
     m_pass = std::make_shared<MeshPass>(meshData, matData);
 }
 
-bool Mesh::draw(rhi::IRHICommandList* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, int numViewpoit, float opacity) {
+bool Mesh::draw(rhi::IDeviceContext* cmd, const std::vector<Matrix> &matModel, const Matrix &mtx, uint32_t flags, int numViewpoit, float opacity) {
     if (m_pass) {
          m_pass->draw(cmd, matModel, mtx, flags, numViewpoit, opacity);
     }
@@ -42,17 +42,31 @@ std::shared_ptr<Material> Mesh::material() const {
     return m_pass ? m_pass->m_material : nullptr;
 }
 
-bool Mesh::drawPick(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline,
+bool Mesh::drawPick(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle pickPipeline,
                        const Matrix& viewProj, const std::vector<Matrix>& matModel, uint16_t pickID) {
     return m_pass ? m_pass->drawPick(cmd, pickPipeline, viewProj, matModel, pickID) : false;
 }
 
-bool Mesh::drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline,
+bool Mesh::drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadowPipeline,
                          const Matrix& lightVP, const std::vector<Matrix>& matModel) {
     return m_pass ? m_pass->drawShadow(cmd, shadowPipeline, lightVP, matModel) : false;
 }
 
-bool Mesh::drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj,
+// v5：帧图 emit 转发（MeshPass 的 Build 版路径）
+bool Mesh::emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+                           const Matrix& viewProj, const std::vector<Matrix>& matModel,
+                           uint32_t flags, float opacity) {
+    return m_pass ? m_pass->emitScenePacket(graph, stepIdx, device, viewProj, matModel, flags, opacity)
+                  : false;
+}
+bool Mesh::emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+                            rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP,
+                            const std::vector<Matrix>& matModel) {
+    return m_pass ? m_pass->emitShadowPacket(graph, stepIdx, device, shadowPipeline, lightVP, matModel)
+                  : false;
+}
+
+bool Mesh::drawSelection(rhi::IDeviceContext* cmd, const Matrix& viewProj,
                             const std::vector<Matrix>& matModel, int style) {
     return m_pass ? m_pass->drawSelection(cmd, viewProj, matModel, style) : false;
 }

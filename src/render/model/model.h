@@ -11,6 +11,7 @@
 #include "mesh.h"
 #include <map>
 #include <vector>
+#include "rhi/detail/FrameGraph.h"
 #include <glm/glm.hpp>
 #include "model_data.h"
 #include "../BaseDraw.h"
@@ -58,7 +59,7 @@ public:
     // E5 流式加载：后台线程预解析进缓存（两端通用；解析纯 CPU，GPU 资源
     // 主线程惰性创建）。主线程随后的 LoadFile 命中缓存/等待解析完成。
     static void prefetchAsync(const std::string &path);
-    virtual bool draw(rhi::IRHICommandList* cmd, const Matrix &mtx) override;
+    virtual bool draw(rhi::IDeviceContext* cmd, const Matrix &mtx) override;
     // D3：透明排序深度键 = 第一个实例的平移（多实例取代表；CAD 单件常用）
     glm::vec3 worldCenter() const override;
     // E3：世界空间 AABB（局部盒 8 角 × 全部实例矩阵变换取并集；视锥剔除用）
@@ -71,11 +72,17 @@ public:
     void addMeshData(std::shared_ptr<MeshData> md, std::shared_ptr<Material> mat);
     const AABB& getLocalAABB() const { return m_aabb; }
     // D2: RHI 拾取绘制（pick RT 内调用；调用方管理 pass 与回读）
-    bool drawPick(rhi::IRHICommandList* cmd, rhi::PipelineHandle pickPipeline, const Matrix& viewProj);
+    bool drawPick(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj);
     // D8 扩展：选中效果叠加层（描边/线框；场景透明之后调用）
-    void drawSelection(rhi::IRHICommandList* cmd, const Matrix& viewProj, int style);
+    void drawSelection(rhi::IDeviceContext* cmd, const Matrix& viewProj, int style);
     // V3-18：阴影 Pass（深度专用管线 + 光空间矩阵）
-    bool drawShadow(rhi::IRHICommandList* cmd, rhi::PipelineHandle shadowPipeline, const Matrix& lightVP);
+    bool drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP);
+    // v5：帧图 emit（draw/drawShadow 的 Build 版；选中/悬停分拆路径不 emit，
+    // 分发器遇之整帧回退闭包路径）
+    bool emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+                         const Matrix& viewProj);
+    bool emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+                          rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP);
     virtual void update() override;
     virtual void getDebugPoint(std::vector<glm::vec3> &vertices, std::vector<unsigned int> &indices) override;
     virtual bool isClick(const glm::vec3 &worldStart, const glm::vec3 &worldEnd, float &fDeep) override;

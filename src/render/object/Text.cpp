@@ -3,7 +3,7 @@
 #include "Text.h"
 #include "FontManager.h"
 #include "RenderSystem.h"
-#include "rhi/IRHICommandList.h"
+#include "rhi/IDeviceContext.h"
 #include "log/LogMacros.h"
 #include "color/ColorSpace.h"
 
@@ -22,7 +22,7 @@ CText::CText(std::weak_ptr<FontManager> fontMng) {
 // ---- D4: SDF 文字 RHI 路径 ----
 // 图集一次构建（FontManager CPU 侧），纹理/管线/VB 惰性建；每字符串变化时
 // 重灌顶点（quad 展开，几何约定与 GL 遗留路径一致：字形顶 = v0 行）。
-void CText::ensureGpuResources(rhi::IRHIDevice* device) {
+void CText::ensureGpuResources(rhi::IRenderDevice* device) {
     if (m_rhiBuilt) return;
     auto font = _fontMng.lock();
     if (!font || !font->getSdfGlyph('A')) {   // 图集惰性构建 + 可用性检查
@@ -59,7 +59,8 @@ void CText::ensureGpuResources(rhi::IRHIDevice* device) {
     pd.cull      = rhi::CullMode::None;
     pd.depth     = { false, false };
     pd.blend     = { true };
-    m_rhiPipeline = device->createPipeline(pd);
+    pd.attachment.samples = RenderSystem::mainTargetSamples(device);   // V3-15 契约
+    m_rhiPipelineState = device->createPipelineState(pd);
 
     // 动态顶点缓冲 + 静态索引（每字符 6 索引，一次建满容量）
     rhi::BufferDesc vbDesc;
@@ -83,18 +84,15 @@ void CText::ensureGpuResources(rhi::IRHIDevice* device) {
     ibDesc.initialData = indices.data();
     m_rhiIB = device->createBuffer(ibDesc);
 
-    // VK 描述符集专属块（bindTexture 写"当前块"，避免污染模型纹理槽）
-    m_rhiUB = device->createUniformBlock(256);
-
     m_rhiVerts.reserve(kMaxTextChars * 4 * 5);
-    m_rhiBuilt = m_rhiPipeline.valid() && m_rhiVB.valid() && m_rhiIB.valid();
+    m_rhiBuilt = m_rhiPipelineState.valid() && m_rhiVB.valid() && m_rhiIB.valid();
     if (m_rhiBuilt) {
         ENGINE_LOG_INFO("[TEXT] sdf resources ready (atlas %ux%u)",
                         font->sdfAtlasWidth(), font->sdfAtlasHeight());
     }
 }
 
-bool CText::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
+bool CText::draw(rhi::IDeviceContext* cmd, const Matrix &mtx) {
     auto& rs = RenderSystem::getInstance();
     auto* device = rs.rhiDevice();
     auto font = _fontMng.lock();
@@ -131,8 +129,8 @@ bool CText::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
             x += static_cast<float>(g->advance) * kTextScale;
         }
         if (!m_rhiVerts.empty()) {
-            device->updateBuffer(m_rhiVB, m_rhiVerts.data(),
-                                 static_cast<uint32_t>(m_rhiVerts.size() * sizeof(float)));
+            cmd->bindDynamicVertexBuffer(0, m_rhiVerts.data(),
+                                         static_cast<uint32_t>(m_rhiVerts.size() * sizeof(float)));
         }
     }
     if (m_rhiVerts.empty()) return true;   // 空串：无事可画
@@ -144,15 +142,16 @@ bool CText::draw(rhi::IRHICommandList* cmd, const Matrix &mtx) {
     float color[4] = {1.0f, 0.0f, 0.0f, 1.0f};
     color::srgbToLinear(color, 3);
 
-    cmd->bindPipeline(m_rhiPipeline);
+    cmd->bindPipeline(m_rhiPipelineState);
     cmd->setUniform("uMatrixMVP", rhi::UniformValue::fromMat4(mtx.buffer()));
     cmd->setUniform("uColor", rhi::UniformValue::fromVec4(color));
     // VK：切专属块再绑图集（同贴图四边形的隔离约定）；GL 按名直传不受影响
     static const unsigned char zeroBlock[256] = {};
-    cmd->setDrawUniforms(m_rhiUB, zeroBlock, sizeof(zeroBlock));
+    cmd->setDrawConstants(zeroBlock, sizeof(zeroBlock));
     cmd->bindTexture(m_rhiAtlas, 0, "uAtlas");
-    cmd->bindVertexBuffer(m_rhiVB);
-    cmd->bindIndexBuffer(m_rhiIB);
+    cmd->bindDynamicVertexBuffer(0, m_rhiVerts.data(),
+                                 static_cast<uint32_t>(m_rhiVerts.size() * sizeof(float)));
+    cmd->bindIndexBuffer(m_rhiIB);   // 索引布局固定（每字符 6 恒定），持久缓冲
     const uint32_t chars = static_cast<uint32_t>(m_str.size());
     cmd->drawIndexed(chars * 6);
     return true;

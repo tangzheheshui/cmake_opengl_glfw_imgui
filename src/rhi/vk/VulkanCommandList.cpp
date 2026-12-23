@@ -9,8 +9,9 @@
 
 namespace rhi {
 
-VulkanCommandList::VulkanCommandList(VulkanDevice* device)
-    : _device(device) {
+VulkanCommandList::VulkanCommandList(VulkanDevice* device, bool deferred)
+    : _device(device)
+    , _deferred(deferred) {
 }
 
 VulkanCommandList::~VulkanCommandList() {
@@ -118,7 +119,8 @@ void VulkanCommandList::beginFrameSlot(uint32_t slot) {
     _lastOffset     = UINT32_MAX;
     _lastBoneOffset = UINT32_MAX;
     _pushDirty   = false;
-    _curPipeline = PipelineHandle{};
+    _curPipeline = PipelineStateHandle{};
+    _defaultTargetUsed = false;   // v5：帧图首用判定归零
 }
 
 void VulkanCommandList::beginRenderPass(const RenderPassDesc& desc) {
@@ -140,7 +142,10 @@ void VulkanCommandList::beginRenderPass(const RenderPassDesc& desc) {
                                           ? _device->textureRes(rt.depthTex).view
                                           : rt.depthView;
 
-        // V3-22：MSAA RT——渲染进多采样附件，resolve 到单采样 colorTex
+        // V3-22：MSAA RT——渲染进多采样附件，resolve 到单采样 colorTex。
+        // storeOp=DONT_CARE 的前提：该 RT 每帧只进一个 render pass 实例
+        //（当前所有 RT samples=1，无 MSAA 实例）。将来若有跨 pass 复用的
+        // MSAA RT，必须像 swapchain 分支一样 STORE，否则第二 pass 的 LOAD 未定义。
         const bool msaaRt = (rt.samples > 1 && rt.msaaColorView != VK_NULL_HANDLE);
         VkRenderingAttachmentInfo colorAtt{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         if (hasColor) {
@@ -209,8 +214,12 @@ void VulkanCommandList::beginRenderPass(const RenderPassDesc& desc) {
     colorAtt.imageView   = msaa ? _device->msaaColorView() : _device->currentColorView();
     colorAtt.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     colorAtt.loadOp      = desc.clearColor ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-    colorAtt.storeOp     = msaa ? VK_ATTACHMENT_STORE_OP_DONT_CARE   // 只留 resolve 结果
-                                : VK_ATTACHMENT_STORE_OP_STORE;
+    // P0：默认帧缓冲每帧被多个 render pass 实例打开（清屏/各绘制段/天空/透明/
+    // UI，串行与拆批同样如此）。MSAA 时后续实例 LOAD 的正是这个多采样附件——
+    // DONT_CARE 会让第二段起读到未定义内容（桌面 IMR 常"碰巧还在"，TBDR 上
+    // 整段背景丢失）。与非 MSAA 路径同价（那边本来就每段 STORE）；末段冗余
+    // store 待 secondary cmd buffer 单实例化后消除。
+    colorAtt.storeOp     = VK_ATTACHMENT_STORE_OP_STORE;
     colorAtt.clearValue.color = {{ desc.clearColorValue[0], desc.clearColorValue[1],
                                    desc.clearColorValue[2], desc.clearColorValue[3] }};
     if (msaa) {
@@ -279,7 +288,7 @@ void VulkanCommandList::endRenderPass() {
     _inRenderPass = false;
 }
 
-void VulkanCommandList::bindPipeline(PipelineHandle pipeline) {
+void VulkanCommandList::bindPipeline(PipelineStateHandle pipeline) {
     if (!pipeline.valid()) return;
     _used = true;
     _curPipeline = pipeline;
@@ -314,19 +323,7 @@ void VulkanCommandList::bindPipeline(PipelineHandle pipeline) {
     _pushDirty = true;
 }
 
-// ---- B3b：GL 约定 clip 空间 → Vulkan Reversed-Z [0,1] ----
-// GL 投影把视锥映射到 z∈[-1,1]（近=-1/远=+1），Vulkan 裁剪体是 z∈[0,1]。
-// 对"含投影矩阵"的 mat4 做后乘修正：z_clip' = 0.5*(w_clip - z_clip)，即
-// 近平面 → 1（最近）、远平面 → 0（最远），配合管线 GREATER 比较 + 清屏 0
-// （Reversed-Z：浮点深度精度集中在近端，CAD 大深跨场景必需）。
-// 仅修正 MVP 类矩阵；uViewMat 是纯视图矩阵（天空盒），不参与深度映射，保持原样。
-static void applyReversedZCorrection(float* m16) {
-    for (int c = 0; c < 4; ++c) {
-        float*       z = m16 + c * 4 + 2;   // glm 列主序：元素[row][col]在 col*4+row
-        const float* w = m16 + c * 4 + 3;
-        *z = 0.5f * (*w - *z);   // z 行：z' = 0.5*w - 0.5*z；w 行不变
-    }
-}
+// ---- B3b：Reversed-Z 修正本体已移至 VulkanCommon.h（v5：Build 期 pack 共用）----
 
 void VulkanCommandList::setUniform(const char* name, const UniformValue& value) {
     // B6：优先查当前管线的反射表（创建期从 SPIR-V 反射出 名字→偏移/类型）。
@@ -394,6 +391,90 @@ void VulkanCommandList::setUniform(const char* name, const UniformValue& value) 
     }
 }
 
+// ---- v4：缓冲更新进命令流（staging 复用帧内环：宿主写环 + vkCmdCopyBuffer）----
+// 环缓冲需 TRANSFER_SRC（见 FrameUniformRing）；dst 建缓冲时已含 TRANSFER_DST。
+// 帧槽位重置后环复用安全（beginFrame 已等 fence，同 uniform 环生命周期）。
+void VulkanCommandList::updateBuffer(BufferHandle buffer, const void* data,
+                                     uint32_t size, uint32_t offset) {
+    if (!data || size == 0) return;
+    claimThread();
+    _used = true;
+    if (offset + size > _device->bufferSize(buffer)) return;   // 越界保护（同旧 host 直写）
+    detail::FrameUniformRing& ring = _rings[_slot];
+    const uint32_t srcOff = ring.alloc(data, size);
+    if (srcOff == UINT32_MAX) {
+        ENGINE_LOG_WARN_ONCE("[VK] updateBuffer: staging ring full; update skipped");
+        return;
+    }
+    VkBufferCopy c{};
+    c.srcOffset = srcOff;
+    c.dstOffset = offset;
+    c.size      = size;
+    vkCmdCopyBuffer(commandBuffer(), ring.buffer(), _device->bufferVk(buffer), 1, &c);
+}
+
+// ---- v4：动态顶点数据直通帧内环（pass 内安全；Diligent 动态堆同款模式）----
+bool VulkanCommandList::bindDynamicVertexBuffer(uint32_t binding, const void* data, uint32_t size) {
+    if (!data || size == 0) return false;
+    claimThread();
+    _used = true;
+    detail::FrameUniformRing& ring = _rings[_slot];
+    const uint32_t off = ring.alloc(data, size);
+    if (off == UINT32_MAX) {
+        ENGINE_LOG_WARN_ONCE("[VK] dynamic vertex ring full; bind skipped");
+        return false;
+    }
+    VkBuffer vb = ring.buffer();
+    VkDeviceSize o = off;
+    vkCmdBindVertexBuffers(commandBuffer(), binding, 1, &vb, &o);
+    return true;
+}
+
+// ---- v4：动态索引数据直通帧内环 ----
+bool VulkanCommandList::bindDynamicIndexBuffer(const void* data, uint32_t size) {
+    if (!data || size == 0) return false;
+    claimThread();
+    _used = true;
+    detail::FrameUniformRing& ring = _rings[_slot];
+    const uint32_t off = ring.alloc(data, size);
+    if (off == UINT32_MAX) {
+        ENGINE_LOG_WARN_ONCE("[VK] dynamic index ring full; bind skipped");
+        return false;
+    }
+    vkCmdBindIndexBuffer(commandBuffer(), ring.buffer(), off, VK_INDEX_TYPE_UINT32);
+    return true;
+}
+
+// ---- v4：deferred 收包（recordEndBarrier + vkEndCommandBuffer）----
+IDeviceContext* VulkanCommandList::finishCommandList() {
+    recordEndBarrier();
+    vkEndCommandBuffer(commandBuffer());
+    return this;
+}
+
+// ---- v4：immediate 收编 deferred 命令缓冲（登记进设备待提交数组）----
+// 数组序 = RenderSystem 分发器传入的任务号序 = 执行序。
+void VulkanCommandList::executeCommandLists(uint32_t count, IDeviceContext* const* lists) {
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!lists[i]) continue;
+        auto* vl = static_cast<VulkanCommandList*>(lists[i]);
+        _device->queuePendingCommandBuffer(vl->commandBuffer());
+    }
+}
+
+// ---- v4：SRB 生效（轻量版：把绑定的静态纹理槽写进本上下文槽表）----
+void VulkanCommandList::setShaderBinding(ShaderBindingHandle binding) {
+    claimThread();
+    _boundBinding = binding;
+    if (!binding.valid()) return;
+    uint32_t cnt = 0;
+    const TextureHandle* tex = _device->shaderBindingTextures(binding, cnt);
+    if (!tex) return;
+    const uint32_t slots = _device->texSlotCount();
+    for (uint32_t i = 0; i < slots; ++i)
+        _texSlots[i] = (i < cnt) ? tex[i] : TextureHandle{};
+}
+
 void VulkanCommandList::bindVertexBuffer(BufferHandle buffer, uint32_t binding) {
     if (!buffer.valid()) return;
     if (binding == 0) _curVertexBuffer = buffer;
@@ -417,7 +498,7 @@ void VulkanCommandList::bindTexture(TextureHandle texture, uint32_t slot, const 
     _texSlots[slot] = texture;
 }
 
-void VulkanCommandList::setDrawUniforms(UniformBlockHandle /*block*/, const void* data, uint32_t size) {
+void VulkanCommandList::setDrawConstants(const void* data, uint32_t size) {
     _used = true;
     claimThread();
     // V3-2：数据追加进帧内 uniform 环（256B 对齐），draw 时作为 set0 的动态偏移。
@@ -470,6 +551,19 @@ void VulkanCommandList::setBoneData(const void* data, uint32_t size) {
     if (off != UINT32_MAX) _boneOffset = off;
 }
 
+// 单元尾部内存屏障（见头文件注释）。dst 含 READ：后续单元的读（阴影贴图
+// 采样、深度 LOAD、ID 图回读）获得可见性；src 含 WRITE：本单元写入变为可用。
+// 代价 = 每单元一条全局屏障，可忽略。
+void VulkanCommandList::recordEndBarrier() {
+    if (!_used) return;
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    mb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    vkCmdPipelineBarrier(commandBuffer(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
+                         1, &mb, 0, nullptr, 0, nullptr);
+}
+
 void VulkanCommandList::setViewport(float x, float y, float w, float h) {
     // B3a：本后端统一用负高度 viewport 实现 GL 约定的 y 向上
     // （beginRenderPass 传入 y=+height / h=-height；maintenance1，Vulkan 1.1 核心）。
@@ -496,33 +590,45 @@ void VulkanCommandList::applyPushConstants() {
     }
 }
 
-// V3-2：一次绑 N 个描述符集（set0..N），set0 两个动态偏移（帧数据 + 骨骼数组，E6）。
+// V3-2 → 拆分绑定：set0（帧数据+骨骼，动态偏移）与 set1..N（纹理槽）分开绑。
+// setDrawConstants 每绘制追加新块 → set0 的动态偏移每绘制必变，无法去重；
+// 旧版把 1+N 个 set 捆在一次 vkCmdBindDescriptorSets 里，纹理部分的去重
+// 因此从未生效（每绘制实付全部 set 的绑定成本）。拆开后：
+//   · set0 每绘制绑 1 个 set（动态偏移只能在绑定时生效，这是下限）；
+//   · set1..N 只在纹理组合变化时才绑——排序后同材质连续，稳态长序列为 0 次。
+// 两次绑定的最终驱动状态与旧版单次整包完全一致（同一管线布局、同一 set 内容）。
 // 纹理槽没绑时用白纹理兜底（避免描述符未定义）。
-// 相邻绘制常共用同一组纹理 + 同一块 uniform，缓存命中就跳过绑定命令。
 void VulkanCommandList::bindDescriptorState() {
     claimThread();
     const uint32_t texSlots = _device->texSlotCount();
-    VkDescriptorSet sets[1 + kMaxTexSlots];
-    sets[0] = _frameSets[_slot];
+
+    // ---- set0：帧数据 + 骨骼（两个动态偏移绑定）----
+    // 环满扩容后 set0 句柄会换（createFrameSet 重建）——句柄比对兜住这条路。
+    const VkDescriptorSet frameSet = _frameSets[_slot];
+    if (frameSet != _lastSets[0] || _lastOffset != _uniformOffset
+        || _lastBoneOffset != _boneOffset) {
+        const uint32_t dynOffsets[2] = {_uniformOffset, _boneOffset};
+        vkCmdBindDescriptorSets(commandBuffer(), VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                _device->pipelineLayout(), 0, 1, &frameSet, 2, dynOffsets);
+        _lastSets[0]    = frameSet;
+        _lastOffset     = _uniformOffset;
+        _lastBoneOffset = _boneOffset;
+    }
+
+    // ---- set1..N：纹理槽（静态采样器，无动态偏移）----
+    VkDescriptorSet texSets[kMaxTexSlots];
+    bool texChanged = false;
     for (uint32_t i = 0; i < texSlots; ++i) {
         const VkDescriptorSet texSet =
             _device->textureSet(_texSlots[i].valid() ? _texSlots[i] : TextureHandle{});
-        sets[i + 1] = texSet ? texSet : _device->fallbackTextureSet(i);
+        texSets[i] = texSet ? texSet : _device->fallbackTextureSet(i);
+        if (_lastSets[i + 1] != texSets[i]) texChanged = true;
     }
-
-    bool same = (_lastOffset == _uniformOffset && _lastBoneOffset == _boneOffset);
-    for (uint32_t i = 0; same && i < 1 + texSlots; ++i) {
-        same = (_lastSets[i] == sets[i]);
+    if (texChanged) {
+        vkCmdBindDescriptorSets(commandBuffer(), VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                _device->pipelineLayout(), 1, texSlots, texSets, 0, nullptr);
+        for (uint32_t i = 0; i < texSlots; ++i) _lastSets[i + 1] = texSets[i];
     }
-    if (same) return;
-
-    const uint32_t dynOffsets[2] = {_uniformOffset, _boneOffset};
-    vkCmdBindDescriptorSets(commandBuffer(), VK_PIPELINE_BIND_POINT_GRAPHICS,
-                            _device->pipelineLayout(), 0, 1 + texSlots,
-                            sets, 2, dynOffsets);
-    for (uint32_t i = 0; i < 1 + texSlots; ++i) _lastSets[i] = sets[i];
-    _lastOffset     = _uniformOffset;
-    _lastBoneOffset = _boneOffset;
 }
 
 void VulkanCommandList::draw(uint32_t vertexCount, uint32_t firstVertex) {
@@ -549,6 +655,115 @@ void VulkanCommandList::popDebugLabel() {}
 
 uint64_t VulkanCommandList::nativeCommandBuffer() const {
     return reinterpret_cast<uint64_t>(commandBuffer());
+}
+
+// ================= v5：帧图执行（详录见 IDeviceContext.h / detail/FrameGraph.h）=================
+
+// 步 → RenderPassDesc（复用既有 beginRenderPass 全套：RT 布局屏障/视口/负高度/sRGB）。
+// 首用布局转换判定由本列表簿记（_defaultTargetUsed），业务层不再传标志。
+static RenderPassDesc toPassDesc(const RenderStep& step) {
+    RenderPassDesc d;
+    d.renderTarget   = step.target;
+    d.clearColor     = step.clearColor;
+    d.clearDepth     = step.clearDepth;
+    for (int c = 0; c < 4; ++c) d.clearColorValue[c] = step.clearColorValue[c];
+    if (step.viewport) {   // 多视口 tile（step 级并行用；阶段 1 走 nullopt）
+        d.viewportWidth  = static_cast<uint32_t>(step.viewport->w);
+        d.viewportHeight = static_cast<uint32_t>(step.viewport->h);
+    }
+    return d;
+}
+
+void VulkanCommandList::beginStep(const RenderStep& step) {
+    RenderPassDesc d = toPassDesc(step);
+    if (!step.target.valid() && !_defaultTargetUsed) {
+        d.firstDefaultTargetUse = true;   // 本帧第一个默认帧缓冲步：布局转换在此
+        _defaultTargetUsed = true;
+    }
+    beginRenderPass(d);          // 既有全套（含失败早退：死 RT/无效附件）
+    if (!_inRenderPass) return;
+    // 步级常量整块下发（管线布局全局共享 → 无需管线先行绑定）。
+    // [0,64) 步常量 + [64,128) 清零（每对象段由 packet 级子范围覆盖或保持零）。
+    vkCmdPushConstants(commandBuffer(), _device->pipelineLayout(),
+                       VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                       0, kPushTotalSize, step.stepPush);
+}
+
+void VulkanCommandList::endStep() {
+    endRenderPass();
+}
+
+// 包段 → 命令。录制线程的全部工作：查表/拷贝/发射，零分配零字符串。
+void VulkanCommandList::executePackets(const FrameGraph& graph, const DrawPacket* pkts, uint32_t count) {
+    claimThread();
+    if (!pkts || count == 0) return;
+    if (!_inRenderPass || _formatMismatch) return;   // 步级跳过 = legacy 的逐绘制跳过
+    _used = true;
+    VkCommandBuffer cb = commandBuffer();
+    const uint32_t texSlots = _device->texSlotCount();
+    const VkDescriptorSet frameSet = _device->arenaFrameSet(_slot);
+    if (frameSet == VK_NULL_HANDLE) return;          // arena 未初始化：整段放弃
+
+    for (uint32_t k = 0; k < count; ++k) {
+        const DrawPacket& p = pkts[k];
+        if (!p.pipeline.valid() || !p.vb.valid()) continue;
+        const VulkanPipelineRes& pipe = _device->pipelineRes(p.pipeline);
+        if (!pipe.pipeline) continue;
+
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe.pipeline);
+
+        // ---- set1..N：纹理槽（srb 0..3 + dynTex 槽4；内容比对去重）----
+        uint32_t srbCnt = 0;
+        const TextureHandle* srbTex = nullptr;
+        if (p.srb.valid()) srbTex = _device->shaderBindingTextures(p.srb, srbCnt);
+        VkDescriptorSet texSets[kMaxTexSlots];
+        bool texChanged = false;
+        for (uint32_t s = 0; s < texSlots; ++s) {
+            TextureHandle h = (s < srbCnt && srbTex) ? srbTex[s] : TextureHandle{};
+            if (s == 4 && p.dynTex.valid()) h = p.dynTex;   // 槽4 = 逐帧阴影贴图
+            VkDescriptorSet set = h.valid() ? _device->textureSet(h) : VK_NULL_HANDLE;
+            if (!set) set = _device->fallbackTextureSet(s);
+            texSets[s] = set;
+            if (_lastSets[s + 1] != set) texChanged = true;
+        }
+        if (texChanged) {
+            vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                    _device->pipelineLayout(), 1, texSlots, texSets, 0, nullptr);
+            for (uint32_t s = 0; s < texSlots; ++s) _lastSets[s + 1] = texSets[s];
+        }
+
+        // ---- set0：arena 帧集 + 动态偏移（绘制数据块 + 骨骼块；每绘制必绑）----
+        // 四段合并在同一 buffer → 动态偏移 = 段内偏移 + 区 base
+        const uint32_t dynOffsets[2] = {
+            graph.arena.uniformOffset(p.uniforms), graph.arena.bonesOffset(p.bones)
+        };
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                _device->pipelineLayout(), 0, 1, &frameSet, 2, dynOffsets);
+
+        // ---- 每对象 push 段 [64,128)（子范围下发；0 = 零块 → 不写）----
+        if (p.pushOff) {
+            vkCmdPushConstants(cb, _device->pipelineLayout(),
+                               VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                               kPushStepConstSize, kPushObjectSize,
+                               graph.arena.pushBytes(p.pushOff));
+        }
+
+        // ---- 几何 ----
+        const VkBuffer vb = _device->bufferRes(p.vb).buffer;
+        VkDeviceSize zero = 0;
+        vkCmdBindVertexBuffers(cb, 0, 1, &vb, &zero);
+        if (p.instances) {   // 实例矩阵 = arena I 区（binding1，绝对偏移）
+            const VkBuffer ib = _device->arenaInstanceBuffer(_slot);
+            VkDeviceSize off = graph.arena.instanceOffset(p.instances);
+            vkCmdBindVertexBuffers(cb, 1, 1, &ib, &off);
+        }
+        if (p.ib.valid()) {
+            vkCmdBindIndexBuffer(cb, _device->bufferRes(p.ib).buffer, 0, VK_INDEX_TYPE_UINT32);
+            vkCmdDrawIndexed(cb, p.indexCount, p.instanceCount, p.firstIndex, 0, 0);
+        } else {
+            vkCmdDraw(cb, p.vertexCount, p.instanceCount, 0, 0);
+        }
+    }
 }
 
 } // namespace rhi

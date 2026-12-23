@@ -14,7 +14,7 @@
 #include "../BaseDraw.h"
 #include "rhi/RhiTypes.h"
 
-namespace rhi { class IRHIDevice; }
+namespace rhi { class IRenderDevice; }
 
 class Line : public BaseDraw {
 public:
@@ -27,9 +27,9 @@ public:
     // 视口尺寸提示（framebuffer 像素）。仅在命令列表拿不到视口时兜底；
     // 默认 3200x1800 = 本 app 默认窗口（1600x900）在 macOS Retina 2x 下的尺寸。
     void setViewportSizeHint(uint32_t w, uint32_t h) { m_rhiViewportHintW = w; m_rhiViewportHintH = h; }
-    virtual bool draw(rhi::IRHICommandList* cmd, const Matrix &mtx) override;
+    virtual bool draw(rhi::IDeviceContext* cmd, const Matrix &mtx) override;
 private:
-    void ensureGpuResources(rhi::IRHIDevice* device);
+    void ensureGpuResources(rhi::IRenderDevice* device);
     // ---- D1: 宽线展开路径 ----
     // 展开顶点：线段端点 A/B + 展开参数 + 像素→NDC 换算，共 12 float = 48B
     struct ExpandVertex {
@@ -40,14 +40,14 @@ private:
     };
     void refreshViewport();                    // 问命令列表当前视口像素尺寸
     void rebuildExpandData();                  // 线段 → 三角形顶点/索引（CPU 展开）
-    void uploadExpandData(rhi::IRHIDevice* device);
+    void uploadExpandData(rhi::IRenderDevice* device, rhi::IDeviceContext* ctx);
 private:
     std::vector<glm::vec3> m_points;
     std::vector<unsigned int> m_indices;
     glm::vec3 m_color;
     float m_fWidth = 1;
 
-    rhi::PipelineHandle m_rhiPipeline;
+    rhi::PipelineStateHandle m_rhiPipelineState;
     rhi::BufferHandle m_rhiVB;
     rhi::BufferHandle m_rhiIB;
     bool m_rhiDirty = true;   // 数据/宽度变化未上传标记

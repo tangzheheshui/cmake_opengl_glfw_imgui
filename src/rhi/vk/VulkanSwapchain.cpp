@@ -360,34 +360,40 @@ void VulkanSwapchain::recordBeginPassBarriers(VkCommandBuffer cb, uint32_t image
                                           bool clearColor, bool clearDepth, bool swapchainAcquire) {
     if (imageIndex >= _layouts.size()) return;
     (void)clearColor;   // 布局切换只看当前布局；clear 由 loadOp 决定
-    // PRESENT→COLOR 获取转换只由本帧任务顺序上第一个 swapchain pass 记录
-    //（RenderPassDesc::firstSwapchainUse）。多线程录制下各任务并发录制，
-    // 不能用共享布局状态判断"谁是第一个"——并发读会录出多条重复转换。
-    if (swapchainAcquire) {
-        const VkImageLayout colorOld = _layouts[imageIndex];
-        // 首帧（UNDEFINED）或上一帧呈现后（PRESENT_SRC）都要转到附件布局
-        if (colorOld != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
-            VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-            bar.srcAccessMask = 0;
-            bar.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-            bar.oldLayout = colorOld;
-            bar.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            bar.image = _images[imageIndex];
-            bar.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
-                                 0, nullptr, 0, nullptr, 1, &bar);
-            _layouts[imageIndex] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        }
+    (void)clearDepth;   // 深度转换只看一次性布局状态（见下）
+    // 布局簿记只归本帧第一个默认目标段（RenderPassDesc::firstDefaultTargetUse，
+    // 组装期确定、单写者）：PRESENT→COLOR 获取转换 + 深度一次性转换都在这唯一
+    // 一个任务里做。多线程录制下其余段不再读写 _depthLayout/_layouts——此前
+    // 逐段读写是并发竞态（帧 1 可能录出重复的 UNDEFINED→ATTACHMENT 转换）。
+    // 后续段同布局访问无需 barrier；转回 PRESENT_SRC 由 recordPresentBarrier
+    //（endFrame，主线程，waitAll 之后）负责。
+    if (!swapchainAcquire) return;
+
+    const VkImageLayout colorOld = _layouts[imageIndex];
+    // 首帧（UNDEFINED）或上一帧呈现后（PRESENT_SRC）都要转到附件布局
+    if (colorOld != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+        VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        bar.srcAccessMask = 0;
+        bar.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        bar.oldLayout = colorOld;
+        bar.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        bar.image = _images[imageIndex];
+        bar.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+                             0, nullptr, 0, nullptr, 1, &bar);
+        _layouts[imageIndex] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     }
-    if (_depthLayout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL || clearDepth) {
+    // 深度一次性转换（UNDEFINED→ATTACHMENT，仅换 swapchain 后的首帧）；
+    // 之后同布局访问，深度内容跨段/跨帧由单元尾部内存屏障保证可见。
+    if (_depthLayout != VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL) {
         VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
         bar.srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
         bar.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
                           | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-        bar.oldLayout = _depthLayout;   // UNDEFINED 首帧 → 一次性转换；之后同布局访问链
+        bar.oldLayout = _depthLayout;
         bar.newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         bar.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         bar.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;

@@ -153,13 +153,14 @@ docs 下**只保留两份 HTML**，不再维护 .md：
 ## 渲染管线
 
 **GL/VK 同一序列**（去后端化后 render 层零分支）：
-renderFrame → beginFrame → 阴影深度 Pass（RHI RT）→ 主场景 Pass（不透明 → 天空盒 → overlay/透明，
-含视锥剔除/透明排序/多视口 tile）→ 拾取/回读验证 → UI overlay（ImGui）→ endFrame → present。
+renderFrame → beginFrame → 组装统一帧任务表（拾取 → 阴影 RT → 清屏+地面 → 不透明块×k → 天空盒 →
+透明块×m → 选中 → UI overlay；顺序即执行顺序，无"主列表特殊元素"）→ dispatchFrameTasks 唯一分发
+（并行=每任务一条录制单元；串行/多视口=内联主列表；拾取回读留在分发后主线程）→ endFrame → present。
 GL 的 sRGB 编码、视口换算、深度语义（纯深度 Pass 走 Reversed-Z）由 GLCommandList 在
 Pass 边界处理；业务层只调 RHI 接口。
 
 **多线程录制只对 Vulkan 成立**：GL 单上下文同一时刻只能一个线程持有，GL 路径固定串行
-（`drawSceneTile` 的门禁要求 `backend == Vulkan` 且对象 >64）；同一份业务代码，GL 只是不拆批，画面一致。
+（分发门禁要求 `capabilities().maxParallelRecordings > 1` 且对象 >64；多视口含 tile 状态任务强制串行）；同一份业务代码，GL 只是不拆批，画面一致。
 录制走**任务模型**：一帧场景 = 一份平坦任务列表（①阴影 ②清屏+地面 ③不透明块×k ④天空
 ⑤透明块×m ⑥选中叠加），顺序即执行顺序；所有绘制同等对待，无特殊标志。串行 = 同一份列表
 逐个内联；并行 = 全部任务交线程池（每任务一条 work 命令列表，VK 一次 submit 内按提交顺序执行），
@@ -208,7 +209,8 @@ device->endFrame();
 - **Vulkan 命名**：`Vk*` 前缀**只属于 Vulkan SDK 的类型**（`VkDevice` / `VkCommandPool` / `VkCommandBuffer` …）。
   引擎自己的 Vulkan 后端类一律用 `Vulkan*` 前缀：`VulkanDevice` / `VulkanCommandList` /
   `VulkanMemoryAllocator` / `VulkanFrames` / `VulkanDescriptors` / `VulkanPipelines` / `VulkanSwapchain` / `VulkanCaps`。
-  RHI 抽象用 `IRHI*`（`IRHIDevice` / `IRHICommandList`）。这样看代码能一眼分清「我们的类」和「SDK 对象」
+  RHI 抽象用 `I*`（v4 Diligent 对齐：`IRenderDevice` / `IDeviceContext` /
+  `PipelineStateHandle` / SRB `ShaderBindingHandle`）。这样看代码能一眼分清「我们的类」和「SDK 对象」
 - **uniform 名称**：遗留拼写 `uMaterail` 保留，改时需同步 GLSL
 - **几何着色器**：MoltenVK 不支持，`model_multiview.geom` 的替代方案见 docs
 - **路径字符串一律 UTF-8**（A4）：引擎接口的路径 `std::string` 按 UTF-8 解释；

@@ -22,10 +22,26 @@
 
 namespace rhi {
 
-// RHI v2 契约版本（B0 冻结，2026-11-23）。改动公共头必须同步 docs/架构设计.html。
-// v2 相比 v1 新增：DeviceDesc（宿主窗口/离屏）、RenderTarget、SamplerDesc、
-// TextureDesc(mip/sRGB/sampler)、readback、对象级销毁、结构化 Capabilities。
-constexpr int RhiContractVersion = 2;
+// RHI 契约版本（改动公共头必须同步 docs/架构设计.html）。
+// v2（B0 冻结，2026-11-23）：DeviceDesc、RenderTarget、SamplerDesc、
+//   TextureDesc(mip/sRGB/sampler)、readback、对象级销毁、结构化 Capabilities。
+// v3（2026-12-21）：录制模型通用化——Backend 追加 Metal/D3D12；
+//   DeviceCapabilities 增加录制模型字段（maxParallelRecordings 等），
+//   上层不再靠 backend() 判断能否并行；ensureWorkCommandLists/workCommandList
+//   换成与 API 无关的 acquireRecordUnits/recordUnit；RenderPassDesc
+//   的 firstSwapchainUse 改名 firstDefaultTargetUse（不再出现 VK 词汇）。
+//   v3 追加（只加不改）：DeviceCapabilities.maxColorSamples——颜色附件
+//   最大采样数上报（此前 MSAA 只有请求值 DeviceDesc.msaaSamples，无法查询）。
+//   v4（2026-12-22）：Diligent 对齐——IRenderDevice / IDeviceContext /
+//   PipelineState 命名；录制上下文按段常驻（createContext(deferred) +
+//   finishCommandList / executeCommandLists，提交时按任务号排序保序）；
+//   updateBuffer 移入上下文（命令流语义，替代 host 直写——v3 P0 根治）；
+//   SRB（ShaderBindingHandle/Desc 轻量版：静态纹理槽缓存）。
+//   v4 追加：bindDynamicVertexBuffer/IndexBuffer——每帧动态顶点/索引数据
+//   直通上下文帧内环并以偏移绑定（pass 内安全；替代录制路径的持久缓冲直写，
+//   P0 从根上消除）。updateBuffer 保留但限 render pass 外调用。
+//   v4 未含（v4.1 按"只加不改"追加）：Query / Fence 显式同步对象。
+constexpr int RhiContractVersion = 4;
 
 constexpr uint32_t InvalidId = 0;
 
@@ -41,14 +57,19 @@ struct RhiHandle {
 struct BufferHandle   : RhiHandle {};
 struct TextureHandle  : RhiHandle {};
 struct UniformBlockHandle : RhiHandle {};   // 绘制级 uniform 块（GL: 名字式直传；VK: 独立 UBO+描述符集）
-struct PipelineHandle : RhiHandle {};
+struct PipelineStateHandle : RhiHandle {};
+struct ShaderBindingHandle : RhiHandle {};   // v4：着色器资源绑定包（SRB）
 struct SamplerHandle  : RhiHandle {};
 struct RenderTargetHandle : RhiHandle {};   // 离屏渲染目标（B4 实现；invalid = 默认帧缓冲）
 
 // ---- 渲染后端 ----
+// 只作标识（日志/面板/原生句柄分发），不参与路径选择：
+// 能力差异一律通过 DeviceCapabilities 表达，见 capabilities()。
 enum class Backend : int {
     OpenGL,
     Vulkan,
+    Metal,    // 预留：延迟提交型（命令缓冲可多线程录制）
+    D3D12,    // 预留：延迟提交型（分配器 + 列表成对，重置受 fence 门控）
 };
 
 // ---- 原生窗口句柄（v2：宿主嵌入；C1 接入，引擎不硬依赖 GLFW）----
@@ -312,10 +333,19 @@ struct RenderPassDesc {
     float    depthClearValue = 1.0f;
     uint32_t viewportWidth = 0;   // 0 = 使用窗口大小
     uint32_t viewportHeight = 0;
-    // 本帧第一个使用 swapchain 颜色附件的 pass 置位（VK 在此记录 PRESENT→COLOR
-    // 获取转换）。多线程录制下各任务并发录制，获取转换必须由任务顺序上确定的
-    // 一个 pass 负责，不能靠共享布局状态抢（会录出多条重复转换）。GL 忽略此标志。
-    bool     firstSwapchainUse = false;
+    // 本帧第一个使用"默认渲染目标"的段置位（VK：PRESENT→COLOR 获取转换在此记录）。
+    // 多线程录制下各任务并发录制，获取转换必须由任务顺序上确定的一个段负责，
+    // 不能靠共享布局状态抢（会录出多条重复转换）。
+    // 延迟提交后端用它区分"首段/续段"（附件 load/store 决策）；GL 忽略。
+    bool     firstDefaultTargetUse = false;
+};
+
+// ---- v4：着色器资源绑定描述（SRB 轻量版）----
+// 语义与 bindTexture 的槽位一致：slot 0..3 = 材质采样，slot 4 = 阴影/特殊。
+// 创建一次、每绘制对象缓存复用；逐帧变化的动态纹理仍走 bindTexture。
+struct ShaderBindingDesc {
+    TextureHandle textures[4];
+    uint32_t      textureCount = 0;
 };
 
 // ---- 每次绘制的 uniform 更新（bgfx 风格小数据块）----
@@ -384,6 +414,21 @@ struct DeviceCapabilities {
     bool geometryShader       = false;   // MoltenVK 为 false
     bool samplerAnisotropy    = false;
     bool sRGBSwapchain        = false;   // 交换链含 sRGB 格式（B3）
+
+    // ---- v3：命令录制模型（上层据此决定拆批，不再判断 backend()）----
+    // 这三项是新后端接入的控制面：渲染层只读它，不读 Backend 枚举。
+    //   maxParallelRecordings：能同时录制的命令单元数。1 = 只能内联串行（GL）；
+    //     延迟提交后端给"可用录制线程数"。
+    //   framesInFlight：帧在飞槽位数（GL=1；VK/默认=2；Metal 常用 3）。
+    //   deferredSubmit：true = 录制只是写入缓冲，endFrame 才真正执行。
+    //     false = 调用即执行（GL），此时上层不得假设"录了还能改"。
+    //   inlineDynamicBytes：动态数据可直接内联进命令的字节上限
+    //     （Metal 的 setVertexBytes 走这条，其它后端为 0 = 一律走环/UBO）。
+    uint32_t maxParallelRecordings = 1;
+    uint32_t framesInFlight        = 1;
+    bool     deferredSubmit        = false;
+    uint32_t inlineDynamicBytes    = 0;
+    uint32_t maxColorSamples       = 0;   // 颜色附件最大采样数（1/2/4/8…；0=未知）
 
     std::vector<DeviceCapability> details;   // 人类可读能力表（日志/面板）
 };

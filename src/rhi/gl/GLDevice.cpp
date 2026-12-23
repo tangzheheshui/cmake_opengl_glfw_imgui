@@ -133,6 +133,20 @@ DeviceCapabilities GLDevice::capabilities() const {
     // GL_BACK 的 COLOR_ENCODING 查询也实测报 linear——按核心版本能力报告。
     caps.sRGBSwapchain = (major >= 3);
 
+    // ---- v3 录制模型：GL 只有一个执行上下文，命令调用即执行 ----
+    // 这三项是渲染层判断"能否拆批"的唯一依据（不再看 Backend 枚举）：
+    //   maxParallelRecordings = 1 → 恒内联串行；deferredSubmit = false →
+    //   上层不得假设"录了还能改"，也不能把录制搬到别的线程。
+    caps.maxParallelRecordings = 1;
+    caps.framesInFlight        = 1;
+    caps.deferredSubmit        = false;
+    {   // GL_MAX_SAMPLES：颜色附件最大采样数
+        GLint s = 0;
+        glGetIntegerv(GL_MAX_SAMPLES, &s);
+        caps.maxColorSamples = (s > 0) ? static_cast<uint32_t>(s) : 0;
+    }
+    caps.inlineDynamicBytes    = 0;   // uniform 走 glUniform 直传，无需环/内联块
+
     // 诊断值：默认帧缓冲附件编码（保留 main.cpp 启动诊断的同一信息；
     // 查询前后恢复 GL_FRAMEBUFFER_BINDING，状态中性）
     GLint defaultEnc = GL_LINEAR, prevFbo = 0;
@@ -268,8 +282,34 @@ void GLDevice::present() {
     }
 }
 
-IRHICommandList* GLDevice::commandList() {
+IDeviceContext* GLDevice::immediateContext() {
     return _commandList.get();
+}
+
+// v4：GL 无独立录制实体——deferred 即主上下文（命令内联执行，串行语义）
+IDeviceContext* GLDevice::createContext(bool deferred) {
+    (void)deferred;
+    return _commandList.get();
+}
+
+// ---- v4 SRB（轻量版）：缓存静态纹理槽；随设备存活，槽位不复用 ----
+ShaderBindingHandle GLDevice::createShaderBinding(PipelineStateHandle pipeline,
+                                                  const ShaderBindingDesc& desc) {
+    (void)pipeline;
+    GLShaderBinding r{};
+    for (uint32_t i = 0; i < 4 && i < desc.textureCount; ++i) r.tex[i] = desc.textures[i];
+    r.count = desc.textureCount > 4 ? 4 : desc.textureCount;
+    _shaderBindings.push_back(r);
+    ShaderBindingHandle h;
+    h.id  = static_cast<uint32_t>(_shaderBindings.size());
+    h.gen = 1;
+    return h;
+}
+
+const TextureHandle* GLDevice::shaderBindingTextures(ShaderBindingHandle h, uint32_t& count) const {
+    if (!h.valid() || h.id == 0 || h.id > _shaderBindings.size()) return nullptr;
+    count = _shaderBindings[h.id - 1].count;
+    return _shaderBindings[h.id - 1].tex;
 }
 
 uint64_t GLDevice::nativeBuffer(BufferHandle h) const {
@@ -281,7 +321,7 @@ uint64_t GLDevice::nativeTexture(TextureHandle h) const {
 uint64_t GLDevice::nativeSampler(SamplerHandle h) const {
     return _samplers.alive(h) ? _samplers.get(h.id).id : 0;
 }
-uint64_t GLDevice::nativePipeline(PipelineHandle h) const {
+uint64_t GLDevice::nativePipeline(PipelineStateHandle h) const {
     return (_pipelines.alive(h) && _pipelines.get(h.id).program)
         ? _pipelines.get(h.id).program->id() : 0;
 }
@@ -298,7 +338,7 @@ const GLSampler& GLDevice::sampler(SamplerHandle h) const {
     return _samplers.get(h.id);
 }
 
-const GLPipeline& GLDevice::pipeline(PipelineHandle h) const {
+const GLPipeline& GLDevice::pipeline(PipelineStateHandle h) const {
     return _pipelines.get(h.id);
 }
 
@@ -309,7 +349,7 @@ const GLRenderTarget& GLDevice::renderTarget(RenderTargetHandle h) const {
 // V3-1：句柄有效性（id 范围 + gen 代际校验）
 bool GLDevice::alive(BufferHandle h)   const { return _buffers.alive(h); }
 bool GLDevice::alive(TextureHandle h)  const { return _textures.alive(h); }
-bool GLDevice::alive(PipelineHandle h) const { return _pipelines.alive(h); }
+bool GLDevice::alive(PipelineStateHandle h) const { return _pipelines.alive(h); }
 bool GLDevice::alive(SamplerHandle h)  const { return _samplers.alive(h); }
 
 } // namespace rhi

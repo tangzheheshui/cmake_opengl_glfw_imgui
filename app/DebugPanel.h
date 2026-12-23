@@ -10,13 +10,13 @@
 #include "RenderSettings.h"
 
 namespace rhi {
-class IRHIDevice;
+class IRenderDevice;
 }
 
 class DebugPanel {
 public:
     // device 可为空（RHI 未启用时面板降级为纯 Pass 开关）
-    static void draw(RenderSettings& settings, const rhi::IRHIDevice* device);
+    static void draw(RenderSettings& settings, const rhi::IRenderDevice* device);
 };
 
 #endif /* DebugPanel_h */

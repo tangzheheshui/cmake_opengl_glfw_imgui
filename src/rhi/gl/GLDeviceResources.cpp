@@ -130,7 +130,7 @@ TextureHandle GLDevice::createTexture(const TextureDesc& desc) {
     return h;
 }
 
-PipelineHandle GLDevice::createPipeline(const GraphicsPipelineDesc& desc) {
+PipelineStateHandle GLDevice::createPipelineState(const GraphicsPipelineDesc& desc) {
     GLPipeline pipe;
     // L0：RHI 自有 GLSL 编译器（GLProgram）。编译失败不再 assert 中止进程——
     // 返回 invalid 句柄（上层绘制自然跳过），行为改进见 ARCHITECTURE_INTERFACES §4.1
@@ -145,7 +145,7 @@ PipelineHandle GLDevice::createPipeline(const GraphicsPipelineDesc& desc) {
     pipe.desc    = desc;
 
     RhiHandle base = _pipelines.alloc(std::move(pipe));
-    PipelineHandle h; h.id = base.id; h.gen = base.gen;
+    PipelineStateHandle h; h.id = base.id; h.gen = base.gen;
     return h;
 }
 
@@ -501,7 +501,7 @@ bool GLDevice::readbackTexture(TextureHandle tex, void* outData, size_t outSize,
     return true;
 }
 
-void GLDevice::destroyPipeline(PipelineHandle h) {
+void GLDevice::destroyPipelineState(PipelineStateHandle h) {
     if (!_pipelines.alive(h)) return;
     if (_pipelines.get(h.id).program) {
         // V3-0：先清 VAO 缓存（VAO 固化了管线的属性布局指针），再删 program。

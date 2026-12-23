@@ -16,6 +16,7 @@
 
 #include "VulkanCommon.h"
 #include <functional>
+#include <mutex>
 #include <vector>
 
 namespace rhi {
@@ -78,6 +79,11 @@ private:
 
     VkDescriptorSet _whiteSet     = VK_NULL_HANDLE;
     VkDescriptorSet _whiteCubeSet = VK_NULL_HANDLE;
+
+    // P1：createFrameSet 可被多个录制线程并发触达（各自的 uniform 环满扩
+    // 容时同帧各自进入）。vkAllocateDescriptorSets / growFramePool 都是
+    // 外部同步操作，必须串行化。
+    std::mutex _frameSetMutex;
 };
 
 } // namespace rhi

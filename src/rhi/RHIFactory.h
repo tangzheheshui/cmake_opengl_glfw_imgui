@@ -6,7 +6,7 @@
 #define RHIFactory_h
 
 #include "RhiTypes.h"
-#include "IRHIDevice.h"
+#include "IRenderDevice.h"
 #include <memory>
 #include <string>
 
@@ -20,7 +20,7 @@ public:
     //   - Vulkan：surface 来源优先级 externalSurface → createSurface(instance)
     //     → 按 NativeWindowType 平台自建；offscreen=true 不建 swapchain
     // 失败返回 nullptr 并填充 *outError（可诊断，不抛异常）。
-    static std::unique_ptr<IRHIDevice> createDevice(const DeviceDesc& desc,
+    static std::unique_ptr<IRenderDevice> createDevice(const DeviceDesc& desc,
                                                     std::string* outError = nullptr);
 };
 

@@ -130,6 +130,9 @@ void build(int argc, char** argv, const std::string& rootPath) {
     if (const char* v = argValue(argc, argv, "mt")) {
         settings.mtThreads = std::atoi(v);
     }
+    if (const char* v = argValue(argc, argv, "graph")) {   // v5：帧图数据驱动录制（1=开）
+        settings.useGraph = std::atoi(v) != 0;
+    }
     if (argValue(argc, argv, "mt-stats"))    settings.mtStats = true;
     if (argValue(argc, argv, "frame-stats")) settings.frameStats = true;
     if (argValue(argc, argv, "xray"))        settings.xrayEnabled = true;   // 全场景透明 → M1 透明拆批

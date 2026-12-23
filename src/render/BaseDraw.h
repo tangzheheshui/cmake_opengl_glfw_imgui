@@ -12,7 +12,7 @@
 #include <vector>
 #include <glm/glm.hpp>
 #include "RenderSystem.h"
-#include "rhi/IRHIDevice.h"
+#include "rhi/IRenderDevice.h"
 #include "../core/math/matrix.h"
 
 // E5：后台解析线程也会构造 Model（BaseDraw 子类），ID 分配需原子
@@ -26,7 +26,7 @@ public:
         _ID = _staticID.fetch_add(1, std::memory_order_relaxed);
     }
     virtual ~BaseDraw() = default;
-    virtual bool draw(rhi::IRHICommandList* cmd, const Matrix &mtx) = 0;
+    virtual bool draw(rhi::IDeviceContext* cmd, const Matrix &mtx) = 0;
     virtual void update() {}
     virtual bool isClick(const glm::vec3 &worldStart, const glm::vec3 &worldEnd, float &fDeep) { return false; }
 public:

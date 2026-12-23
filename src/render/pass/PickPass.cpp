@@ -9,8 +9,8 @@
 #include "render/camera/camera.h"
 #include "core/math/matrix.h"
 #include "core/log/LogMacros.h"
-#include "rhi/IRHIDevice.h"
-#include "rhi/IRHICommandList.h"
+#include "rhi/IRenderDevice.h"
+#include "rhi/IDeviceContext.h"
 #include <cstdlib>
 #include <algorithm>
 #include <vector>
@@ -35,7 +35,7 @@ void PickPass::requestPick(double x, double y, bool isHover) {
 }
 
 // ---- 惰性创建拾取管线 + RT ----
-void PickPass::ensureResources(rhi::IRHIDevice* device) {
+void PickPass::ensureResources(rhi::IRenderDevice* device) {
     if (m_pickPipeline.valid() && m_pickRT.valid()) return;
     if (!device) return;
 
@@ -59,7 +59,7 @@ void PickPass::ensureResources(rhi::IRHIDevice* device) {
     pd.primitive = rhi::PrimitiveType::Triangles;
     pd.cull      = rhi::CullMode::Back;
     pd.depth     = { true, true };
-    m_pickPipeline = device->createPipeline(pd);
+    m_pickPipeline = device->createPipelineState(pd);
 
     // RT 尺寸取设备帧缓冲尺寸（拾取点为 framebuffer 像素坐标）
     const auto fb = device->framebufferSize();
@@ -80,36 +80,39 @@ void PickPass::ensureResources(rhi::IRHIDevice* device) {
 }
 
 // ---- 每帧：渲染 ID 图 → 回读解码 ----
-void PickPass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
-                      Scene* scene, RenderSettings* settings, ThreadPool* /*pool*/) {
+// ---- 每帧入口：CPU 侧节流/自检（主线程）+ GPU 段产出为任务 ----
+bool PickPass::appendTasks(std::vector<FrameTask>& out,
+                           rhi::IRenderDevice* device, Scene* scene,
+                           RenderSettings* settings) {
     const bool selfTest = settings->pickTest;
-    static int  selfTestFrame = 0;
-    if (!device || !cmd) return;
+    if (!device) return true;
+
+    // 回读节奏：上一帧渲染的 ID 图，本帧分发后回读（命令提交后才能同步回读）
+    m_readbackArmed = m_pickReq.rendered;
 
     // settings.pickTest：第 40 帧自动在屏幕中心拾取一次（场景稳定后）
-    if (selfTest && !m_pickReq.pending && !m_pickReq.rendered && ++selfTestFrame == 40) {
+    if (selfTest && !m_pickReq.pending && !m_pickReq.rendered && ++m_selfTestFrame == 40) {
         requestPick(m_windowW / 2.0, m_windowH * 0.55);   // 鸭子群中心附近
     }
     // D8 悬停拾取（节流）：光标移动 ≥ 3px、冷却 ≥ 6 帧、无待处理拾取时请求
     if (settings->hoverEnabled && !m_pickReq.pending && !m_pickReq.rendered
         && m_hoverLastX > -1e8 && --m_hoverCooldown <= 0) {
-        static double s_lastHoverX = -1e9, s_lastHoverY = -1e9;
-        const double dx = m_hoverLastX - s_lastHoverX;
-        const double dy = m_hoverLastY - s_lastHoverY;
+        const double dx = m_hoverLastX - m_lastHoverX;
+        const double dy = m_hoverLastY - m_lastHoverY;
         if (dx * dx + dy * dy > 9.0) {
-            s_lastHoverX = m_hoverLastX;
-            s_lastHoverY = m_hoverLastY;
+            m_lastHoverX = m_hoverLastX;
+            m_lastHoverY = m_hoverLastY;
             m_hoverCooldown = 6;
             requestPick(m_hoverLastX, m_hoverLastY, /*isHover=*/true);
         }
     }
-    if (!m_pickReq.pending && !m_pickReq.rendered) return;
+    if (!m_pickReq.pending) return true;   // 无渲染需求：本帧不产任务
 
-    const Matrix mtxVP = scene->GetActiveCamera()
-        ? scene->GetActiveCamera()->GetVPMatrix() : Matrix();
-
-    if (m_pickReq.pending) {
-        // ---- stage 0: 渲染 ID 图 ----
+    // ---- GPU 任务：渲染 ID 图（回读在 collectResult，主线程、下一帧）----
+    out.push_back([this, device, scene, settings](rhi::IDeviceContext* list) {
+        if (!list) { m_pickReq.pending = false; return; }
+        const Matrix mtxVP = scene->GetActiveCamera()
+            ? scene->GetActiveCamera()->GetVPMatrix() : Matrix();
         ensureResources(device);
         if (!m_pickPipeline.valid() || !m_pickRT.valid()) {
             m_pickReq.pending = false;
@@ -123,21 +126,27 @@ void PickPass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
         rp.clearColorValue[1] = 0.0f;
         rp.clearColorValue[2] = 0.0f;
         rp.clearColorValue[3] = 0.0f;
-        cmd->beginRenderPass(rp);
+        list->beginRenderPass(rp);
         for (auto& obj : scene->GetObjs()) {
             auto model = std::dynamic_pointer_cast<Model>(obj);
             if (model) {
-                model->drawPick(cmd, m_pickPipeline, mtxVP);
+                model->drawPick(list, m_pickPipeline, mtxVP);
             }
         }
-        cmd->endRenderPass();
+        list->endRenderPass();
         m_pickReq.pending  = false;
-        m_pickReq.rendered = true;   // VK：下一帧（本帧命令已提交）再回读
-        return;
-    }
+        m_pickReq.rendered = true;
+    });
+    return true;
+}
 
-    // ---- stage 1: 回读 + 解码 ----
-    if (!m_pickReq.rendered) return;
+// ---- stage 1: 回读 + 解码（主线程；renderFrame 在分发后调用）----
+void PickPass::collectResult(rhi::IRenderDevice* device, Scene* scene, RenderSettings* settings) {
+    const bool selfTest = settings->pickTest;
+    if (!device) return;
+    if (!m_readbackArmed) return;          // 本帧没渲染过 ID 图（旧契约：隔帧回读）
+    m_readbackArmed = false;
+    if (!m_pickReq.rendered) return;       // 防御：渲染任务失败时不误读
     m_pickReq.rendered = false;
 
     // settings.pickTest：全图扫描验证 渲染→回读→解码 全链路
@@ -249,7 +258,7 @@ void PickPass::record(rhi::IRHICommandList* cmd, rhi::IRHIDevice* device,
     ENGINE_LOG_INFO("[PICK] HIT id=%u (unknown object)", hitId);
 }
 
-void PickPass::shutdown(rhi::IRHIDevice* device) {
+void PickPass::shutdown(rhi::IRenderDevice* device) {
     if (device && m_pickRT.valid()) {
         device->destroyRenderTarget(m_pickRT);
         m_pickRT = {};
