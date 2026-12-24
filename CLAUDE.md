@@ -51,6 +51,27 @@ scripts/package_mac.sh        # macOS：dist/MyDuck.app
 powershell -ExecutionPolicy Bypass -File scripts/package_win.ps1   # Windows：dist/MyDuck-win(.zip)
 ```
 
+### 回归测试
+
+```bash
+scripts/regression_check.sh   # 一键回归：增量构建 + 数值断言 + 双后端冒烟（约 1-3 分钟）
+```
+
+| 用例 | 验什么 |
+|------|--------|
+| `tests/model_skin_check.py` | 蒙皮拉伸数值回归：解析 res/model/character_rigged.glb，按其自身骨架/动画跑 LBS，断言各区域边拉伸比阈值（踝区 ≤1.05 等）。改权重/重导出模型后必跑 |
+| `--anim-demo --anim --exit-after=95` | 骨骼动画路径冒烟（加载/播放/析构/缓存落盘） |
+| `--pick-test` | 第 40 帧自动拾取自检 |
+| `--backend=vulkan --exit-after=95` | VK 后端冒烟（脚本自动设 DYLD 指向 homebrew 的 MoltenVK；未启用时回退 GL） |
+
+显示效果问题的排查纪律：**不截图人眼对比，用确定性像素回读**——
+`--pixel-probe="u,v;u,v"`（归一化左上原点坐标，可多点）+ `--probe-frame=N`，
+第 N 帧打印每点精确 RGBA+深度；深度区分「谁的表面」，同深度=同一表面，
+配合 `--dump-frame` 的 PPM（精确像素值）用脚本分析数字。改贴图做对照实验
+（如涂色验证采样来源）时必须备份原文件并当场还原。
+
+失败标准：任何用例退出码非 0。新增回归用例往 `regression_check.sh` 里加 `run_case` 行。
+
 ### 运行
 
 **项目不使用运行时环境变量**：后端与所有调试开关一律走命令行参数（或 UI 面板）。

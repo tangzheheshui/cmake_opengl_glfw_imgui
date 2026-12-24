@@ -106,6 +106,11 @@ struct DeviceDesc {
     bool         enableValidation = true;   // 后端/构建允许时启用（Debug 默认开）。不读环境变量
     int          dumpFrame = 0;             // --dump-frame=N：第 N 帧回读整帧 PPM（调试）
     bool         probe       = false;       // --probe：第 N 帧回读采样点并打印（GL 调试，N 默认 30）
+    // --pixel-probe="u,v;u,v"：指定屏幕点回读 RGBA+深度（u,v 归一化 [0,1]，左上原点，与 PPM 同向）。
+    // 深度用于区分「谁的表面」（近=前景对象，远=背景）——显示效果问题的确定性排查工具，
+    // 不截图、纯数值。默认第 30 帧（--probe-frame=N 可改）
+    std::vector<std::pair<float, float>> pixelProbePoints;
+    int          probeFrame  = 30;
     uint32_t     swapchainImageCount = 0;   // 0 = 后端默认
     // MSAA 采样数（主帧缓冲）。1 = 关闭；4 是常用档。
     // 所有渲染到主帧缓冲的管线必须声明相同 samples，否则该 Pass 报错并跳过绘制。
