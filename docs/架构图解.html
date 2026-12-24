@@ -9,7 +9,7 @@
   --bg:#0b0e13; --panel:#12161d; --panel2:#161c25;
   --line:#202733; --line2:#2b3441;
   --tx:#c9d1db; --tx2:#8b95a3; --tx3:#5e6876;
-  --l1:#8ecae6; --l2:#3ddc97; --l3:#f0b429; --l4:#4cc2ff; --lv:#a98bff; --lr:#ff8f6b;
+  --vk:#a98bff;
   --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
   --sans:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
 }
@@ -25,61 +25,55 @@ aside{width:250px;flex:none;border-right:1px solid var(--line);background:#0d111
 .brand{padding:18px 18px 12px;border-bottom:1px solid var(--line)}
 .brand .eb{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--tx3)}
 .brand h1{font-size:17px;font-weight:650;margin-top:4px}
-.brand h1 span{color:var(--lv)}
-.brand p{font-size:11.5px;color:var(--tx2);margin-top:6px;line-height:1.55}
 nav{padding:10px 10px 20px}
 nav .nitem{display:flex;gap:10px;align-items:baseline;padding:9px 10px;border-radius:8px;cursor:pointer;
   color:var(--tx2);border:1px solid transparent;margin-bottom:2px}
 nav .nitem:hover{background:var(--panel2);color:var(--tx)}
 nav .nitem.on{background:var(--panel);border-color:var(--line2);color:#e6ecf4}
 nav .nitem .n{font-family:var(--mono);font-size:11px;color:var(--tx3);flex:none}
-nav .nitem.on .n{color:var(--lv)}
 nav .nitem .nt{font-size:13.5px;font-weight:600;line-height:1.35}
 nav .nitem .nd{display:block;font-size:11px;color:var(--tx3);font-weight:400;margin-top:2px}
-.navfoot{margin-top:auto;padding:12px 18px;border-top:1px solid var(--line);font-size:11px;color:var(--tx3)}
-.navfoot a{color:var(--l4);text-decoration:none}
+.navfoot{margin-top:auto;padding:12px 18px;border-top:1px solid var(--line);font-size:11.5px;color:var(--tx3)}
+.navfoot a{color:var(--tx2);text-decoration:none}
 body.collapsed aside{width:0;border-right:0;overflow:hidden}
 body.collapsed aside>*{visibility:hidden}
 #navToggle{flex:none;width:30px;height:30px;border-radius:7px;border:1px solid var(--line2);
   background:var(--panel);color:var(--tx2);cursor:pointer;font-size:14px;line-height:1;
   display:flex;align-items:center;justify-content:center}
 #navToggle:hover{color:#e6ecf4;border-color:var(--tx3)}
-body.collapsed #navToggle{color:var(--lv);border-color:var(--line2)}
 
 /* 右侧舞台 */
 main{flex:1;min-width:0;display:flex;flex-direction:column}
 .mhead{flex:none;height:54px;display:flex;align-items:center;gap:12px;padding:0 22px;border-bottom:1px solid var(--line)}
-.mhead .num{font-family:var(--mono);font-size:12px;color:var(--l2);border:1px solid var(--line2);border-radius:5px;padding:1px 8px}
+.mhead .num{font-family:var(--mono);font-size:12px;color:var(--tx2);border:1px solid var(--line2);border-radius:5px;padding:1px 8px}
 .mhead h2{font-size:16px;font-weight:650}
-.mhead .hint{margin-left:auto;font-size:11.5px;color:var(--tx3)}
 .stage{flex:1;min-height:0;padding:12px 18px 16px}
 .screen{display:none;height:100%}
 .screen.on{display:block}
 .screen svg{display:block;width:100%;height:100%}
 
-/* SVG 样式 */
-/* 配色原则：紫色只标 Vulkan 对象；虚线 = 不是 VK 对象；其余中性 */
-svg .bx{fill:#141a22;stroke:#2a3340;stroke-width:1.6}
-svg .bx.cpu,svg .bx.sys,svg .bx.gl,svg .bx.gpu{stroke:#2a3340}
-svg .bx.grp,svg .bx.lst{stroke:#3a4655;stroke-dasharray:7 5}
-svg .bx.buf,svg .bx.vk{stroke:#a98bff;fill:#171327}
-svg .nest{fill:none;stroke-width:1.6;stroke-dasharray:8 6;stroke:#3a4655}
-svg .nest.vk{stroke:#a98bff}
+/* SVG 样式：紫色只标 Vulkan 对象；虚线 = 非 VK 对象；其余中性 */
+svg .bx{fill:#141a22;stroke:#2a3340;stroke-width:1.6;stroke-dasharray:7 5}
+svg .bx.solid{stroke-dasharray:none}
+svg .vk{fill:#171327;stroke:#a98bff;stroke-width:1.6;stroke-dasharray:none}
+svg .grp{fill:#10151c;stroke:#242d38;stroke-width:1.4;stroke-dasharray:none}
 svg .h{fill:#e6ecf4;font-size:17px;font-weight:650}
 svg .t{fill:#e6ecf4;font-size:15px;font-weight:650}
 svg .t.vk{fill:#c9b8ff}
 svg .t2{fill:#e6ecf4;font-size:13.5px;font-weight:650}
+svg .t2.vk{fill:#c9b8ff}
 svg .d{fill:#8b95a3;font-size:12.5px}
 svg .d2{fill:#6f7b89;font-size:11.5px}
-svg .mono{font-family:var(--mono);font-size:12px;fill:#cfe3f2}
-svg .ln{stroke:#5e6876;stroke-width:1.8;fill:none}
 svg .l{fill:#8b95a3;font-size:12px}
+svg .mono{font-family:var(--mono);font-size:12px;fill:#cfe3f2}
+svg .mono.vk{fill:#c9b8ff}
+svg .ln{stroke:#5e6876;stroke-width:1.8;fill:none}
+svg .ln.vk{stroke:#a98bff}
 svg .num{fill:#a9b4c0;font-size:13px;font-family:var(--mono);font-weight:700}
-svg .circ{fill:#12161d;stroke:#2b3441;stroke-width:1.5}
-svg .qty{fill:#e6ecf4;font-size:19px;font-family:var(--mono);font-weight:700}
+svg .lbl{fill:#5e6876;font-size:11px;font-family:var(--mono);letter-spacing:.08em}
 svg .ct{fill:#c9d1db;font-size:12.5px}
 svg .ct2{fill:#6f7b89;font-size:11px}
-svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
+svg .red{fill:#e6ecf4;font-weight:650}
 </style>
 </head>
 <body>
@@ -90,9 +84,6 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
   <marker id="ap" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="11" refX="12" refY="5.5" orient="auto">
     <path d="M0 0 L13 5.5 L0 11 z" fill="#a98bff"/>
   </marker>
-  <marker id="ay" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="11" refX="12" refY="5.5" orient="auto">
-    <path d="M0 0 L13 5.5 L0 11 z" fill="#f0b429"/>
-  </marker>
 </defs></svg>
 
 <div class="app">
@@ -102,501 +93,486 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
       <h1>架构图解</h1>
     </div>
     <nav>
-      <div class="nitem on" data-p="s1"><span class="n">01</span><span><span class="nt">一帧总览</span><span class="nd">100 个对象 → 一次提交</span></span></div>
-      <div class="nitem" data-p="s2"><span class="n">02</span><span><span class="nt">列表 / 池 / 缓冲</span><span class="nd">三层包含关系</span></span></div>
-      <div class="nitem" data-p="s3"><span class="n">03</span><span><span class="nt">两个缓冲与帧槽位</span><span class="nd">为什么是 2 个</span></span></div>
-      <div class="nitem" data-p="s4"><span class="n">04</span><span><span class="nt">100 个对象分线程</span><span class="nd">任务 → 工作列表 → 池</span></span></div>
-      <div class="nitem" data-p="s5"><span class="n">05</span><span><span class="nt">GL 与 VK 共用一套</span><span class="nd">一份业务代码，两种执行</span></span></div>
-      <div class="nitem" data-p="s6"><span class="n">06</span><span><span class="nt">线程与命令单元</span><span class="nd">在哪管理 · 怎么创建 · 和谁关联</span></span></div>
+      <div class="nitem on" data-p="s1"><span class="n">01</span><span><span class="nt">分层依赖</span><span class="nd">app → engine → third-party 单向</span></span></div>
+      <div class="nitem" data-p="s2"><span class="n">02</span><span><span class="nt">一帧流程</span><span class="nd">任务序即执行序</span></span></div>
+      <div class="nitem" data-p="s3"><span class="n">03</span><span><span class="nt">RHI 契约</span><span class="nd">句柄+代际 · 能力 · 双上下文</span></span></div>
+      <div class="nitem" data-p="s4"><span class="n">04</span><span><span class="nt">多线程录制</span><span class="nd">闭包分段 / secondary 翻译</span></span></div>
+      <div class="nitem" data-p="s5"><span class="n">05</span><span><span class="nt">帧在飞与生命周期</span><span class="nd">2 槽 · 滞后销毁 · A3 教训</span></span></div>
+      <div class="nitem" data-p="s6"><span class="n">06</span><span><span class="nt">方向路线</span><span class="nd">ZW3D 四阶段</span></span></div>
     </nav>
-    <div class="navfoot">设计背景见 <a href="架构设计.html">架构设计</a></div>
+    <div class="navfoot">设计细节见 <a href="架构设计.html">架构设计</a></div>
   </aside>
 
   <main>
     <div class="mhead">
       <button id="navToggle" title="收起/展开目录（快捷键 [）">☰</button>
       <span class="num" id="mhNum">01</span>
-      <h2 id="mhTitle">一帧总览</h2>
+      <h2 id="mhTitle">分层依赖</h2>
     </div>
     <div class="stage">
 
-      <!-- ================= 01 一帧总览 ================= -->
+      <!-- ================= 01 分层依赖 ================= -->
       <section class="screen on" id="s1">
         <svg viewBox="0 0 1600 820" preserveAspectRatio="xMidYMid meet">
-          <!-- 七步 -->
-          <text class="h" x="40" y="40">一帧：从 100 个对象到一次提交</text>
-          
-          <!-- 步骤框 -->
-          <g>
-            <rect class="bx cpu" x="40" y="100" width="200" height="150" rx="10"/>
-            <text class="t2" x="140" y="130" text-anchor="middle">100 个对象</text>
-            <text class="d2" x="140" y="152" text-anchor="middle">每个画一次</text>
-            <text class="d2" x="140" y="174" text-anchor="middle">只是 CPU 数据</text>
-            <text class="qty" x="140" y="222" text-anchor="middle">100</text>
-          </g>
-          <line class="ln" x1="244" y1="175" x2="264" y2="175" marker-end="url(#a)"/>
-          <g>
-            <rect class="bx cpu" x="268" y="100" width="200" height="150" rx="10"/>
-            <text class="t2" x="368" y="130" text-anchor="middle">剔除后</text>
-            <text class="d2" x="368" y="152" text-anchor="middle">视锥外砍掉</text>
-            <text class="qty" x="368" y="222" text-anchor="middle">88</text>
-          </g>
-          <line class="ln" x1="472" y1="175" x2="492" y2="175" marker-end="url(#a)"/>
-          <g>
-            <rect class="bx grp" x="496" y="100" width="200" height="150" rx="10"/>
-            <text class="t2" x="596" y="130" text-anchor="middle">分 12 个任务</text>
-            <text class="d2" x="596" y="152" text-anchor="middle">8 块 + 阴影/地面/天空/叠加</text>
-            <text class="d2" x="596" y="174" text-anchor="middle">只为分线程</text>
-            <text class="qty" x="596" y="222" text-anchor="middle">12</text>
-          </g>
-          <line class="ln" x1="700" y1="175" x2="720" y2="175" marker-end="url(#a)"/>
-          <g>
-            <rect class="bx lst" x="724" y="100" width="200" height="150" rx="10"/>
-            <text class="t2" x="824" y="130" text-anchor="middle">工作列表</text>
-            <text class="d2" x="824" y="152" text-anchor="middle">VulkanCommandList</text>
-            <text class="d2" x="824" y="174" text-anchor="middle">一任务一条</text>
-            <text class="qty" x="824" y="222" text-anchor="middle">12</text>
-          </g>
-          <line class="ln" x1="928" y1="175" x2="948" y2="175" marker-end="url(#a)"/>
-          <g>
-            <rect class="bx vk" x="952" y="100" width="200" height="150" rx="10"/>
-            <text class="t2" x="1052" y="130" text-anchor="middle" fill="#c9b8ff">命令池</text>
-            <text class="d2" x="1052" y="152" text-anchor="middle">VkCommandPool</text>
-            <text class="d2" x="1052" y="174" text-anchor="middle">每条列表一个</text>
-            <text class="qty" x="1052" y="222" text-anchor="middle">12</text>
-          </g>
-          <line class="ln" x1="1156" y1="175" x2="1176" y2="175" marker-end="url(#a)"/>
-          <g>
-            <rect class="bx buf" x="1180" y="100" width="200" height="150" rx="10"/>
-            <text class="t2" x="1280" y="130" text-anchor="middle" fill="#c9b8ff">命令缓冲</text>
-            <text class="d2" x="1280" y="152" text-anchor="middle">VkCommandBuffer</text>
-            <text class="d2" x="1280" y="174" text-anchor="middle">每池两个槽位</text>
-            <text class="qty" x="1280" y="222" text-anchor="middle">24</text>
-          </g>
-          <line class="ln" x1="1384" y1="175" x2="1404" y2="175" marker-end="url(#a)"/>
-          <g>
-            <rect class="bx gpu" x="1408" y="100" width="152" height="150" rx="10"/>
-            <text class="t2" x="1484" y="130" text-anchor="middle">一次提交</text>
-            <text class="d2" x="1484" y="152" text-anchor="middle">vkQueueSubmit</text>
-            <text class="qty" x="1484" y="222" text-anchor="middle">1</text>
-          </g>
+          <text class="h" x="40" y="44">分层依赖：app → engine → third-party，单向，禁止反向</text>
 
-          <!-- 提交顺序 -->
-          <text class="t2" x="40" y="316">提交顺序：工作列表按创建顺序 → 主列表最后</text>
-          <rect class="bx lst" x="40" y="334" width="1180" height="52" rx="8"/>
-          <text class="ct" x="630" y="366" text-anchor="middle">工作列表 0 … N-1（本帧全部场景绘制，一任务一条）</text>
-          <line class="ln" x1="1224" y1="360" x2="1252" y2="360" marker-end="url(#a)"/>
-          <rect class="bx gpu" x="1256" y="334" width="300" height="52" rx="8"/>
-          <text class="ct" x="1406" y="366" text-anchor="middle">主列表：UI / 呈现屏障（最后）</text>
+          <!-- L3 app -->
+          <rect class="bx solid" x="40" y="78" width="1040" height="124" rx="10"/>
+          <text class="t" x="64" y="110">L3 app（可执行 my_app）</text>
+          <text class="d" x="64" y="140">main.cpp · DebugPanel · ImGui（全项目唯一 UI 处）</text>
+          <text class="d2" x="64" y="168">职责：窗口 · DeviceDesc · 场景组装 · 资源预载 preloadTextures() / 字体加载（引擎不假设资源布局）</text>
 
-          <!-- 三条规则 -->
-          <text class="t2" x="40" y="450">三条规则</text>
-          <rect class="bx grp" x="40" y="468" width="480" height="150" rx="10"/>
-          <text class="t2" x="62" y="498">一任务 → 一条列表</text>
-          <text class="d" x="62" y="524">一个任务录进一条 VulkanCommandList。</text>
-          <text class="d" x="62" y="546">任务 = 整段 Pass 或一块区间，不是 VK 对象。</text>
-          <text class="d2" x="62" y="576">12 任务 → 12 条</text>
+          <line class="ln" x1="560" y1="204" x2="560" y2="228" marker-end="url(#a)"/>
+          <text class="lbl" x="578" y="222">只调引擎公共接口</text>
 
-          <rect class="bx lst" x="540" y="468" width="480" height="150" rx="10"/>
-          <text class="t2" x="562" y="498">一条列表 → 一个池</text>
-          <text class="d" x="562" y="524">VulkanCommandList 自带一个 VkCommandPool。</text>
-          <text class="d" x="562" y="546">一个池只归一个线程用，这是并行的前提。</text>
-          <text class="d2" x="562" y="576">12 条列表 → 12 个池</text>
+          <!-- L2 render -->
+          <rect class="bx solid" x="40" y="232" width="1040" height="124" rx="10"/>
+          <text class="t" x="64" y="264">L2 render（engine 静态库，禁依赖 UI 库）</text>
+          <text class="d" x="64" y="294">RenderSystem 帧编排 · Pass：Shadow / Scene / Pick · DrawList 组装 · Line / Sky / Text / ImageRectangle</text>
+          <text class="d2" x="64" y="322">model 加载（Assimp）· 字体（FreeType→SDF）· 场景与相机 · 日志一律 ENGINE_LOG_*（映射点 LogMacros.h）</text>
 
-          <rect class="bx" x="1040" y="468" width="520" height="150" rx="10"/>
-          <text class="t2" x="1062" y="498">一个池 → 两个缓冲</text>
-          <text class="d" x="1062" y="524">VkCommandBuffer 从池里分配，两个轮换。</text>
-          <text class="d" x="1062" y="546">命令真正写进缓冲里，不是写进池里。</text>
-          <text class="d2" x="1062" y="576">12 个池 → 24 个缓冲；每帧只交其中 12 个</text>
+          <line class="ln" x1="560" y1="358" x2="560" y2="382" marker-end="url(#a)"/>
+          <text class="lbl" x="578" y="376">只调 RHI 契约，render 层零后端分支</text>
 
-          <text class="d" x="40" y="700">持有链：VkDevice → N × VulkanCommandList → N × VkCommandPool → 2N × VkCommandBuffer</text>
+          <!-- L1 rhi -->
+          <rect class="bx solid" x="40" y="386" width="1040" height="124" rx="10"/>
+          <text class="t" x="64" y="418">L1 rhi（契约 + 两后端）</text>
+          <text class="d" x="64" y="448">契约：RhiTypes · IRenderDevice · IDeviceContext · RHIFactory　detail：DrawList · DeletionQueue · HandleTable</text>
+          <rect class="bx" x="64" y="464" width="380" height="34" rx="7"/>
+          <text class="ct" x="254" y="486" text-anchor="middle">GL 后端（翻译器）GLDevice · GLCommandList</text>
+          <rect class="vk" x="464" y="464" width="590" height="34" rx="7"/>
+          <text class="ct vkfill" x="759" y="486" text-anchor="middle" fill="#c9b8ff">Vulkan 后端（直译）VulkanDevice · VulkanCommandList · VulkanFrames · VulkanSwapchain …</text>
+
+          <line class="ln" x1="560" y1="512" x2="560" y2="536" marker-end="url(#a)"/>
+          <text class="lbl" x="578" y="530">贴平台 API</text>
+
+          <!-- L0 platform -->
+          <rect class="bx" x="40" y="540" width="1040" height="80" rx="10"/>
+          <text class="t2" x="64" y="570">L0 平台与三方库</text>
+          <text class="d" x="64" y="598">GLFW · glad · Vulkan SDK · Assimp · FreeType · stb · glm（3rdparty/ 各自独立 target）</text>
+
+          <!-- 右侧三条规则 -->
+          <rect class="grp" x="1120" y="78" width="440" height="542" rx="12"/>
+          <text class="t" x="1144" y="112">四条边界</text>
+          <text class="num" x="1144" y="152">1</text>
+          <text class="t2" x="1170" y="152">依赖方向单向</text>
+          <text class="d" x="1170" y="176">app → engine → third-party；</text>
+          <text class="d" x="1170" y="196">禁止反向，禁止跳层。</text>
+
+          <text class="num" x="1144" y="252">2</text>
+          <text class="t2" x="1170" y="252">引擎层不含 UI</text>
+          <text class="d" x="1170" y="276">ImGui 只在 app 层；引擎经</text>
+          <text class="d" x="1170" y="296">setOverlayRenderer 回调合成 UI。</text>
+
+          <text class="num" x="1144" y="352">3</text>
+          <text class="t2" x="1170" y="352">RHI 只贴 API</text>
+          <text class="d" x="1170" y="376">认识 VkBuffer，不认识材质、灯光、</text>
+          <text class="d" x="1170" y="396">uniform 名字——语义便利层全在 L2。</text>
+
+          <text class="num" x="1144" y="452">4</text>
+          <text class="t2" x="1170" y="452">路径选择读能力，不读后端枚举</text>
+          <text class="d" x="1170" y="476">capabilities() 是唯一控制面；</text>
+          <text class="d" x="1170" y="496">backend() 只作日志/面板/句柄分发。</text>
+
+          <text class="d2" x="1144" y="560">GL = 翻译器（把显式调用翻回状态机）</text>
+          <text class="d2" x="1144" y="582">VK = 直译（薄封装）· 未来 Metal = 直译</text>
+
+          <text class="d2" x="40" y="664">路径约定 A4：引擎接口路径 = UTF-8 字符串；开文件走 core/fs/FilePathUtil，Assimp 用 Utf8IOSystem，禁止 path::string() 往返（Windows ACP 会坏中文路径）</text>
         </svg>
       </section>
 
-      <!-- ================= 02 列表 / 池 / 缓冲 ================= -->
+      <!-- ================= 02 一帧流程 ================= -->
       <section class="screen" id="s2">
         <svg viewBox="0 0 1600 820" preserveAspectRatio="xMidYMid meet">
-          <text class="h" x="40" y="40">一个线程拿到的是什么：列表里是池，池里是缓冲</text>
-          <text class="d" x="40" y="64">不是平级，是三层包含。外框持有内框，内框从外框分配。</text>
+          <text class="h" x="40" y="44">一帧流程：宿主调 renderFrame()，任务序即执行序</text>
 
-          <!-- 嵌套 -->
-          <rect class="nest" x="40" y="92" width="1000" height="680" rx="14" stroke="#a98bff"/>
-          <text class="t" x="66" y="124" fill="#e6ecf4">VulkanCommandList —— 我们引擎的类，不是 Vulkan 对象</text>
-          <text class="d" x="66" y="146">一条录制通道。一个线程一帧只录它。</text>
+          <!-- 顶部流程 -->
+          <rect class="bx solid" x="40" y="78" width="232" height="110" rx="9"/>
+          <text class="t2" x="156" y="110" text-anchor="middle">beginFrame</text>
+          <text class="d2" x="156" y="136" text-anchor="middle">VK：等本槽 fence + acquire</text>
+          <text class="d2" x="156" y="158" text-anchor="middle">false = 本帧全跳（重建中）</text>
+          <line class="ln" x1="274" y1="133" x2="294" y2="133" marker-end="url(#a)"/>
 
-          <rect class="nest vk" x="80" y="170" width="920" height="570" rx="12"/>
-          <text class="t2" x="104" y="200" fill="#c9b8ff">VkCommandPool —— Vulkan 对象，缓冲从它这里分配</text>
-          <text class="d" x="104" y="222">列表内部持有 1 个池；池不能同时被两个线程用。</text>
+          <rect class="bx solid" x="298" y="78" width="232" height="110" rx="9"/>
+          <text class="t2" x="414" y="110" text-anchor="middle">组装帧任务</text>
+          <text class="d2" x="414" y="136" text-anchor="middle">legacy 闭包表 / DrawList 步表</text>
+          <text class="d2" x="414" y="158" text-anchor="middle">二选一（--graph=0/1）</text>
+          <line class="ln" x1="532" y1="133" x2="552" y2="133" marker-end="url(#a)"/>
 
-          <rect class="bx buf" x="110" y="250" width="410" height="470" rx="10"/>
-          <text class="t2" x="132" y="280">VkCommandBuffer[0]</text>
-          <text class="d2" x="132" y="300">本帧录这一份</text>
-          <text class="mono" x="132" y="336">vkCmdBindPipeline</text>
-          <text class="mono" x="132" y="362">vkCmdPushConstants</text>
-          <text class="mono" x="132" y="388">vkCmdBindDescriptorSets</text>
-          <text class="mono" x="132" y="414">vkCmdBindVertexBuffers</text>
-          <text class="mono" x="132" y="440">vkCmdBindIndexBuffer</text>
-          <text class="mono" x="132" y="466">vkCmdDrawIndexed</text>
-          <text class="d2" x="132" y="498">↑ 这 6 条 = 画 1 个对象</text>
-          <text class="d2" x="132" y="522">这组 11 个对象 → 重复 11 次</text>
-          <text class="d2" x="132" y="556">缓冲里只有命令，没有资源；</text>
-          <text class="d2" x="132" y="578">管线 / 顶点缓冲 / 纹理由对象各自持有。</text>
+          <rect class="bx solid" x="556" y="78" width="232" height="110" rx="9"/>
+          <text class="t2" x="672" y="110" text-anchor="middle">分发</text>
+          <text class="d2" x="672" y="136" text-anchor="middle">dispatchFrameTasks / dispatchPlan</text>
+          <text class="d2" x="672" y="158" text-anchor="middle">串行内联 或 并行录制</text>
+          <line class="ln" x1="790" y1="133" x2="810" y2="133" marker-end="url(#a)"/>
 
-          <rect class="bx buf" x="540" y="250" width="430" height="470" rx="10"/>
-          <text class="t2" x="562" y="280">VkCommandBuffer[1]</text>
-          <text class="d2" x="562" y="300">下一帧录这一份</text>
-          <text class="d" x="562" y="336">两个缓冲轮换：</text>
-          <text class="d" x="562" y="362">这一帧写 0 号，下一帧写 1 号。</text>
-          <text class="d" x="562" y="388">CPU 录下一帧时，GPU 还在画这一帧。</text>
-          <text class="d" x="562" y="414">等 GPU 用完那份，才重置重录。</text>
-          <text class="d2" x="562" y="452">↑ 这就是一个池要两个缓冲的原因</text>
+          <rect class="bx solid" x="814" y="78" width="232" height="110" rx="9"/>
+          <text class="t2" x="930" y="110" text-anchor="middle">拾取回读</text>
+          <text class="d2" x="930" y="136" text-anchor="middle">主线程 · 隔帧节奏</text>
+          <text class="d2" x="930" y="158" text-anchor="middle">PickPass::collectResult</text>
+          <line class="ln" x1="1048" y1="133" x2="1068" y2="133" marker-end="url(#a)"/>
 
-          <!-- 右侧关系 -->
-          <rect x="1080" y="92" width="480" height="680" rx="12" fill="#0f141b" stroke="#202733" stroke-width="1.4"/>
-          <text class="t" x="1106" y="124">谁包含谁</text>
+          <rect class="bx solid" x="1072" y="78" width="232" height="110" rx="9"/>
+          <text class="t2" x="1188" y="110" text-anchor="middle">endFrame</text>
+          <text class="d2" x="1188" y="136" text-anchor="middle">VK：一次 submit</text>
+          <text class="d2" x="1188" y="158" text-anchor="middle">段序 = 提交序</text>
+          <line class="ln" x1="1306" y1="133" x2="1326" y2="133" marker-end="url(#a)"/>
 
-          <rect class="bx lst" x="1106" y="148" width="424" height="56" rx="9"/>
-          <text class="t2" x="1318" y="182" text-anchor="middle">VulkanCommandList（类）</text>
-          <line class="ln" x1="1318" y1="206" x2="1318" y2="240" marker-end="url(#a)"/>
-          <text class="rel" x="1332" y="228">持有 1 个 ↓</text>
+          <rect class="bx solid" x="1330" y="78" width="230" height="110" rx="9"/>
+          <text class="t2" x="1445" y="110" text-anchor="middle">present</text>
+          <text class="d2" x="1445" y="136" text-anchor="middle">GL：宿主 swapBuffers 回调</text>
+          <text class="d2" x="1445" y="158" text-anchor="middle">VK：vkQueuePresentKHR</text>
 
-          <rect class="bx vk" x="1106" y="244" width="424" height="56" rx="9"/>
-          <text class="t2" x="1318" y="278" text-anchor="middle" fill="#c9b8ff">VkCommandPool（VK 对象）</text>
-          <line class="ln" x1="1318" y1="302" x2="1318" y2="336" marker-end="url(#a)"/>
-          <text class="rel" x="1332" y="324">分配出 2 个 ↓</text>
+          <!-- 帧任务序 -->
+          <text class="t2" x="40" y="248">帧任务序（顺序 = 执行顺序，所有绘制同等对待，没有主列表特殊元素）</text>
+          <rect class="bx" x="40" y="264" width="168" height="104" rx="8"/>
+          <text class="t2" x="124" y="296" text-anchor="middle">拾取</text>
+          <text class="d2" x="124" y="322" text-anchor="middle">PickPass · ID 图</text>
+          <text class="d2" x="124" y="344" text-anchor="middle">CPU 回读在帧尾</text>
+          <line class="ln" x1="210" y1="316" x2="220" y2="316" marker-end="url(#a)"/>
+          <rect class="bx" x="222" y="264" width="168" height="104" rx="8"/>
+          <text class="t2" x="306" y="296" text-anchor="middle">阴影 RT</text>
+          <text class="d2" x="306" y="322" text-anchor="middle">ShadowPass · 纯深度</text>
+          <text class="d2" x="306" y="344" text-anchor="middle">离屏 RT 两端同一 RHI 路径</text>
+          <line class="ln" x1="392" y1="316" x2="402" y2="316" marker-end="url(#a)"/>
+          <rect class="bx" x="404" y="264" width="168" height="104" rx="8"/>
+          <text class="t2" x="488" y="296" text-anchor="middle">清屏 + 地面</text>
+          <text class="d2" x="488" y="322" text-anchor="middle">ScenePass</text>
+          <text class="d2" x="488" y="344" text-anchor="middle">load 保留 → 清屏</text>
+          <line class="ln" x1="574" y1="316" x2="584" y2="316" marker-end="url(#a)"/>
+          <rect class="bx" x="586" y="264" width="168" height="104" rx="8"/>
+          <text class="t2" x="670" y="296" text-anchor="middle">不透明块 ×k</text>
+          <text class="d2" x="670" y="322" text-anchor="middle">ScenePass</text>
+          <text class="d2" x="670" y="344" text-anchor="middle">按加入顺序先画</text>
+          <line class="ln" x1="756" y1="316" x2="766" y2="316" marker-end="url(#a)"/>
+          <rect class="bx" x="768" y="264" width="168" height="104" rx="8"/>
+          <text class="t2" x="852" y="296" text-anchor="middle">天空</text>
+          <text class="d2" x="852" y="322" text-anchor="middle">ScenePass</text>
+          <text class="d2" x="852" y="344" text-anchor="middle">深度 LEQUAL 远景</text>
+          <line class="ln" x1="938" y1="316" x2="948" y2="316" marker-end="url(#a)"/>
+          <rect class="bx" x="950" y="264" width="168" height="104" rx="8"/>
+          <text class="t2" x="1034" y="296" text-anchor="middle">透明块 ×m</text>
+          <text class="d2" x="1034" y="322" text-anchor="middle">ScenePass</text>
+          <text class="d2" x="1034" y="344" text-anchor="middle">深度排序（blend 敏感）</text>
+          <line class="ln" x1="1120" y1="316" x2="1130" y2="316" marker-end="url(#a)"/>
+          <rect class="bx" x="1132" y="264" width="168" height="104" rx="8"/>
+          <text class="t2" x="1216" y="296" text-anchor="middle">选中</text>
+          <text class="d2" x="1216" y="322" text-anchor="middle">ScenePass</text>
+          <text class="d2" x="1216" y="344" text-anchor="middle">描边叠加</text>
+          <line class="ln" x1="1302" y1="316" x2="1312" y2="316" marker-end="url(#a)"/>
+          <rect class="bx" x="1314" y="264" width="246" height="104" rx="8"/>
+          <text class="t2" x="1437" y="296" text-anchor="middle">UI overlay</text>
+          <text class="d2" x="1437" y="322" text-anchor="middle">ImGui · 回调步（恒主线程）</text>
+          <text class="d2" x="1437" y="344" text-anchor="middle">GL 在此前关 sRGB 写编码</text>
 
-          <rect class="bx buf" x="1106" y="340" width="200" height="56" rx="9"/>
-          <text class="t2" x="1206" y="374" text-anchor="middle">Buffer[0]</text>
-          <rect class="bx buf" x="1330" y="340" width="200" height="56" rx="9"/>
-          <text class="t2" x="1430" y="374" text-anchor="middle">Buffer[1]</text>
+          <!-- 两条组装路径 -->
+          <text class="t2" x="40" y="428">组装二选一：同一份任务序</text>
+          <rect class="bx solid" x="40" y="446" width="740" height="150" rx="10"/>
+          <text class="t2" x="64" y="478">legacy · 闭包任务表（v4，默认路径）</text>
+          <text class="d" x="64" y="506">Pass::appendTasks 把工作追加为 FrameTask 闭包（顺序 = 执行顺序）</text>
+          <text class="d" x="64" y="530">分发 dispatchFrameTasks：并行 = 每段一条 deferred 上下文；串行 = 整帧内联</text>
+          <text class="d2" x="64" y="560">GL / 多视口 / 拾取请求 / 选中 / 非 Model 物件 → 走这条（资格门禁不过即回退）</text>
 
-          <line x1="1106" y1="424" x2="1530" y2="424" stroke="#202733"/>
-          <text class="t2" x="1106" y="456">三句话</text>
-          <text class="d" x="1106" y="484">· 列表是我们自己的类；池和缓冲是真 VK 对象</text>
-          <text class="d" x="1106" y="512">· 列表 → 池：持有（1 : 1）</text>
-          <text class="d" x="1106" y="540">· 池 → 缓冲：分配（1 : 2，按帧槽位）</text>
-          <text class="d" x="1106" y="576">· 两个缓冲之间是平级（同一池的兄弟）</text>
-          <text class="d" x="1106" y="604">· 不同列表的池之间是平级，互不相干</text>
+          <rect class="bx solid" x="820" y="446" width="740" height="150" rx="10"/>
+          <text class="t2" x="844" y="478">DrawList · 数据驱动（v5，--graph=1 且资格通过）</text>
+          <text class="d" x="844" y="506">emitSteps 产 RenderStep + DrawPacket（72B 纯数据）；Build 做决定，Record 只发射</text>
+          <text class="d" x="844" y="530">分发 dispatchPlan：一步一个 render pass 实例；大步 secondary 并行翻译</text>
+          <text class="d2" x="844" y="560">验收命题：两条路径同帧同景逐字节一致 · 0 validation error</text>
 
-          <text class="d2" x="1106" y="650">所以「一条列表 = 一个池」，池里的两个缓冲</text>
-          <text class="d2" x="1106" y="672">都属于同一条列表；不同列表之间才能并发录。</text>
-
-          <text class="d2" x="1106" y="716">Vulkan 硬规则：同一个池不能跨线程并发录制，</text>
-          <text class="d2" x="1106" y="738">所以池必须是线程私有的 → 一列表一池。</text>
+          <!-- Pass 产出 -->
+          <text class="t2" x="40" y="646">三条 Pass 产出任务（appendTasks 与 emitSteps 同源同序）</text>
+          <rect class="grp" x="40" y="664" width="1520" height="104" rx="10"/>
+          <text class="ct" x="64" y="696">PickPass → 拾取 GPU 段（点击 requestPick：&lt;300ms 且位移 &lt;20px；悬停 setHover ≥3px 节流）</text>
+          <text class="ct" x="64" y="722">ShadowPass → 阴影深度图（离屏 RT）；光空间矩阵 shadowLightVP() 供主场景采样</text>
+          <text class="ct" x="64" y="748">ScenePass → 清屏+地面 / 不透明 / 天空 / 透明 / 选中；finishStats() 消费分发墙钟</text>
         </svg>
       </section>
 
-      <!-- ================= 03 帧槽位 ================= -->
+      <!-- ================= 03 RHI 契约 ================= -->
       <section class="screen" id="s3">
         <svg viewBox="0 0 1600 820" preserveAspectRatio="xMidYMid meet">
-          <text class="h" x="40" y="40">为什么一个池要两个缓冲：帧槽位轮换</text>
-          <text class="d" x="40" y="64">同一帧只用 8~10 个缓冲，另一半属于上一帧/下一帧。16/20 是「双缓冲」的总量，不是一帧的量。</text>
+          <text class="h" x="40" y="44">RHI 契约：句柄+代际 · 能力驱动 · 双上下文（v4 对齐 Diligent）</text>
 
-          <!-- 时间轴 -->
-          <line class="ln" x1="180" y1="120" x2="1520" y2="120" marker-end="url(#a)"/>
-          <text class="l" x="180" y="110">时间</text>
-          <line class="life" x1="620" y1="130" x2="620" y2="560" style="stroke:#3b4655;stroke-dasharray:6 6;fill:none;stroke-width:1.2"/>
-          <line class="life" x1="1060" y1="130" x2="1060" y2="560" style="stroke:#3b4655;stroke-dasharray:6 6;fill:none;stroke-width:1.2"/>
-          <text class="ct2" x="620" y="150" text-anchor="middle">帧 N+1 开始</text>
-          <text class="ct2" x="1060" y="150" text-anchor="middle">帧 N+2 开始</text>
+          <!-- 左：句柄 -->
+          <rect class="bx solid" x="40" y="78" width="490" height="520" rx="10"/>
+          <text class="t" x="64" y="112">句柄 + 代际</text>
+          <text class="mono" x="64" y="142">RhiHandle { uint32 id; uint32 gen; }</text>
+          <text class="d" x="64" y="176">七种强类型句柄（防止互相误用）：</text>
+          <text class="d" x="84" y="202">Buffer · Texture · UniformBlock · PipelineState</text>
+          <text class="d" x="84" y="224">ShaderBinding(SRB) · Sampler · RenderTarget</text>
+          <text class="d" x="64" y="258">alive()：id 范围 + gen 代际校验——</text>
+          <text class="d" x="64" y="280">访问已销毁句柄返回 false，不静默误用。</text>
+          <text class="d" x="64" y="314">id 不复用：销毁后槽位保留为失效。</text>
 
-          <!-- CPU 槽 0 -->
-          <text class="l" x="40" y="212">CPU · 槽 0</text>
-          <rect x="180" y="186" width="420" height="52" rx="8" fill="#171327" stroke="#a98bff"/>
-          <text class="ct" x="390" y="218" text-anchor="middle">录帧 N（十几条列表，一任务一条）</text>
-          <rect x="1060" y="186" width="460" height="52" rx="8" fill="#171327" stroke="#a98bff"/>
-          <text class="ct" x="1290" y="218" text-anchor="middle">录帧 N+2（等 fence(N) 后重录）</text>
+          <rect class="grp" x="64" y="348" width="442" height="228" rx="9"/>
+          <text class="t2" x="88" y="380">销毁不立即执行</text>
+          <text class="d" x="88" y="410">destroy* 摘句柄 → DeletionQueue 登记</text>
+          <text class="mono" x="88" y="436">dueFrame = 当前帧 + kLagFrames(2)</text>
+          <text class="d" x="88" y="466">每帧 beginFrame（GPU 同步点之后）</text>
+          <text class="d" x="88" y="490">批量执行到期回调；析构前 flushAll() 兜底</text>
+          <text class="d2" x="88" y="522">硬规则：kLagFrames ≥ 帧在飞数</text>
+          <text class="d2" x="88" y="548">（槽数 2 ⇒ lag 2 刚好保证 GPU 用完）</text>
 
-          <!-- CPU 槽 1 -->
-          <text class="l" x="40" y="312">CPU · 槽 1</text>
-          <rect x="620" y="286" width="420" height="52" rx="8" fill="#171327" stroke="#a98bff"/>
-          <text class="ct" x="830" y="318" text-anchor="middle">录帧 N+1（与 GPU 的 N 重叠）</text>
+          <!-- 中：能力 -->
+          <rect class="bx solid" x="560" y="78" width="490" height="520" rx="10"/>
+          <text class="t" x="584" y="112">能力驱动：上层不读 backend()</text>
+          <text class="d" x="584" y="146">DeviceCapabilities 是唯一控制面；</text>
+          <text class="d" x="584" y="168">backend() 只作日志 / 面板 / 原生句柄分发。</text>
 
-          <!-- GPU -->
-          <text class="l" x="40" y="412">GPU</text>
-          <rect x="620" y="386" width="440" height="52" rx="8" fill="#141a22" stroke="#2a3340"/>
-          <text class="ct" x="840" y="418" text-anchor="middle">执行帧 N</text>
-          <rect x="1060" y="386" width="460" height="52" rx="8" fill="#141a22" stroke="#2a3340"/>
-          <text class="ct" x="1290" y="418" text-anchor="middle">执行帧 N+1</text>
+          <text class="t2" x="584" y="216">录制模型三项</text>
+          <rect class="grp" x="584" y="232" width="442" height="46" rx="7"/>
+          <text class="mono" x="604" y="260">maxParallelRecordings</text>
+          <text class="ct2" x="1006" y="260" text-anchor="end">GL 1 · VK hw−1 封顶 8</text>
+          <rect class="grp" x="584" y="286" width="442" height="46" rx="7"/>
+          <text class="mono" x="604" y="314">framesInFlight</text>
+          <text class="ct2" x="1006" y="314" text-anchor="end">GL 1 · VK 2</text>
+          <rect class="grp" x="584" y="340" width="442" height="46" rx="7"/>
+          <text class="mono" x="604" y="368">deferredSubmit</text>
+          <text class="ct2" x="1006" y="368" text-anchor="end">GL false · VK true</text>
 
-          <!-- fence 标记 -->
-          <line x1="1044" y1="130" x2="1044" y2="560" stroke="#5f6a78" stroke-width="1.6" stroke-dasharray="6 6"/>
-          <text class="l" x="1052" y="170">fence(N) 信号 → 槽 0 可安全 reset</text>
+          <text class="d" x="584" y="426">GL：调用即执行——不得假设「录了还能改」。</text>
+          <text class="d" x="584" y="450">VK：录制只写缓冲，endFrame 才真正执行。</text>
+          <text class="d2" x="584" y="486">其余按扩展查询：dynamicRendering · synchronization2 ·</text>
+          <text class="d2" x="584" y="508">timelineSemaphore · descriptorIndexing · wideLines ·</text>
+          <text class="d2" x="584" y="530">geometryShader（MoltenVK 为 false）· maxColorSamples</text>
+          <text class="d2" x="584" y="566">新后端接入 = 填这张表，不写 if(vulkan)。</text>
 
-          <!-- 说明卡 -->
-          <rect class="bx" x="40" y="600" width="740" height="180" rx="10"/>
-          <text class="t2" x="64" y="632">为什么不能只用 1 个缓冲</text>
-          <text class="d" x="64" y="660">命令缓冲正在被 GPU 执行时，不能 reset。</text>
-          <text class="d" x="64" y="684">只有 1 个的话，录下一帧前必须等 GPU 画完 → CPU 和 GPU 完全串行。</text>
-          <text class="d" x="64" y="708">两个槽位：CPU 录 N+1 时 GPU 在画 N，互不打扰。</text>
-          <text class="d2" x="64" y="740">数量 = 帧在飞数（VulkanFrames::kDefaultSlots = 2），初始化时固定，不动态增长。</text>
+          <!-- 右：双上下文 -->
+          <rect class="bx solid" x="1080" y="78" width="480" height="520" rx="10"/>
+          <text class="t" x="1104" y="112">immediate + deferred 上下文</text>
+          <text class="d" x="1104" y="146">一条上下文同一时刻只允许一个线程录制</text>
+          <text class="d" x="1104" y="168">（契约级纪律，不是注释）。</text>
 
-          <rect class="bx" x="820" y="600" width="740" height="180" rx="10"/>
-          <text class="t2" x="844" y="632">和「交换链图数」不是一回事</text>
-          <text class="d" x="844" y="660">命令缓冲按「帧在飞」分：每条列表 2 个。</text>
-          <text class="d" x="844" y="684">render-done 信号量按「交换链图数」分：通常 3 个。</text>
-          <text class="d" x="844" y="708">两个数字不同来源，不要混。</text>
-          <text class="d2" x="844" y="740">提交时只交本帧槽位的那一批缓冲（每条列表一个），一次 vkQueueSubmit。</text>
+          <rect class="grp" x="1104" y="192" width="432" height="104" rx="9"/>
+          <text class="t2" x="1126" y="222">immediateContext() — 恒 1 条</text>
+          <text class="d" x="1126" y="248">主线程：串行内联 + executeCommandLists</text>
+          <text class="d" x="1126" y="272">+ 帧收尾；跨帧复用，上层不得每帧新建</text>
+
+          <rect class="grp" x="1104" y="312" width="432" height="150" rx="9"/>
+          <text class="t2" x="1126" y="342">createContext(true) — deferred，每段一条常驻</text>
+          <text class="d" x="1126" y="370">worker 录制 → finishCommandList() 封包</text>
+          <text class="d" x="1126" y="394">（当帧必须——资源生命周期挂帧 fence）</text>
+          <text class="d" x="1126" y="418">→ immediate 的 executeCommandLists(数组)</text>
+          <text class="d" x="1126" y="442">按数组序执行 = 恢复任务全序</text>
+
+          <rect class="bx" x="1104" y="478" width="432" height="60" rx="9"/>
+          <text class="d" x="1126" y="504">GL：deferred 即 immediate（立即执行、</text>
+          <text class="d" x="1126" y="526">串行语义不变）；secondary 三件套 no-op</text>
+
+          <!-- 底部使用序 -->
+          <text class="t2" x="40" y="646">每帧使用序</text>
+          <rect class="grp" x="40" y="664" width="1520" height="104" rx="10"/>
+          <text class="mono" x="64" y="700">beginFrame → beginRenderPass → bindPipeline → setUniform → bindVertexBuffer / bindIndexBuffer → drawIndexed → endRenderPass → endFrame → present</text>
+          <text class="d2" x="64" y="732">setUniform 按名是过渡态：Build 期 packStepUniform / packDrawUniform 已把名字反射成偏移，录制期零字符串（阶段 3 目标 = 删按名路径）</text>
+          <text class="d2" x="64" y="756">GL 在 beginRenderPass/endRenderPass 保存恢复状态（含 sRGB / 视口）；VK 直译 dynamic rendering，天然隔离</text>
         </svg>
       </section>
 
-      <!-- ================= 04 分线程 ================= -->
+      <!-- ================= 04 多线程录制 ================= -->
       <section class="screen" id="s4">
         <svg viewBox="0 0 1600 820" preserveAspectRatio="xMidYMid meet">
-          <text class="h" x="40" y="40">100 个对象，怎么分到 N 个线程</text>
-          <text class="d" x="40" y="64">一帧 = 一份任务列表，顺序即执行顺序；串行逐个内联，并行每个任务一条工作列表交池子。</text>
+          <text class="h" x="40" y="44">多线程录制：一个门禁，两条机制（并行只在翻译层）</text>
 
-          <!-- 顶部：切 -->
-          <rect class="bx cpu" x="40" y="90" width="260" height="96" rx="10"/>
-          <text class="t2" x="170" y="120" text-anchor="middle">100 个对象</text>
-          <text class="d2" x="170" y="142" text-anchor="middle">每个画一次</text>
-          <line class="ln" x1="304" y1="138" x2="336" y2="138" marker-end="url(#a)"/>
-          <rect class="bx cpu" x="340" y="90" width="240" height="96" rx="10"/>
-          <text class="t2" x="460" y="120" text-anchor="middle">剔除后 88</text>
-          <text class="d2" x="460" y="142" text-anchor="middle">透明排序也在这一步</text>
-          <line class="ln" x1="584" y1="138" x2="616" y2="138" marker-end="url(#a)"/>
-          <rect class="bx grp" x="620" y="90" width="300" height="96" rx="10"/>
-          <text class="t2" x="770" y="120" text-anchor="middle">不透明分 8 块（2×线程数）</text>
-          <text class="d2" x="770" y="142" text-anchor="middle">块 = 纯区间，不是 VK 对象</text>
+          <!-- 门禁 -->
+          <rect class="bx solid" x="40" y="72" width="1520" height="92" rx="10"/>
+          <text class="t2" x="64" y="102">并行门禁（三者同时成立才并行；任一不成立 → 整帧串行内联）</text>
+          <text class="d" x="64" y="132">① capabilities().maxParallelRecordings &gt; 1（GL = 1 恒串行：GL 上下文只在主线程 current，worker 上的 GL 调用静默丢失）</text>
+          <text class="d" x="64" y="154">② parallelSafe（多视口 tile 状态任务 = false，强制串行）　③ 池非空：线程池 RenderSystem 唯一持有 · 数量跟随 mtThreads · 按能力封顶 · GL 恒不建池</text>
 
-          <!-- 一帧的任务列表 -->
-          <text class="t2" x="40" y="226">一帧的任务列表（顺序 = 执行顺序）</text>
-          <g>
-            <rect class="bx grp" x="40" y="240" width="130" height="70" rx="9"/>
-            <text class="t2" x="105" y="270" text-anchor="middle">阴影</text>
-            <text class="d2" x="105" y="292" text-anchor="middle">独立深度 Pass</text>
-            <rect class="bx grp" x="180" y="240" width="160" height="70" rx="9"/>
-            <text class="t2" x="260" y="270" text-anchor="middle">清屏+地面</text>
-            <text class="d2" x="260" y="292" text-anchor="middle">帧内唯一 clear</text>
-            <rect class="bx lst" x="350" y="240" width="96" height="70" rx="9"/>
-            <text class="t2" x="398" y="270" text-anchor="middle">块 0</text>
-            <text class="d2" x="398" y="292" text-anchor="middle">≈11 个</text>
-            <rect class="bx lst" x="456" y="240" width="96" height="70" rx="9"/>
-            <text class="t2" x="504" y="270" text-anchor="middle">块 1</text>
-            <text class="d2" x="504" y="292" text-anchor="middle">≈11 个</text>
-            <rect class="bx lst" x="562" y="240" width="96" height="70" rx="9"/>
-            <text class="t2" x="610" y="270" text-anchor="middle">块 2</text>
-            <text class="d2" x="610" y="292" text-anchor="middle">≈11 个</text>
-            <rect class="bx lst" x="668" y="240" width="96" height="70" rx="9"/>
-            <text class="t2" x="716" y="270" text-anchor="middle">块 3</text>
-            <text class="d2" x="716" y="292" text-anchor="middle">≈11 个</text>
-            <rect class="bx lst" x="774" y="240" width="96" height="70" rx="9"/>
-            <text class="t2" x="822" y="270" text-anchor="middle">块 4</text>
-            <text class="d2" x="822" y="292" text-anchor="middle">≈11 个</text>
-            <rect class="bx lst" x="880" y="240" width="96" height="70" rx="9"/>
-            <text class="t2" x="928" y="270" text-anchor="middle">块 5</text>
-            <text class="d2" x="928" y="292" text-anchor="middle">≈11 个</text>
-            <rect class="bx lst" x="986" y="240" width="96" height="70" rx="9"/>
-            <text class="t2" x="1034" y="270" text-anchor="middle">块 6</text>
-            <text class="d2" x="1034" y="292" text-anchor="middle">≈11 个</text>
-            <rect class="bx lst" x="1092" y="240" width="96" height="70" rx="9"/>
-            <text class="t2" x="1140" y="270" text-anchor="middle">块 7</text>
-            <text class="d2" x="1140" y="292" text-anchor="middle">≈11 个</text>
-            <rect class="bx grp" x="1198" y="240" width="130" height="70" rx="9"/>
-            <text class="t2" x="1263" y="270" text-anchor="middle">天空</text>
-            <text class="d2" x="1263" y="292" text-anchor="middle">普通任务</text>
-            <rect class="bx grp" x="1338" y="240" width="170" height="70" rx="9"/>
-            <text class="t2" x="1423" y="270" text-anchor="middle">选中叠加</text>
-            <text class="d2" x="1423" y="292" text-anchor="middle">最后 = 全局最后</text>
-          </g>
+          <!-- 机制 A -->
+          <rect class="bx solid" x="40" y="190" width="740" height="360" rx="10"/>
+          <text class="t" x="64" y="224">机制 A · legacy 闭包任务分段（v4）</text>
+          <text class="num" x="64" y="262">1</text><text class="d" x="88" y="262">appendTasks：各 Pass 产 FrameTask 闭包表（顺序 = 执行顺序）</text>
+          <text class="num" x="64" y="318">2</text><text class="d" x="88" y="318">连续分段：段数 = 池线程数，分段不跨任务边界</text>
+          <text class="num" x="64" y="374">3</text><text class="d" x="88" y="374">每段一条常驻 deferred 上下文（ensureWorkerContexts）</text>
+          <text class="num" x="64" y="430">4</text><text class="d" x="88" y="430">worker：录段 → 段末 finishCommandList() 封包（当帧必须）</text>
+          <text class="num" x="64" y="486">5</text><text class="d" x="88" y="486">主线程 executeCommandLists(段序)：数组序 = 任务序 = 执行序</text>
+          <text class="d2" x="88" y="522">GL 走不到这里——deferred 即 immediate，整帧内联主列表</text>
 
-          <!-- 分给录制者 -->
-          <line class="ln" x1="800" y1="316" x2="800" y2="346" marker-end="url(#a)"/>
-          <text class="l" x="812" y="336">12 个任务一次性提交进队列，谁空谁领</text>
+          <!-- 机制 B -->
+          <rect class="bx solid" x="820" y="190" width="740" height="360" rx="10"/>
+          <text class="t" x="844" y="224">机制 B · DrawList secondary 并行翻译（v5 阶段 1b）</text>
+          <text class="num" x="844" y="262">1</text><text class="d" x="868" y="262">dispatchPlan 逐步分发；小步（≤64 包）primary 直接 executePackets</text>
+          <text class="num" x="844" y="318">2</text><text class="d" x="868" y="318">大步（&gt;64 包 且 allowParallel）：切成 W 段（静态连续分段）</text>
+          <text class="num" x="844" y="374">3</text><text class="d" x="868" y="374">worker：beginSecondary → executePackets → endSecondary</text>
+          <text class="d2" x="868" y="396">　 （secondary 继承步的附件格式，录进自己的命令缓冲）</text>
+          <text class="num" x="844" y="452">4</text><text class="d" x="868" y="452">主线程 executeSecondary 按段序拼进当前 render pass 实例</text>
+          <text class="num" x="844" y="508">5</text><text class="d" x="868" y="508">执行仍是同一次 submit 内按段序——与机制 A 同语义</text>
 
-          <rect class="bx sys" x="40" y="350" width="420" height="110" rx="10"/>
-          <text class="t2" x="250" y="380" text-anchor="middle">主线程：只当提交者</text>
-          <text class="d2" x="250" y="404" text-anchor="middle">12 个任务全部交池子，然后 waitAll 一次</text>
-          <text class="d2" x="250" y="426" text-anchor="middle">不再亲录某一块；拾取 / UI 录主列表（最后提交）</text>
-          <text class="d2" x="250" y="448" text-anchor="middle">池内 N 个线程就是 N 路并行录制</text>
+          <!-- 线程安全要点 -->
+          <rect class="grp" x="40" y="576" width="1080" height="192" rx="10"/>
+          <text class="t2" x="64" y="608">线程安全要点</text>
+          <text class="d" x="64" y="638">· 一条上下文同一时刻只允许一个线程（契约级）</text>
+          <text class="d" x="64" y="664">· 上下文跟段走，不跟线程走——池是共享队列，线程与段不保证一一对应</text>
+          <text class="d" x="64" y="690">· DrawList 录制线程只读图、只写自己的命令缓冲——并发安全靠构造排除，不靠锁</text>
+          <text class="d" x="64" y="716">· 各 pass 经参数借用线程池，不存储、不归属单个 pass；重建只在帧首（无任务在飞，join 安全）</text>
 
-          <rect class="bx" x="480" y="350" width="1080" height="110" rx="10"/>
-          <text class="t2" x="1020" y="380" text-anchor="middle">线程池：4 个 worker（mtThreads）</text>
-          <text class="d2" x="1020" y="404" text-anchor="middle">先做完的 worker 领下一个任务 → 负载自动均衡</text>
-          <text class="d2" x="1020" y="426" text-anchor="middle">每个任务独占一条工作列表；池、缓冲、uniform 环都是私有 → 并发零锁</text>
-          <text class="d2" x="1020" y="448" text-anchor="middle">线程池归 RenderSystem，是所有 pass 公用的帧级服务，经 record() 参数借用</text>
-
-          <!-- 提交条 -->
-          <line class="ln" x1="800" y1="466" x2="800" y2="496" marker-end="url(#a)"/>
-          <text class="l" x="812" y="486">一帧结束：各列表取本帧槽位的缓冲，按任务顺序排好</text>
-
-          <rect class="bx grp" x="40" y="502" width="420" height="56" rx="8"/>
-          <text class="ct" x="250" y="536" text-anchor="middle">12 条工作列表（任务 0 … 11，一任务一条）</text>
-          <line class="ln" x1="464" y1="530" x2="492" y2="530" marker-end="url(#a)"/>
-          <rect class="bx gpu" x="496" y="502" width="300" height="56" rx="8"/>
-          <text class="ct" x="646" y="536" text-anchor="middle">一次 vkQueueSubmit</text>
-          <line class="ln" x1="800" y1="530" x2="828" y2="530" marker-end="url(#a)"/>
-          <rect class="bx" x="832" y="502" width="720" height="56" rx="8"/>
-          <text class="ct" x="1192" y="536" text-anchor="middle">GPU 按提交顺序执行 → 与串行逐个录完全一致</text>
-
-          <!-- 底部说明 -->
-          <rect class="bx" x="40" y="648" width="760" height="132" rx="10"/>
-          <text class="t2" x="64" y="678">数量关系</text>
-          <text class="d" x="64" y="704">12 任务 → 12 条工作列表 → 12 个池 → 24 个缓冲</text>
-          <text class="d" x="64" y="728">每帧只提交本帧槽位的 12 个；另外 12 个属于上一帧/下一帧。</text>
-          <text class="d2" x="64" y="756">串行走同一份任务列表，逐个内联录主命令列表（GL、关 MT、多视口 tile）。</text>
-
-          <rect class="bx" x="840" y="648" width="720" height="132" rx="10"/>
-          <text class="t2" x="864" y="678">为什么全是任务</text>
-          <text class="d" x="864" y="704">阴影 / 清屏地面 / 天空 / 叠加不再搭在块上；块是纯区间，无特殊标志。</text>
-          <text class="d" x="864" y="728">透明排序在剔除阶段已算好：列表顺序即绘制顺序，一次 waitAll 够。</text>
-          <text class="d2" x="864" y="756">块数 = 线程数×2：任务多一点，快的线程能多领，负载更均衡。</text>
+          <!-- 红线 -->
+          <rect class="bx solid" x="1160" y="576" width="400" height="192" rx="10"/>
+          <text class="red" x="1184" y="608">红线 · secondary 灰度差异</text>
+          <text class="d" x="1184" y="638">透明步 / 纯深度步在 secondary 下</text>
+          <text class="d" x="1184" y="662">存在 ~5% 灰度差、0 validation error</text>
+          <text class="d" x="1184" y="686">（疑似深度浮点精度）</text>
+          <text class="d" x="1184" y="716">→ allowParallel=false 暂串行；</text>
+          <text class="d" x="1184" y="740">根因待查（阶段 2 专项目）</text>
         </svg>
       </section>
 
-
-      <!-- ================= 05 GL 与 VK ================= -->
+      <!-- ================= 05 帧在飞与生命周期 ================= -->
       <section class="screen" id="s5">
         <svg viewBox="0 0 1600 820" preserveAspectRatio="xMidYMid meet">
-          <text class="h" x="40" y="40">GL 与 VK 怎么共用一套架构</text>
-          <text class="d" x="40" y="64">业务只调 IRHI 接口；后端决定「立即执行」还是「先录后交」。</text>
+          <text class="h" x="40" y="44">帧在飞与生命周期：2 个槽位 · 滞后销毁 · 销毁顺序</text>
 
-          <!-- 业务代码（一份） -->
-          <rect class="bx" x="520" y="96" width="560" height="108" rx="10"/>
-          <text class="t2" x="800" y="126" text-anchor="middle">业务代码：只有一份</text>
-          <text class="d2" x="800" y="150" text-anchor="middle">ScenePass / MeshPass / Model::draw</text>
-          <text class="mono" x="800" y="178" text-anchor="middle">bindPipeline → setUniform → bindTexture → drawIndexed</text>
+          <!-- 左：帧在飞 -->
+          <rect class="bx solid" x="40" y="78" width="720" height="430" rx="10"/>
+          <text class="t" x="64" y="112">帧在飞 = 槽数 = 2（VulkanFrames）</text>
 
-          <!-- 分叉 -->
-          <line class="ln" x1="800" y1="204" x2="800" y2="236"/>
-          <line class="ln" x1="400" y1="236" x2="1200" y2="236"/>
-          <line class="ln" x1="400" y1="236" x2="400" y2="268" marker-end="url(#a)"/>
-          <line class="ln" x1="1200" y1="236" x2="1200" y2="268" marker-end="url(#a)"/>
-          <text class="l" x="800" y="226" text-anchor="middle">同一个 IRHICommandList 接口，两种实现</text>
+          <text class="lbl" x="88" y="150">CPU</text>
+          <rect class="grp" x="140" y="132" width="270" height="40" rx="7"/>
+          <text class="ct" x="275" y="158" text-anchor="middle">录帧 N+1（slot 1）</text>
+          <rect class="grp" x="424" y="132" width="270" height="40" rx="7"/>
+          <text class="ct" x="559" y="158" text-anchor="middle">录帧 N+2（slot 0）</text>
 
-          <!-- GL -->
-          <rect class="bx" x="40" y="272" width="720" height="352" rx="12"/>
-          <text class="t2" x="64" y="304">OpenGL：翻译器（立即执行）</text>
-          <text class="d" x="64" y="332">IRHICommandList → GLCommandList</text>
-          <text class="d" x="64" y="358">每条命令当场调用 glUseProgram / glUniform* / glDrawElements</text>
-          <text class="d" x="64" y="384">没有命令列表、没有池、没有命令缓冲</text>
+          <text class="lbl" x="88" y="204">GPU</text>
+          <rect class="vk" x="140" y="186" width="270" height="40" rx="7"/>
+          <text class="ct" x="275" y="212" text-anchor="middle" fill="#c9b8ff">画帧 N（slot 0 的命令缓冲）</text>
+          <rect class="vk" x="424" y="186" width="270" height="40" rx="7"/>
+          <text class="ct" x="559" y="212" text-anchor="middle" fill="#c9b8ff">画帧 N+1（slot 1）</text>
 
-          <line x1="64" y1="404" x2="736" y2="404" stroke="#202733"/>
-          <text class="t2" x="64" y="432">线程：只能串行</text>
-          <text class="d" x="64" y="458">一个 GL 上下文同一时刻只能被一个线程持有。</text>
-          <text class="d" x="64" y="482">可以把它搬到别的线程，但仍然是「一次一个」。</text>
-          <text class="d" x="64" y="508">所以 GL 路径没有 worker，全部在主线程执行。</text>
-          <text class="d2" x="64" y="540">MT 门禁：maxParallelRecordings &gt; 1 才放行（能力查询）→ GL 自报 1，恒串行</text>
-          <text class="d2" x="64" y="566">同一份代码，GL 只是不拆，画面结果一致</text>
-          <text class="d2" x="64" y="592">sRGB 编码 / 视口翻转 / 深度语义 都在 GLCommandList 内处理</text>
+          <text class="d" x="88" y="264">第 N 帧的 beginFrame 等第 N−2 帧的 fence：</text>
+          <text class="d" x="88" y="288">GPU 干活时 CPU 已在录下一帧，不必互等。</text>
+          <text class="d" x="88" y="318">每槽一对：in-flight fence + image-available 信号量。</text>
 
-          <!-- VK -->
-          <rect class="bx" x="840" y="272" width="720" height="352" rx="12"/>
-          <text class="t2" x="864" y="304">Vulkan：录制器（先记后交）</text>
-          <text class="d" x="864" y="332">IRHICommandList → VulkanCommandList</text>
-          <text class="d" x="864" y="358">每条命令记进 VkCommandBuffer，不立刻执行</text>
-          <text class="d" x="864" y="384">线程私有：一条工作列表 + 一个池 + 两个缓冲</text>
+          <rect class="grp" x="64" y="344" width="672" height="140" rx="9"/>
+          <text class="t2" x="88" y="376">FrameAllocator backing 按槽轮转</text>
+          <text class="d" x="88" y="406">VK = 持久映射显存；GL = CPU vector + 立即上传。</text>
+          <text class="d" x="88" y="432">reset() 在等完本槽 fence 之后调用——上一帧 GPU</text>
+          <text class="d" x="88" y="456">已读完本槽 backing，帧 N+1 的 Build 脏写不可能。</text>
 
-          <line x1="864" y1="404" x2="1536" y2="404" stroke="#202733"/>
-          <text class="t2" x="864" y="432">线程：可以并行录制</text>
-          <text class="d" x="864" y="458">每块一条列表，worker 各录各的（私有池 + 私有环）。</text>
-          <text class="d" x="864" y="482">录完一次 vkQueueSubmit，GPU 按列表顺序执行。</text>
-          <text class="d" x="864" y="508">所以「录制并行、提交串行」。</text>
-          <text class="d2" x="864" y="540">MT 门禁：backend == Vulkan 且对象 &gt; 64 才拆批</text>
-          <text class="d2" x="864" y="566">拆批结果与串行逐像素一致（顺序由列表创建序保证）</text>
-          <text class="d2" x="864" y="592">sRGB / 视口 / Reversed-Z 由交换链格式与管线状态决定</text>
+          <text class="d2" x="88" y="514">beginFrame 返回 false（swapchain 过期重建 / 最小化）→ 本帧跳过全部录制</text>
 
-          <!-- 共同点 / 差异 -->
-          <rect class="bx" x="40" y="650" width="760" height="140" rx="10"/>
-          <text class="t2" x="64" y="680">三处不变</text>
-          <text class="d" x="64" y="706">· 同一份 Pass 顺序：阴影 → 不透明 → 天空 → 透明 → UI</text>
-          <text class="d" x="64" y="730">· 同一份资源描述（句柄）：业务不认识 VkXxx / glXxx</text>
-          <text class="d" x="64" y="754">· 同一个语义：提交顺序 = 录制顺序</text>
+          <!-- 右：生命周期 -->
+          <rect class="bx solid" x="800" y="78" width="760" height="430" rx="10"/>
+          <text class="t" x="824" y="112">GPU 资源生命周期（GL / VK 同一规则）</text>
+          <text class="num" x="824" y="152">1</text><text class="t2" x="850" y="152">创建：惰性</text>
+          <text class="d" x="850" y="176">构造函数禁止 GL/Vulkan 调用；绘制期经 RHI 惰性创建</text>
+          <text class="d" x="850" y="198">（BaseDraw 构造只分配对象 ID——后台解析线程两端通用）</text>
+          <text class="num" x="824" y="246">2</text><text class="t2" x="850" y="246">使用：句柄 id+gen</text>
+          <text class="d" x="850" y="270">alive() 校验 id 范围 + gen 代际；销毁后槽位保留为失效</text>
+          <text class="num" x="824" y="318">3</text><text class="t2" x="850" y="318">销毁：延迟</text>
+          <text class="d" x="850" y="342">destroy* 摘句柄 + DeletionQueue 登记</text>
+          <text class="mono" x="850" y="366">dueFrame = 当前帧 + kLagFrames (2)</text>
+          <text class="num" x="824" y="414">4</text><text class="t2" x="850" y="414">回收：帧边界批量</text>
+          <text class="d" x="850" y="438">beginFrame（GPU 同步点后）执行到期回调；析构前 flushAll() 兜底</text>
+          <text class="d2" x="850" y="486">硬规则 kLagFrames ≥ 帧在飞数：第 N 帧登记，第 N+lag 帧 beginFrame</text>
+          <text class="d2" x="850" y="508">等的 fence 刚好保证 GPU 用完。GL 无显式帧在飞，kLagFrames 是安全边际。</text>
 
-          <rect class="bx" x="840" y="650" width="720" height="140" rx="10"/>
-          <text class="t2" x="864" y="680">一处差异</text>
-          <text class="d" x="864" y="706">· 并行只对「自报并行录制能力」的后端成立（VK；Metal/D3D12 接入即生效）。</text>
-          <text class="d" x="864" y="730">  上层不用分支——门禁在后端能力里，GL 自动退化为串行。</text>
-          <text class="d2" x="864" y="760">换后端只改 --backend；业务代码一行不动。</text>
+          <!-- 底：销毁顺序 -->
+          <rect class="bx solid" x="40" y="540" width="1520" height="220" rx="10"/>
+          <text class="t" x="64" y="576">销毁顺序（A3 教训）</text>
+          <rect class="grp" x="64" y="596" width="250" height="56" rx="8"/>
+          <text class="ct" x="189" y="630" text-anchor="middle">每帧 renderFrame()</text>
+          <line class="ln" x1="316" y1="624" x2="336" y2="624" marker-end="url(#a)"/>
+          <rect class="grp" x="340" y="596" width="300" height="56" rx="8"/>
+          <text class="ct" x="490" y="622" text-anchor="middle">RenderSystem::shutdown()</text>
+          <text class="ct2" x="490" y="642" text-anchor="middle">只销毁引擎资源，不销毁设备</text>
+          <line class="ln" x1="642" y1="624" x2="662" y2="624" marker-end="url(#a)"/>
+          <rect class="grp" x="666" y="596" width="230" height="56" rx="8"/>
+          <text class="ct" x="781" y="630" text-anchor="middle">宿主销毁设备</text>
+          <line class="ln" x1="898" y1="624" x2="918" y2="624" marker-end="url(#a)"/>
+          <rect class="grp" x="922" y="596" width="200" height="56" rx="8"/>
+          <text class="ct" x="1022" y="630" text-anchor="middle">窗口销毁</text>
+          <line class="ln" x1="1124" y1="624" x2="1144" y2="624" marker-end="url(#a)"/>
+          <rect class="grp" x="1148" y="596" width="230" height="56" rx="8"/>
+          <text class="ct" x="1263" y="630" text-anchor="middle">glfwTerminate()</text>
+          <text class="red" x="64" y="692">教训：单例静态析构发生在 main 返回之后——那时窗口已销毁，再析构依赖图形上下文的资源必崩。</text>
+          <text class="d" x="64" y="720">所以 shutdown() 必须在 glfwTerminate() 之前调用；设备归宿主销毁（或引擎在 shutdown 内自建自毁，仍在窗口存活期内）。</text>
         </svg>
       </section>
 
-      <!-- ================= 06 线程与命令单元 ================= -->
+      <!-- ================= 06 方向路线 ================= -->
       <section class="screen" id="s6">
         <svg viewBox="0 0 1600 820" preserveAspectRatio="xMidYMid meet">
-          <text class="h" x="40" y="40">线程与命令单元：在哪管理 · 怎么创建 · 和谁关联</text>
-          <text class="d" x="40" y="64">线程是常驻服务，单元是跨帧复用的设备资产；两者只在「submit 那一刻」通过任务闭包对上号。</text>
+          <text class="h" x="40" y="44">方向路线：嵌入 ZW3D 的四阶段改造</text>
 
-          <!-- ① 线程管理 -->
-          <text class="t2" x="40" y="104">① 线程在哪管理（常驻，与帧无关）</text>
-          <rect class="bx cpu" x="40" y="116" width="500" height="104" rx="10"/>
-          <text class="t2" x="64" y="144">主线程（RenderSystem::renderFrame）</text>
-          <text class="d" x="64" y="168">beginFrame → 拾取 → 场景 record → UI → endFrame → present</text>
-          <text class="d" x="64" y="190">剔除 / 排序 / 生成任务表 / 分发 / 提交，全在主线程</text>
+          <!-- 目标 -->
+          <rect class="bx solid" x="40" y="72" width="1520" height="84" rx="10"/>
+          <text class="t2" x="64" y="104">目标：嵌入 ZW3D（CAD 产品）——骨架保留，不推倒</text>
+          <text class="d" x="64" y="132">保留四处骨架：Vulkan 语义优先 · 句柄+代际 · 能力驱动 · Diligent 式上下文（IRenderDevice / IDeviceContext / SRB）</text>
 
-          <rect class="bx cpu" x="570" y="116" width="520" height="104" rx="10"/>
-          <text class="t2" x="594" y="144">线程池 = RenderSystem::threadPool()</text>
-          <text class="d" x="594" y="168">数量跟随 mtThreads（变化即重建，按 maxParallelRecordings 裁剪）</text>
-          <text class="d" x="594" y="190">唯一持有点；pass 经 record(pool) 借用，不存储</text>
+          <!-- 四阶段 -->
+          <rect class="bx solid" x="40" y="182" width="360" height="320" rx="10"/>
+          <text class="num" x="64" y="216">1</text>
+          <text class="t" x="88" y="216">可嵌入性</text>
+          <text class="d" x="64" y="250">去单例：RenderSystem → Renderer</text>
+          <text class="d" x="64" y="272">普通类，每文档/视图一实例</text>
+          <text class="d" x="64" y="300">灯光 / 纹理缓存 / 相机</text>
+          <text class="d" x="64" y="322">下沉实例或 Scene</text>
+          <text class="d" x="64" y="350">设备级错误回调 / 日志注入</text>
+          <text class="d" x="64" y="384">RHIFactory::createBestDevice</text>
+          <text class="d" x="64" y="406">（VK 失败自动回退 GL）</text>
+          <text class="d2" x="64" y="440">第一刀：删全局状态</text>
 
-          <rect class="bx cpu" x="1120" y="116" width="440" height="104" rx="10"/>
-          <text class="t2" x="1144" y="144">池本体 core/threadPool.h（30 行）</text>
-          <text class="d" x="1144" y="168">常驻 worker ×N + 互斥队列 + 原子 pending 计数</text>
-          <text class="d2" x="1144" y="190">弹闭包执行，做完领下一个 → 负载自动均衡</text>
+          <line class="ln" x1="402" y1="342" x2="426" y2="342" marker-end="url(#a)"/>
 
-          <!-- ② 创建链 -->
-          <text class="t2" x="40" y="252">② 命令单元怎么创建（一次创建，跨帧复用）</text>
-          <rect class="bx" x="40" y="264" width="300" height="104" rx="10"/>
-          <text class="t2" x="190" y="292" text-anchor="middle">VulkanDevice 初始化</text>
-          <text class="d" x="190" y="316" text-anchor="middle">setupUnitPool()：把工厂挂给单元池</text>
-          <text class="d2" x="190" y="338" text-anchor="middle">之后设备只回答「怎么建一条单元」</text>
-          <line class="ln" x1="344" y1="316" x2="372" y2="316" marker-end="url(#a)"/>
-          <rect class="bx grp" x="376" y="264" width="330" height="104" rx="10"/>
-          <text class="t2" x="541" y="292" text-anchor="middle">acquireRecordUnits(n)（每帧）</text>
-          <text class="d" x="541" y="316" text-anchor="middle">主线程按任务数扩容；返回实际条数</text>
-          <text class="d2" x="541" y="338" text-anchor="middle">条数 &lt; 任务数 → 整帧退回内联（顺序不变）</text>
-          <line class="ln" x1="710" y1="316" x2="738" y2="316" marker-end="url(#a)"/>
-          <rect class="bx grp" x="742" y="264" width="330" height="104" rx="10"/>
-          <text class="t2" x="907" y="292" text-anchor="middle">detail::CommandUnitPool（簿记）</text>
-          <text class="d" x="907" y="316" text-anchor="middle">数量 / 帧开始通知 / 按创建序收集 / 延迟回收</text>
-          <text class="d2" x="907" y="338" text-anchor="middle">与 API 无关——Metal / D3D12 共用同一份</text>
-          <line class="ln" x1="1076" y1="316" x2="1104" y2="316" marker-end="url(#a)"/>
-          <rect class="bx vk" x="1108" y="264" width="452" height="104" rx="10"/>
-          <text class="t vk" x="1334" y="292" text-anchor="middle">工厂 createUnitList → VulkanCommandList</text>
-          <text class="d" x="1334" y="316" text-anchor="middle">私有 VkCommandPool + 每槽 VkCommandBuffer + uniform 环</text>
-          <text class="d2" x="1334" y="338" text-anchor="middle">帧中途扩容会补一次 beginFrameSlot；销毁随设备</text>
-          <text class="d2" x="40" y="398">GL 后端：工厂为空，acquireRecordUnits 返回 0 → 上层整帧内联主列表（立即执行，天然串行）。</text>
+          <rect class="bx solid" x="430" y="182" width="360" height="320" rx="10"/>
+          <text class="num" x="454" y="216">2</text>
+          <text class="t" x="478" y="216">帧同步批</text>
+          <text class="d" x="454" y="250">swapchain 资源化：</text>
+          <text class="d" x="454" y="272">createSwapchain(NativeWindow)</text>
+          <text class="d" x="454" y="294">→ SwapchainHandle（多窗口多视图）</text>
+          <text class="d" x="454" y="328">fence / 异步回读——</text>
+          <text class="d" x="454" y="350">hover 每帧拾取不能卡帧</text>
+          <text class="d" x="454" y="384">回读行序收口（统一 row0=top）</text>
+          <text class="d" x="454" y="418">secondary 灰度差定位</text>
+          <text class="d2" x="454" y="446">（红线，allowParallel 只是绕过）</text>
 
-          <!-- ③ 组织 -->
-          <text class="t2" x="40" y="434">③ 怎么组织：设备的单元池——下标 = 任务序 = 提交序</text>
-          <rect class="bx" x="40" y="446" width="1520" height="76" rx="10"/>
-          <rect class="bx vk" x="64" y="462" width="160" height="44" rx="8"/>
-          <text class="ct" x="144" y="490" text-anchor="middle" fill="#c9b8ff">L0 阴影</text>
-          <rect class="bx vk" x="240" y="462" width="160" height="44" rx="8"/>
-          <text class="ct" x="320" y="490" text-anchor="middle" fill="#c9b8ff">L1 清屏+地面</text>
-          <text class="l" x="424" y="490">…</text>
-          <rect class="bx vk" x="452" y="462" width="160" height="44" rx="8"/>
-          <text class="ct" x="532" y="490" text-anchor="middle" fill="#c9b8ff">L2 不透明块 0</text>
-          <rect class="bx vk" x="628" y="462" width="160" height="44" rx="8"/>
-          <text class="ct" x="708" y="490" text-anchor="middle" fill="#c9b8ff">L3 不透明块 1</text>
-          <text class="l" x="812" y="490">…</text>
-          <rect class="bx vk" x="840" y="462" width="160" height="44" rx="8"/>
-          <text class="ct" x="920" y="490" text-anchor="middle" fill="#c9b8ff">Lk 选中叠加</text>
-          <line class="ln" x1="1016" y1="484" x2="1048" y2="484" marker-end="url(#a)"/>
-          <text class="d" x="1058" y="489">按创建序收集（collectRecorded）</text>
-          <rect class="bx vk" x="1330" y="462" width="206" height="44" rx="8"/>
-          <text class="ct" x="1433" y="490" text-anchor="middle" fill="#c9b8ff">主列表（永远最后）</text>
-          <text class="d" x="40" y="546">每帧 beginFrame → beginAll(slot)：每条单元重置本槽命令缓冲、uniform 环、绑定缓存与 owner 线程标记；单元本体不销毁。</text>
+          <line class="ln" x1="792" y1="342" x2="816" y2="342" marker-end="url(#a)"/>
 
-          <!-- ④ 关联 -->
-          <text class="t2" x="40" y="586">④ 一帧内怎么关联：单元跟着任务走，线程只是执行者</text>
-          <rect class="bx" x="40" y="600" width="760" height="148" rx="10"/>
-          <text class="t2" x="64" y="628">主线程 · submit 那一刻定关联</text>
-          <text class="d" x="64" y="654">闭包捕获 [任务 t_i, 单元 recordUnit(i)]——下标即提交位次</text>
-          <text class="d" x="64" y="678">全部闭包交池队列；主线程只 waitAll，不录</text>
-          <text class="d2" x="64" y="704">关联在 submit 时一次定死，之后线程间不再有任何协商</text>
-          <text class="d2" x="64" y="726">拾取 / UI 叠加录主列表（设备拥有，永远最后提交）</text>
+          <rect class="bx solid" x="820" y="182" width="360" height="320" rx="10"/>
+          <text class="num" x="844" y="216">3</text>
+          <text class="t" x="868" y="216">帧图唯一化</text>
+          <text class="d" x="844" y="250">DrawList 成唯一路径</text>
+          <text class="d" x="844" y="272">删 legacy——资格检查随之消失</text>
+          <text class="d" x="844" y="306">uniform 反射偏移化：</text>
+          <text class="d" x="844" y="328">创建期解析 name→offset，</text>
+          <text class="d" x="844" y="350">录制期只收偏移、零字符串</text>
+          <text class="d2" x="844" y="388">前置已铺：DrawList 双轨</text>
+          <text class="d2" x="844" y="410">（--graph=0/1 逐字节一致）</text>
+          <text class="d2" x="844" y="440">+ secondary 并行翻译已落地</text>
 
-          <rect class="bx" x="830" y="600" width="730" height="148" rx="10"/>
-          <text class="t2" x="854" y="628">worker · 只执行闭包</text>
-          <text class="d" x="854" y="654">弹到哪个闭包就录哪条单元——vkCmd* 只写该单元本槽缓冲</text>
-          <text class="d" x="854" y="678">claimThread 校验：一条单元一帧内只许一个线程碰</text>
-          <text class="d2" x="854" y="704">「哪条线程录哪条单元」每帧漂移——单元认任务，不认线程</text>
-          <text class="d2" x="854" y="726">Vulkan 只要求「同一时刻一个线程」，不要求「固定一个线程」</text>
+          <line class="ln" x1="1182" y1="342" x2="1206" y2="342" marker-end="url(#a)"/>
 
-          <text class="t2" x="40" y="790">提交：collectRecorded（创建序）→ 本帧用过的单元 → 主列表 → 一次 vkQueueSubmit → GPU 按数组顺序执行 = 任务序</text>
+          <rect class="bx solid" x="1210" y="182" width="350" height="320" rx="10"/>
+          <text class="num" x="1234" y="216">4</text>
+          <text class="t" x="1258" y="216">CAD 特性层</text>
+          <text class="d" x="1234" y="250">相机相对精度：floating origin</text>
+          <text class="d" x="1234" y="272">（大坐标 float32 抖动；</text>
+          <text class="d" x="1234" y="294">DrawUniforms 改 model-view 语义）</text>
+          <text class="d" x="1234" y="328">虚线 stipple：线展开加弧长属性</text>
+          <text class="d" x="1234" y="362">固定 push 布局去契约化</text>
+          <text class="d2" x="1234" y="400">特性放可绘制对象 / pass 策略层，</text>
+          <text class="d2" x="1234" y="422">不进 RHI</text>
+
+          <!-- 硬约束 -->
+          <rect class="grp" x="40" y="528" width="1520" height="84" rx="10"/>
+          <text class="t2" x="64" y="560">ZW3D 硬约束（每笔改造对这张表）</text>
+          <text class="d" x="64" y="588">多文档多视图（多实例多 swapchain）· 大装配十万级 draw · hover 连续拾取 · 大坐标 float32 抖动 · 宽线/虚线/剖切质量 · 长会话 TDR 可恢复 · 宿主自有 UI/线程</text>
+
+          <!-- 判断标准 + 现状 -->
+          <rect class="grp" x="40" y="638" width="900" height="130" rx="10"/>
+          <text class="t2" x="64" y="670">判断标准</text>
+          <text class="d" x="64" y="700">「删全局状态 / 增能力」= 安全；「把领域显示逻辑焊进通用层」= 过拟合。</text>
+          <text class="d" x="64" y="726">集成形态未定：倾向「引擎只出 RHI + Pass，Scene / 相机 / 输入宿主全权拥有」——待确认。</text>
+          <text class="d2" x="64" y="752">Type/格式欠账：UniformValue 全 float · VertexFormat 缺 Uint/UNorm8x4/Half2 · Result.h 未接线 · 回读同步阻塞</text>
+
+          <rect class="bx solid" x="980" y="638" width="580" height="130" rx="10"/>
+          <text class="t2" x="1004" y="670">现状</text>
+          <text class="d" x="1004" y="700">DrawList 数据驱动录制 + secondary 并行翻译已落地</text>
+          <text class="d" x="1004" y="726">（v5 阶段 1a/1b，双轨逐字节一致）；单例仍在 =</text>
+          <text class="d" x="1004" y="752">阶段 1 未动，当前工作集中在阶段 3 的前置。</text>
         </svg>
       </section>
+
     </div>
   </main>
 </div>
@@ -617,7 +593,7 @@ svg .rel{fill:#8b95a3;font-size:12px;font-weight:650}
     try{history.replaceState(null,'','#'+id)}catch(e){}
   }
   items.forEach(function(t){t.addEventListener('click',function(){show(t.getAttribute('data-p'))})});
-  var h=(location.hash||'').replace('#','');
+  var h=(location.hash||'').replace('#','').replace(/^s(\d)$/,'s$1');
   if(h && document.getElementById(h)) show(h);
   var toggle=document.getElementById('navToggle');
   function flipNav(){document.body.classList.toggle('collapsed');}

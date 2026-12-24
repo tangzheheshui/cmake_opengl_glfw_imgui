@@ -3,35 +3,31 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>架构设计 · 一个 CAD 模型查看器，两套后端，一次进行中的迁移</title>
+<title>架构设计 · 双后端 RHI 渲染引擎，正在走向可嵌入</title>
 <style>
 :root{
   --bg:#0b0e13; --panel:#12161d; --panel2:#161c25;
   --line:#202733; --line2:#2b3441;
   --tx:#c9d1db; --tx2:#8b95a3; --tx3:#5e6876;
-  --app:#8ecae6; --render:#3ddc97; --rhi:#f0b429; --core:#4cc2ff; --vk:#a98bff; --warn:#ff8f6b;
+  --vk:#a98bff; --vktx:#c9b8ff;
   --mono:"Cascadia Code","JetBrains Mono",Consolas,monospace;
   --sans:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--bg);color:var(--tx);font-family:var(--sans);font-size:15.5px;line-height:1.8}
-body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
-  background:radial-gradient(900px 520px at 8% -10%,rgba(76,194,255,.07),transparent 62%),
-             radial-gradient(700px 420px at 96% 0%,rgba(61,220,151,.05),transparent 62%)}
-.wrap{max-width:1080px;margin:0 auto;padding:0 26px 110px;position:relative;z-index:1}
+.wrap{max-width:1080px;margin:0 auto;padding:0 26px 110px;position:relative}
 
 nav{position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);background:rgba(11,14,19,.86);border-bottom:1px solid var(--line)}
 .nav-in{max-width:1080px;margin:0 auto;padding:11px 26px;display:flex;gap:5px;flex-wrap:wrap;align-items:center}
 .nav-brand{font-family:var(--mono);font-size:12.5px;color:var(--tx2);margin-right:auto}
-.nav-brand b{color:var(--render)}
 nav a{font-size:12.5px;color:var(--tx2);text-decoration:none;padding:4px 9px;border-radius:6px;border:1px solid transparent;transition:.16s;white-space:nowrap}
 nav a:hover{color:var(--tx);background:var(--panel);border-color:var(--line2)}
 
 header{padding:52px 0 30px;border-bottom:1px solid var(--line)}
 .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--tx3);margin-bottom:14px}
 h1{font-size:31px;line-height:1.38;font-weight:650;letter-spacing:-.5px}
-h1 span{color:var(--render)}
-.sub{margin-top:16px;font-size:16px;color:var(--tx2);max-width:800px}
+h1 span{color:var(--vk)}
+.sub{margin-top:16px;font-size:16px;color:var(--tx2);max-width:840px}
 .meta{margin-top:22px;display:flex;gap:18px;flex-wrap:wrap;font-family:var(--mono);font-size:12px;color:var(--tx3)}
 .meta b{color:var(--tx2);font-weight:500}
 
@@ -44,533 +40,454 @@ section{padding:44px 0;border-bottom:1px solid var(--line)}
 p{margin:0 0 14px}
 b{color:#e6ecf4}
 code{font-family:var(--mono);font-size:.9em;background:#0e131a;border:1px solid var(--line);padding:1px 5px;border-radius:4px;color:#cfe3f2;white-space:nowrap}
+.vk{color:var(--vktx)}
 
-/* pass 卡 */
-.ps{margin:16px 0}
-.pi{display:grid;grid-template-columns:38px 156px 1fr;gap:14px;align-items:start;padding:13px 0;border-bottom:1px dashed var(--line)}
-.pi:last-child{border-bottom:none}
-.pi .pn{font-family:var(--mono);font-size:16px;font-weight:700;color:var(--c);padding-top:1px}
-.pi .pt{font-family:var(--mono);font-size:13px;color:#e6ecf4;padding-top:2px}
-.pi .pd{font-size:13.8px;color:var(--tx2);line-height:1.72}
-.p1{--c:var(--core)} .p2{--c:var(--render)} .p3{--c:var(--app)} .p4{--c:var(--rhi)}
-@media(max-width:780px){.pi{grid-template-columns:34px 1fr}.pi .pd{grid-column:1 / -1}}
+h4.blk{font-size:15px;font-weight:650;color:#e6ecf4;margin:22px 0 8px}
 
-/* 链条 */
-.chain{margin:16px 0}
-.cg{display:grid;grid-template-columns:30px 1fr;gap:12px;padding:9px 0}
-.cg .cn{font-family:var(--mono);font-size:11.5px;color:var(--tx3);text-align:center;padding-top:4px}
-.cg .cb{font-size:14px;line-height:1.7}
-.cg .cb code{font-size:12.5px}
-.cg .lay{font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;padding:1px 6px;border-radius:4px;
-  border:1px solid var(--line2);color:var(--tx3);margin-right:7px;white-space:nowrap}
-
-/* 表 */
-table{width:100%;border-collapse:collapse;margin:16px 0;font-size:13.5px}
-th{text-align:left;font-weight:600;font-size:11.5px;font-family:var(--mono);letter-spacing:.08em;text-transform:uppercase;
-  color:var(--tx3);padding:8px 11px;border-bottom:1px solid var(--line2)}
-td{padding:10px 11px;border-bottom:1px solid var(--line);vertical-align:top;color:var(--tx);line-height:1.66}
+table{width:100%;border-collapse:collapse;font-size:13.8px;margin:14px 0}
+th{text-align:left;font-weight:600;color:var(--tx3);font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;padding:7px 10px;border-bottom:1px solid var(--line2)}
+td{padding:8px 10px;border-bottom:1px solid var(--line);color:var(--tx2);vertical-align:top}
+td.f{font-family:var(--mono);color:#cfe3f2;font-size:12.8px;white-space:nowrap}
 tr:last-child td{border-bottom:none}
-td.mono{font-family:var(--mono);font-size:12.5px;color:var(--tx2)}
-td.nw{white-space:nowrap}
-.ok{color:var(--render);font-weight:600}
-.no{color:var(--warn);font-weight:600}
-.wait{color:var(--rhi);font-weight:600}
-.gray{color:var(--tx3)}
 
-/* 提示 */
-.note,.warn{border-radius:9px;padding:13px 16px;margin:16px 0;font-size:14px;line-height:1.75}
-.note{background:rgba(240,180,41,.06);border:1px solid rgba(240,180,41,.24);border-left:3px solid var(--rhi)}
-.warn{background:rgba(255,143,107,.06);border:1px solid rgba(255,143,107,.22);border-left:3px solid var(--warn)}
-.box{background:rgba(169,139,255,.06);border:1px solid rgba(169,139,255,.22);border-left:3px solid var(--vk)}
-.nl{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--tx3);display:block;margin-bottom:5px}
+ul.cl{list-style:none;margin:10px 0 16px}
+ul.cl li{padding-left:16px;position:relative;margin-bottom:7px;color:var(--tx2)}
+ul.cl li:before{content:"";position:absolute;left:0;top:.68em;width:6px;height:6px;border-radius:1px;background:var(--tx3)}
+ul.cl li b{color:#e6ecf4}
 
-pre{background:#0a0e14;border:1px solid var(--line);border-radius:9px;padding:14px 16px;overflow-x:auto;
-  font-family:var(--mono);font-size:12.8px;line-height:1.85;color:#b9c7d6;margin:14px 0}
-pre .c{color:#4d5c6e}
-pre .k{color:#a98bff}
-pre .f{color:#3ddc97}
+pre{background:#0d1117;border:1px solid var(--line);border-radius:8px;padding:13px 16px;overflow:auto;
+  font-family:var(--mono);font-size:12.5px;line-height:1.7;color:#c8d4e2;margin:14px 0}
+pre .c{color:#5e6876}pre .k{color:var(--vk)}
 
-/* 目录树 */
-.tree{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 20px;margin:16px 0;
-  font-family:var(--mono);font-size:12.6px;line-height:1.95;color:var(--tx);overflow-x:auto}
-.tree .d{color:var(--render)}
-.tree .m{color:var(--tx3);font-size:12px}
-.tree .k{color:var(--app)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:14px 0}
+.card h4{font-size:14px;font-weight:650;margin-bottom:8px;color:#e6ecf4}
+.card p{font-size:13.5px;color:var(--tx2);line-height:1.7;margin-bottom:8px}
+.card p:last-child{margin-bottom:0}
+.card.warn{border-color:#4a2a22}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0}
+@media(max-width:820px){.grid2{grid-template-columns:1fr}}
 
-footer{padding:36px 0 0;color:var(--tx3);font-size:13px;font-family:var(--mono);line-height:1.9}
+.note{font-size:13px;color:var(--tx3);line-height:1.7;margin-top:8px}
+a{color:var(--vktx)}
+footer{padding:34px 0;color:var(--tx3);font-size:13px}
 </style>
 </head>
 <body>
-
-<nav>
-  <div class="nav-in">
-    <div class="nav-brand">cmake_opengl_glfw_imgui · <b>架构</b></div>
-    <a href="#s0">它是什么</a>
-    <a href="#s1">模块清单</a>
-    <a href="#life">生命周期</a>
-    <a href="#s2">启动</a>
-    <a href="#s3">一帧</a>
-    <a href="#s4">RHI 抽象层</a>
-    <a href="#s5">Vulkan 内部</a>
-    <a href="#s6">迁移方式</a>
-    <a href="#s7">点选</a>
-    <a href="#s8">模型</a>
-    <a href="#s9">两端差异</a>
-    <a href="#s10">验证</a>
-    <a href="#s11">边界</a>
-  </div>
-</nav>
+<nav><div class="nav-in">
+  <span class="nav-brand">架构设计 · v5</span>
+  <a href="#s1">分层</a><a href="#s2">生命周期</a><a href="#s3">启动</a><a href="#s4">一帧</a>
+  <a href="#s5">RHI 契约</a><a href="#s6">多线程录制</a><a href="#s7">DrawList</a>
+  <a href="#s8">后端差异</a><a href="#s9">VK 模块</a><a href="#s10">验证设施</a><a href="#s11">边界与路线</a>
+</div></nav>
 
 <div class="wrap">
-
 <header>
-  <div class="eyebrow">架构设计 · 依据当前代码</div>
-  <h1>一个 CAD 模型查看器，两套后端，<span>一次进行中的迁移</span></h1>
-  <div class="sub">这份不讲抽象的「分层原则」，讲这个仓库里具体有什么：哪几个 Pass、每个开关叫什么、Vulkan 后端拆成了哪九个模块、描述符怎么排、点选为什么要等两帧、哪些东西 Vulkan 上还没有。看完应该能在脑子里跑出一帧。</div>
+  <div class="eyebrow">architecture / design</div>
+  <h1>双后端 RHI 渲染引擎，<span>正在走向可嵌入</span></h1>
+  <p class="sub">C++17，OpenGL 3.3 / Vulkan 双后端，自研 RHI 抽象层统一封装。骨架是「Vulkan 语义优先」：
+  显式、状态创建期烘焙、GL 后端做翻译器。当前目标：嵌入 ZW3D（CAD 产品），第 11 节是改造路线基准。</p>
   <div class="meta">
-    <span><b>帧级 Pass</b> 4</span>
-    <span><b>VK 模块</b> 9</span>
-    <span><b>GL 模块</b> 3</span>
-    <span><b>迁移开关</b> 3</span>
-    <span><b>引用</b> 文件 + 符号，不写行号</span>
+    <span>契约版本 <b>rhi::RhiContractVersion = 4</b>（v5 增量按「只加不改」叠加）</span>
+    <span>图解版 <b><a href="架构图解.html">架构图解.html</a></b></span>
+    <span>RHI 重写方案 <b><a href="../RHI重写方案.html">RHI重写方案.html</a></b></span>
   </div>
 </header>
 
 <main>
 
-<section id="s0">
-  <div class="sec-head"><span class="sec-num">00</span><span class="sec-title">先说清它是什么</span></div>
-
-  <p class="lead">不是通用引擎，是一个用来看模型的 CAD 风格演示：加载 <code>duck.dae</code>，架一个相机，带阴影、天空、剖切、线框、X-ray、鼠标点选高亮，还要在 OpenGL 和 Vulkan 上跑出同样的画面。整套代码的存在理由，就是<b>把这套内容从 GL 搬到 Vulkan，且搬的过程中不能把画面弄坏</b>。</p>
-
-  <p>所以判断这个架构好不好，标准不是「像不像商业引擎」，而是三条：<b>迁一个特性会不会牵动全局、搬错了能不能当场发现、两端的画面能不能对上。</b> 下面每一节都会落到其中一条上。</p>
-
-  <table>
-    <tr><th>能力</th><th>OpenGL</th><th>Vulkan</th><th>证据（可自己去查）</th></tr>
-    <tr><td class="nw">模型</td><td>legacy + RHI 两条路径</td><td class="ok">强制 RHI</td><td><code>RenderSettings::modelUseRHI</code>；<code>mesh_pass</code> 里 <code>useRHI = VK 或 开关</code></td></tr>
-    <tr><td class="nw">线条</td><td>legacy + RHI</td><td class="ok">RHI</td><td><code>lineUseRHI</code>，注释写明「已过逐像素等价性对比」</td></tr>
-    <tr><td class="nw">文字</td><td>legacy 字形 + SDF 图集</td><td class="ok">SDF 图集</td><td><code>textUseRHI</code>；<code>main.cpp</code> 里 <code>legacyGlGlyphs = !useVulkan</code></td></tr>
-    <tr><td class="nw">阴影</td><td class="ok">有</td><td class="no">没有</td><td><code>res/shaders_vk</code> 里<b>没有</b> shadow 着色器；<code>renderScenePasses</code> 里 VK 直接跳过 <code>CShadowPass</code></td></tr>
-    <tr><td class="nw">天空</td><td class="ok">有</td><td class="ok">有</td><td><code>shaders_vk</code> 有 <code>vert_sky</code> / <code>frag_sky</code>（且槽 3 约定给 cubemap）</td></tr>
-    <tr><td class="nw">点选</td><td class="ok">有</td><td class="ok">有</td><td><code>shaders_vk</code> 有 <code>pick_rhi</code>；两阶段状态机在 <code>RenderSystem</code> 的 <code>PickRequest</code></td></tr>
-    <tr><td class="nw">线框 D5</td><td class="ok">有</td><td class="ok">有</td><td><code>wireframe_rhi</code> 着色器 + <code>fillModeNonSolid</code> 特性（MoltenVK 需 portability）</td></tr>
-    <tr><td class="nw">剖切 D7</td><td class="ok">有</td><td class="ok">有</td><td><code>clipPlaneEnabled</code> / <code>clipPlaneNormal[3]</code> / <code>clipPlaneDistance</code></td></tr>
-    <tr><td class="nw">X-ray D3</td><td class="ok">有</td><td class="ok">有</td><td><code>xrayEnabled</code> + <code>xrayOpacity</code>（复用透明管线）</td></tr>
-    <tr><td class="nw">多视口</td><td class="ok">有</td><td class="gray">待确认</td><td>GL 侧有 <code>model_multiview.geom</code>（几何着色器复制）；<code>shaders_vk</code> 里<b>没有</b>对应文件</td></tr>
-  </table>
-
-  <div class="note">
-    <span class="nl">这张表本身就是架构摘要</span>
-    每一行的「GL 有 / VK 没有」都是文件层面能验证的事实。也正因为如此：<b>要判断「阴影到底迁没迁」，看 <code>res/shaders_vk</code> 有没有 shadow 着色器，比看进度文档可信。</b> 之前两份文档在这一点上互相矛盾，原因就是它们都没去数着色器文件。
-  </div>
-</section>
-
+<!-- ============ 1 分层 ============ -->
 <section id="s1">
-  <div class="sec-head"><span class="sec-num">01</span><span class="sec-title">模块清单：目录即架构</span></div>
-  <p class="lead">四个源码层不是按文件类型分的，是按「谁能看见谁」分的。下面这张表是这个仓库全部的骨架，没有省略。</p>
+  <div class="sec-head"><span class="sec-num">01</span><span class="sec-title">分层与依赖方向</span></div>
+  <p class="lead">三层编译单元 + 一个平台层，依赖严格单向：app → engine → third-party，禁止反向。</p>
 
-  <div class="tree">
-<span class="d">app/</span>                        <span class="m">宿主层：唯一知道窗口、ImGui、原生句柄的地方</span>
-├─ <span class="k">main.cpp</span>                 <span class="m">启动九步 + 主循环 + 环境变量映射</span>
-├─ <span class="k">GlfwHost</span>                 <span class="m">窗口 / GL 上下文 / buildDeviceDesc / ImGui 初始化与关闭</span>
-├─ <span class="k">SceneDemo</span>                <span class="m">摆场景：模型、多视口、相机、演示内容</span>
-└─ <span class="k">DebugPanel</span>               <span class="m">读写 RenderSettings 的 ImGui 面板</span>
+  <table>
+    <tr><th>层</th><th>产物</th><th>里面有什么</th><th>约束</th></tr>
+    <tr><td><b>app</b></td><td class="f">可执行 my_app</td><td class="f">app/main.cpp、app/DebugPanel.h/cpp</td>
+      <td>唯一允许使用 ImGui 的地方。只负责窗口 / DeviceDesc / UI / 场景组装与资源预载（<code>preloadTextures()</code>、字体加载显式调用，引擎不假设资源布局）</td></tr>
+    <tr><td><b>engine</b></td><td class="f">静态库 engine</td><td class="f">src/rhi/、src/render/、src/core/</td>
+      <td>禁止依赖任何 UI 库；日志必须走宏 <code>ENGINE_LOG_*</code>（换日志系统只改 <code>src/core/log/LogMacros.h</code>）</td></tr>
+    <tr><td><b>third-party</b></td><td class="f">各自独立 target</td><td class="f">3rdparty/（GLFW、glad、Assimp、FreeType、stb、glm、imgui）</td><td>只被上面两层引用</td></tr>
+  </table>
 
-<span class="d">src/render/</span>                 <span class="m">渲染系统：知道「画什么」，不知道「怎么画」</span>
-├─ <span class="k">RenderSystem</span>             <span class="m">一帧编排者（单例门面）：init / renderFrame / shutdown / 拾取 / 验证设施</span>
-├─ <span class="k">pass/</span>                    <span class="m">Shadow / Normal / Sky / Pick（+ IRenderPass 基类）</span>
-├─ <span class="k">model/</span>                   <span class="m">model / mesh / mesh_pass / aabb / model_data / PassColor / PassTexture / Utf8IOSystem</span>
-├─ <span class="k">object/</span>                  <span class="m">Line / Sky / Text / ImageRectangle</span>
-├─ <span class="k">camera/</span>                  <span class="m">camera / CameraController</span>
-├─ <span class="k">scene / FontManager / shader / image / BaseDraw / DrawUniforms / Light</span>
-└─ <span class="k">RenderSettings.h</span>         <span class="m">全部开关都在这里（UI 读、渲染消费）</span>
+  <p>引擎内部再分两层。RHI 层只做「贴 API」：它认识 <code>VkBuffer</code>，不认识材质、灯光、uniform 名字；
+  语义便利层全部在 render 层。</p>
+  <table>
+    <tr><th>层</th><th>目录</th><th>职责</th></tr>
+    <tr><td class="f">render</td><td class="f">src/render/</td><td>帧编排（RenderSystem）、Pass（ShadowPass / ScenePass / PickPass）、模型加载与骨骼动画（model/）、场景与相机、字体（FreeType→SDF 图集）、Line/Sky/Text/ImageRectangle 可绘制对象</td></tr>
+    <tr><td class="f">rhi</td><td class="f">src/rhi/</td><td>契约（RhiTypes.h / IRenderDevice.h / IDeviceContext.h / RHIFactory.h）、内部值对象（detail/：DrawList、DeletionQueue、HandleTable、FrameUniformRing、CommandUnitPool）、GL 后端（gl/）、Vulkan 后端（vk/）</td></tr>
+    <tr><td class="f">core</td><td class="f">src/core/</td><td>math（自研 Matrix）、log（宏映射点）、fs（FilePathUtil，Windows 宽字符边界）、threadPool</td></tr>
+  </table>
 
-<span class="d">src/rhi/</span>                    <span class="m">契约 + 两个实现：全仓库唯一出现 vk* / gl* 的地方</span>
-├─ <span class="k">IRHIDevice / IRHICommandList</span>  <span class="m">两个需要多态的接口</span>
-├─ <span class="k">RhiTypes.h</span>               <span class="m">6 个句柄 + 8 个 Desc + Backend / DeviceInfo</span>
-├─ <span class="k">RHIFactory</span>               <span class="m">唯一设备创建入口</span>
-├─ <span class="k">Result.h / FormatInfo</span>     <span class="m">错误返回值 / 格式与字节数映射</span>
-├─ <span class="k">vk/</span>                     <span class="m">9 个模块（见第 06 节）</span>
-├─ <span class="k">gl/</span>                     <span class="m">GLDevice / GLCommandList / GLProgram</span>
-└─ <span class="k">detail/</span>                  <span class="m">HandleTable / DeletionQueue / FrameUniformRing</span>
-
-<span class="d">src/core/</span>                    <span class="m">底座：log / math / fs / color / debug / taskQueue</span>
-
-<span class="d">3rdparty/</span>  <span class="d">res/</span>  <span class="d">tools/</span>        <span class="m">glfw glad glm imgui assimp freetype stb / shaders shaders_vk model texture font / check_layers rhi_gate</span>
-  </div>
-
-  <p>依赖方向单向：<code>app → render → rhi → core</code>。<code>src/render</code> 里一旦出现 <code>#include "app/GlfwHost.h"</code>，构建直接失败——<code>tools/check_layers.cmake</code> 扫全仓库 <code>#include</code>，命中就 <code>SEND_ERROR</code>。</p>
-
-  <p>它同时检查四件事：<code>src/rhi</code> 不许 include render/app/GLFW/imgui；<code>src/core</code> 不许 include rhi/render/app；<code>src/render</code> 不许 include app/imgui/GLFW；<code>engine</code> 目标不许链接 glfw/imgui。<b>最后一条最重要</b>：链接一旦带上，include 检查就形同虚设。</p>
-
-  <div class="note">
-    <span class="nl">例外清单的设计值得照抄</span>
-    现在只有一条合法例外：<code>rhi/gl/GLCommandList.cpp</code>（DrawUniforms 的 ABI 残留，注明「随 V3-2 绑定层重做」）。规则可破，但要写进脚本、要注明清理归宿。<b>这一步把「临时妥协」和「永久债务」区分开了。</b>
-  </div>
+  <p class="note">路径约定（A4）：引擎接口的路径 <code>std::string</code> 一律按 UTF-8 解释；打开文件必须走
+  <code>core/fs/FilePathUtil</code>，Assimp 用 <code>Utf8IOSystem</code>；禁止 <code>path::string()</code> 往返
+  （Windows 上是 ACP，中文路径会坏），需要字符串时用 <code>engine::fs::utf8FromPath</code>。</p>
 </section>
 
-<section id="life">
-  <div class="sec-head"><span class="sec-num">02</span><span class="sec-title">对象生命周期：谁创建、谁持有、谁销毁</span></div>
-  <p class="lead">架构看不懂，通常不是分层没想清，而是不知道「这个东西什么时候出现、什么时候消失」。这一节把仓库里的对象按拥有链过一遍，五张表，从上到下。</p>
-
-  <p>先记三条总原则，后面所有行都是它们的推论：</p>
-
-  <div class="chain">
-    <div class="cg"><div class="cn">1</div><div class="cb"><b>所有权单向流动：</b>窗口归宿主，设备归引擎（宿主只交一张 DeviceDesc）。谁创建谁销毁，跨层代劳一律不许。</div></div>
-    <div class="cg"><div class="cn">2</div><div class="cb"><b>销毁是登记，不是删除：</b><code>destroy*</code> 只把释放动作排进队列，等两帧、等 fence 过了才真放。</div></div>
-    <div class="cg"><div class="cn">3</div><div class="cb"><b>每帧创建的东西必须每帧销毁：</b>整条链上只有一个例外——附加命令列表，它是真正的「每帧对象」。</div></div>
-  </div>
-
-  <table>
-    <tr><th>宿主层对象</th><th>创建 / 持有</th><th>销毁</th><th>想错的后果</th></tr>
-    <tr><td class="mono">GLFWwindow</td><td><code>GlfwHost::createWindow</code> 建，<code>_window</code> 持有</td><td><code>GlfwHost</code> 析构 / <code>glfwTerminate</code></td><td>它必须<b>最后</b>死：GL 上下文依附于它，它先死，GL 资源就没机会被正确回收</td></tr>
-    <tr><td class="mono">GL 上下文 + glad</td><td>同上（GL 模式；VK 模式用 NO_API 不建上下文）</td><td>随窗口</td><td>RHI 不建上下文，只要求调用时已 current；忘了 current 就是「什么都没画」</td></tr>
-    <tr><td class="mono">ImGui 上下文 + 后端 + VK descriptor pool</td><td><code>GlfwHost::initImGui</code>，<code>_imguiDescriptorPool</code></td><td><code>shutdownImGui</code></td><td>顺序错就崩在驱动里：它必须<b>晚于</b> device 创建、<b>早于</b> device 销毁</td></tr>
-    <tr><td class="mono">IRHIDevice</td><td><b>引擎</b>：<code>RenderSystem::init</code> → <code>RHIFactory::createDevice</code>，存 <code>m_ownedDevice</code>（<code>unique_ptr</code>）。宿主只填 <code>_deviceDesc</code></td><td><code>RenderSystem::shutdown()</code> 里 <code>m_ownedDevice.reset()</code></td><td>它必须死在<b>窗口之后、上下文之前</b>，所以 <code>shutdown</code> 要排在 <code>glfwTerminate</code> 前面；宿主再也不能替它续命</td></tr>
-  </table>
-
-  <table>
-    <tr><th>引擎渲染系统对象</th><th>创建 / 持有</th><th>销毁</th><th>想错的后果</th></tr>
-    <tr><td class="mono">RenderSystem</td><td>进程首次 <code>getInstance()</code>，静态单例</td><td><code>shutdown()</code>，必须显式调用</td><td>指望析构 = 崩：静态析构发生在 <code>main</code> 返回之后，那时窗口和上下文都没了</td></tr>
-    <tr><td class="mono">RenderContext / Scene / TextureMng / FontManager</td><td><code>RenderSystem::init</code> 里建，<code>shared_ptr</code> 成员</td><td><code>shutdown()</code> 释放</td><td><code>FontManager</code> 的 SDF 图集是 GPU 资源，必须走 device 销毁，不能只 reset 指针</td></tr>
-    <tr><td class="mono">四个帧级 Pass</td><td><code>init</code> 里 <code>make_shared</code> 塞进 <code>m_vec_renderpass</code></td><td><code>shutdown()</code> 清空</td><td>Pass 只持有 <code>RenderContext</code> 的 <code>shared_ptr</code>，自己<b>不持有</b> GPU 资源——所以 Pass 可以随便增删</td></tr>
-    <tr><td class="mono">场景内容（Model / Mesh / Line / Text / Sky）</td><td><code>SceneDemo::buildScene</code> 建，挂在 <code>Scene</code> 上</td><td>随 <code>Scene</code> 析构</td><td>它们内部持的是句柄，所以「删对象」不等于「释放 GPU 资源」，必须逐个 <code>destroy*</code></td></tr>
-    <tr><td class="mono">验证资源（冒烟三角形 / 贴图四边形 / pickRT / rtTest）</td><td><code>init</code> 或首次使用时懒建，成员里存句柄</td><td><code>shutdown()</code></td><td>它们和生产资源<b>同一套规则</b>，没有特权；把它们留着不销毁，延迟队列就会一直有账</td></tr>
-  </table>
-
-  <table>
-    <tr><th>RHI 抽象层对象</th><th>创建 / 持有</th><th>销毁</th><th>想错的后果</th></tr>
-    <tr><td class="mono">句柄值 <code>RhiHandle{id, gen}</code></td><td><code>create*</code> 返回，调用方按值持有</td><td>不需要销毁</td><td>它是 POD：没有析构函数，失效靠 <code>gen</code> 不匹配，不靠置空</td></tr>
-    <tr><td class="mono">资源实体（Buffer / Texture / Pipeline / UniformBlock / Sampler / RenderTarget）</td><td><code>create*</code> → <code>HandleTable::alloc</code></td><td><code>destroy*</code>：槽 <code>free</code>（<code>gen+1</code>）+ 把 GPU 删除排进 <code>DeletionQueue</code></td><td>销毁后槽会被复用，<b>禁止预测下一个 id</b>（<code>id = size+1</code> 这种写法已经失效）</td></tr>
-    <tr><td class="mono">录制单元（v3）</td><td>设备统一分配：<code>acquireRecordUnits(n)</code> 拿单元，<code>recordUnit(i)</code> 取第 i 条</td><td>不单独销毁，归设备持有</td><td>单元是「有序的可录制对象」而不是「线程绑定物」：同一条单元同一时刻只许一个线程录；<b>执行顺序 = <code>recordUnit(0..n)</code> 的下标顺序</b></td></tr>
-    <tr><td class="mono">主命令列表</td><td>设备内部：VK 每槽一根，GL 只有一根</td><td>设备析构</td><td><code>commandList()</code> 永远返回它，用于「不拆批」的内联录制与 UI 收尾</td></tr>
-  </table>
-
-  <table>
-    <tr><th>Vulkan 后端内部对象</th><th>创建 / 持有</th><th>销毁</th><th>想错的后果</th></tr>
-    <tr><td class="mono">instance / surface</td><td><code>createInstance</code> / <code>createSurface</code>，<code>_instance</code> / <code>_surface</code></td><td>设备析构；但 <code>_surfaceOwned = false</code> 时<b>不销毁</b></td><td>外部传进来的 surface 不是你的，删了就是弄坏别人的窗口</td></tr>
-    <tr><td class="mono">swapchain + 视图 + 深度 + 每图 renderDone</td><td><code>VkSwapchain</code>，<code>_swapchain</code></td><td>resize 时成对重建；设备析构</td><td>重建前必须等设备空闲，否则删的是还在读的东西</td></tr>
-    <tr><td class="mono">fence + imageAvailable</td><td><code>VkFrames</code>，每槽一套</td><td>设备析构</td><td>不随帧重建；首帧 fence 预置成已信号，否则第一帧就卡死</td></tr>
-    <tr><td class="mono">命令池 / 命令缓冲</td><td>设备级池 + 每条列表私有池</td><td>列表销毁时回收</td><td>录制中的池不能重置，会踩到正在用的缓冲</td></tr>
-    <tr><td class="mono">描述符池 / 帧 uniform 环</td><td><code>VkDescriptors</code>，<code>_descs</code></td><td>设备析构</td><td>纹理池会按需扩容；扩容是开新池，旧 set 仍然有效</td></tr>
-    <tr><td class="mono">管线 + pipeline cache</td><td><code>VkPipelines</code>，<code>_pipes</code></td><td>设备析构</td><td>dynamic rendering 不绑 renderPass，所以 <b>resize 不用重建管线</b>——这是 B1 带来的实际收益</td></tr>
-    <tr><td class="mono">内存块</td><td><code>VkMemoryAllocator</code>，<code>_memAlloc</code></td><td>资源销毁时归还</td><td>分配器出错的表现是「随机 device lost」，不是断言，很难查</td></tr>
-    <tr><td class="mono">白纹理 / 白 cubemap / 默认 UBO</td><td><code>init</code> 内建，<code>_whiteTex</code> / <code>_whiteCubeTex</code> / <code>_defaultUniformBlock</code></td><td>设备析构</td><td>它们是「没绑定」时的兜底，任何人都不许 <code>destroy</code></td></tr>
-    <tr><td class="mono">staging buffer</td><td><code>submitOneTime</code> 里临时建</td><td>提交完成的回调里销毁</td><td>提前销毁，上传内容就是未定义</td></tr>
-    <tr><td class="mono">帧内延迟 GPU 工作</td><td><code>deferGpuWork</code></td><td>下一帧 <code>beginFrame</code> 执行</td><td>render pass 活跃时直接提交 = MoltenVK 的 DEVICE_LOST</td></tr>
-    <tr><td class="mono">DeletionQueue 条目</td><td><code>destroy*</code> 入队，到期帧 = 帧号 + 2</td><td><code>beginFrame</code> 在 fence 之后 flush</td><td>flush 和帧号自增的顺序反了，等于没等</td></tr>
-  </table>
-
-  <table>
-    <tr><th>OpenGL 后端内部对象</th><th>创建 / 持有</th><th>销毁</th><th>想错的后果</th></tr>
-    <tr><td class="mono">GLuint buffer / texture / sampler / program</td><td><code>create*</code>，各 <code>HandleTable</code></td><td><code>destroy*</code> 入队，两帧后 <code>glDelete*</code></td><td>GL 本来可以「随手删」，走队列是为了让两端行为一致，而不是因为它需要</td></tr>
-    <tr><td class="mono">FBO + 颜色纹理 + 深度 RBO</td><td><code>createRenderTarget</code>，<code>_renderTargets</code></td><td><code>destroyRenderTarget</code></td><td>颜色纹理是独立的 <code>TextureHandle</code>，可能被别人采样；删 FBO 不等于删纹理</td></tr>
-    <tr><td class="mono">VAO 缓存</td><td><code>GLCommandList</code> 里按「管线 + 顶点流 + 实例流」缓存</td><td><code>invalidateVAOForBuffer</code> / <code>invalidateVAOForPipeline</code> 回调</td><td>删了资源却不清缓存，下次 draw 会绑到一个已删的 VAO，画面随机消失</td></tr>
-    <tr><td class="mono">主命令列表</td><td>设备构造时建，<code>_commandList</code></td><td>设备析构</td><td><code>acquireRecordUnits()</code> 恒返回 0、<code>capabilities().maxParallelRecordings = 1</code>——所以 GL 天生串行，这是物理约束不是缺陷</td></tr>
-  </table>
-
-  <div class="warn">
-    <span class="nl">三件「想当然」的事，全是错的</span>
-    <b>一、「创建完就能用」。</b> 纹理在帧内创建时，layout 还是 <code>UNDEFINED</code>，<code>textureSet()</code> 会返回空，命令列表退到白纹理。所以帧内建的纹理，<b>这一帧画不了，下一帧才行</b>。<br>
-    <b>二、「帧内随时可以提交」。</b> render pass 活跃时做一次性提交，MoltenVK 会报 DEVICE_LOST。所以才有 <code>_deferredGpu</code>：录下来，下一帧 <code>beginFrame</code> 再执行。<br>
-    <b>三、「device lost 之后还能继续」。</b> <code>_deviceLost</code> 一置位就停止一切 GPU 工作，等上层重建；这时候最该做的是别再提交、也别再销毁。
-  </div>
-
-  <p>把上面五张表叠到一条时间轴上看，一帧里对象的生死是这么排的：</p>
-
-  <div class="chain">
-    <div class="cg"><div class="cn">①</div><div class="cb"><span class="lay">beginFrame</span>等本槽 fence → flush 到期的删除 → 描述符环归零 → 开始录制</div></div>
-    <div class="cg"><div class="cn">②</div><div class="cb"><span class="lay">录 Pass</span>VK 按需 <code>acquireRecordUnits(n)</code> 取单元 → 并行录 → <code>endFrame</code> 按下标顺序拼提交；GL 全程只有主列表一根</div></div>
-    <div class="cg"><div class="cn">③</div><div class="cb"><span class="lay">endFrame</span>提交：工作列表（按创建顺序）→ 主列表</div></div>
-    <div class="cg"><div class="cn">④</div><div class="cb"><span class="lay">present</span>等这张图的 renderDone，然后交给显示引擎</div></div>
-    <div class="cg"><div class="cn">⑤</div><div class="cb"><span class="lay">第 N+2 帧</span>这一轮排进来的删除，真的在这里发生</div></div>
-  </div>
-
-  <p class="lead" style="margin-top:18px">三句话收掉这一节：<b>谁建的谁销毁（设备永远是宿主的）、销毁是登记不是删除、每帧建的每帧销毁。</b> 机制面的细节（fence、信号量、队列为什么是两帧）在 <code>0-架构图解.html</code> 的 L4「四个时刻」，这里讲的是对象面——谁持有谁。</p>
-</section>
+<!-- ============ 2 生命周期 ============ -->
 <section id="s2">
-  <div class="sec-head"><span class="sec-num">03</span><span class="sec-title">启动：main 里的九步</span></div>
-  <p class="lead"><code>app/main.cpp</code> 是唯一一条从头到尾的线。它只有一百来行，但每一步的顺序都有原因。</p>
+  <div class="sec-head"><span class="sec-num">02</span><span class="sec-title">对象生命周期：谁创建、谁持有、谁销毁</span></div>
+  <p class="lead">宿主拥有窗口和（可选的）设备，引擎只借用或自建；GPU 资源一律惰性创建、按帧滞后期延迟销毁。</p>
 
-  <div class="chain">
-    <div class="cg"><div class="cn">01</div><div class="cb"><span class="lay">调试</span>看 <code>--debug-log</code>：有则把 stdout 设成无缓冲，并装 <code>installCrashBacktrace</code>。<span class="gray">先装，后面崩了才有栈。</span></div></div>
-    <div class="cg"><div class="cn">02</div><div class="cb"><span class="lay">选择</span>读命令行 <code>--backend</code>（无参数时读 backend.cfg），只认 <code>vulkan</code>，其他一律当 OpenGL。<span class="gray">引擎自己不读环境变量，这是宿主的活。</span></div></div>
-    <div class="cg"><div class="cn">03</div><div class="cb"><span class="lay">兜底</span>若本二进制没编 Vulkan（<code>ENGINE_HAS_VULKAN=0</code>），打印提示并退回 GL。<span class="gray">只有这一种回退，运行期失败不回退。</span></div></div>
-    <div class="cg"><div class="cn">04</div><div class="cb"><span class="lay">窗口</span><code>host.createWindow(1600, 900, useVulkan)</code>：建窗 + GL 上下文（GL 后端下 RHI 不建上下文，要求调用时已 current）。</div></div>
-    <div class="cg"><div class="cn">05</div><div class="cb"><span class="lay">设备</span><code>host.buildDeviceDesc</code>：只填 <code>DeviceDesc</code>（窗口、<code>swapBuffers</code>、<code>createSurface</code>、后端）。<b>设备此刻还没出生</b>。</div></div>
-    <div class="cg"><div class="cn">06</div><div class="cb"><span class="lay">引擎</span><code>RenderSystem::init(InitDesc)</code>：给 <code>deviceDesc</code>、资源根、<b>帧缓冲尺寸 + 窗口尺寸两套</b>（拾取坐标换算要用）。<b>设备在这里由引擎建出来</b>，随后 <code>onWindowSizeChanged</code>。</div></div>
-    <div class="cg"><div class="cn">07</div><div class="cb"><span class="lay">资源</span><code>preloadTextures</code>；<code>LoadFont</code>（<code>legacyGlGlyphs = !useVulkan</code>）；把 <code>--clip</code> 等参数映射进 <code>settings()</code>（早期 RHI_SMOKE/TEXQUAD 设施已移除）。</div></div>
-    <div class="cg"><div class="cn">08</div><div class="cb"><span class="lay">UI</span><code>host.initImGui(useVulkan)</code>。<b>必须在设备之后</b>：Vulkan backend 要 instance / physicalDevice / device / queue 都已存在。</div></div>
-    <div class="cg"><div class="cn">09</div><div class="cb"><span class="lay">场景</span><code>SceneDemo::buildScene</code>，然后主循环：<code>update</code> → <code>newFrameImGui</code> → <code>ImGui::NewFrame</code> → <code>DebugPanel::draw</code> → <code>renderFrame</code> → <code>glfwPollEvents</code>。</div></div>
-  </div>
+  <h4 class="blk">设备的两种所有权模式（<code>RenderSystem::InitDesc</code>）</h4>
+  <table>
+    <tr><th>模式</th><th>谁建</th><th>谁销毁</th><th>谁用</th></tr>
+    <tr><td>借用</td><td class="f">desc.device != nullptr：宿主已建好</td><td>宿主</td><td rowspan="2">引擎内部统一经 <code>rhiDevice()</code> 访问，不关心归属</td></tr>
+    <tr><td>自建</td><td class="f">desc.deviceDesc：引擎调 <code>RHIFactory::createDevice</code></td><td>引擎（<code>shutdown()</code> 内 reset，仍在窗口/上下文存活期内）</td></tr>
+  </table>
 
-  <p>关闭是反过来再收一遍，而且是契约：<code>shutdownImGui</code>（先 <code>waitIdle</code>）→ <code>RenderSystem::shutdown</code>（<b>连同引擎自建的设备一起销毁</b>）→ <code>glfwTerminate</code>。设备放在 <code>shutdown</code> 里销毁，就是为了让「谁创建谁销毁」在代码里看得见：单例静态析构发生在 <code>main</code> 返回之后，那时窗口和上下文都没了，再释放 GPU 资源会崩。</p>
+  <ul class="cl">
+    <li><b>生命周期约定</b>：窗口创建 → GL 上下文 current（GL）/ 设备创建 → <code>init()</code>
+      → 每帧 <code>renderFrame()</code> → <code>shutdown()</code> → 宿主销毁设备 → 窗口销毁。</li>
+    <li><b>构造函数禁止 GL/Vulkan 调用</b>：GPU 资源一律绘制期经 RHI 惰性创建
+      （BaseDraw 构造只分配对象 ID；后台解析线程因此两端通用）。</li>
+    <li><b>shutdown 必须在 glfwTerminate 之前</b>：单例静态析构发生在 main 返回之后，那时窗口已销毁，
+      再析构依赖图形上下文的资源会崩溃（A3 教训）。</li>
+    <li><b>beginFrame 返回 false = 本帧跳过全部录制</b>（swapchain 过期重建中 / 窗口最小化）。
+      曾经返回 void，失败被内部吞掉，上层会录一个不会提交的帧（V3-0 止血项）。</li>
+  </ul>
 
-  <p>主循环里还有两个「回归测试」的钩子，都是命令行参数：<code>--exit-after</code>（跑 N 帧退出，供 CI）、<code>--resize-at</code>（指定帧改窗口尺寸，测交换链重建）、以及 <code>useVulkan</code> 这个 bool 从头传到底——<b>它是唯一允许在 app 层出现的后端知识</b>。</p>
+  <h4 class="blk">销毁不立即执行：<code>detail/DeletionQueue</code></h4>
+  <p><code>destroy*</code> 不直接删 GPU 对象，而是摘句柄 + 登记回调
+  （<code>dueFrame = 当前帧 + kLagFrames</code>）；设备在每帧 <code>beginFrame</code>（GPU 同步点之后）
+  批量执行到期回调，析构前 <code>flushAll()</code> 兜底。<code>kLagFrames = 2</code>，硬规则
+  <b>lag ≥ 帧在飞数</b>——第 N 帧登记的资源，到第 N+lag 帧 beginFrame 等的 fence 刚好保证 GPU 用完。
+  句柄 id 不复用：销毁后槽位保留为失效，<code>alive()</code> 查询带代际校验，访问已销毁句柄返回 false 而非静默误用。</p>
 </section>
 
+<!-- ============ 3 启动 ============ -->
 <section id="s3">
-  <div class="sec-head"><span class="sec-num">04</span><span class="sec-title">一帧：四个 Pass，一条主命令列表</span></div>
-
-  <p class="lead"><code>RenderSystem::init</code> 里 <code>m_vec_renderpass</code> 按顺序塞了四个 Pass，<code>renderScenePasses()</code> 顺序遍历。没有 Render Graph，没有自动依赖分析——就是这四个，按这个顺序。</p>
-
-  <div class="ps">
-    <div class="pi p1"><div class="pn">01</div><div class="pt">CShadowPass</div><div class="pd">从光源视角把场景画进深度图，供主 Pass 用。开关 <code>drawShadowPass</code>。<b>VK 端跳过</b>：<code>renderScenePasses</code> 里对 VK 直接 continue，<code>dynamic_pointer_cast</code> 到 <code>CShadowPass</code> 才拦。<span class="gray">用 cast 而不是加一个 Pass 类型的枚举，是为了不动基类。</span></div></div>
-    <div class="pi p2"><div class="pn">02</div><div class="pt">CNormalPass</div><div class="pd">主 Pass。模型、线条、文字在这里画；剖切、线框、X-ray、选中/悬停高亮都在这层生效。它是最重的一个。</div></div>
-    <div class="pi p3"><div class="pn">03</div><div class="pt">CSkyPass</div><div class="pd">天空盒。开关 <code>drawSkyPass</code>。两端都有；注意 cubemap 固定走纹理槽 3。</div></div>
-    <div class="pi p4"><div class="pn">04</div><div class="pt">CPickPass</div><div class="pd">只在<b>请求拾取的那一帧</b>把场景画成 ID 图到离屏目标。关掉 <code>drawPickPass</code> 后点选就失效，注释里直接写了这句。</div></div>
-  </div>
-
-<pre><span class="c">// 示意：形状对，签名以代码为准</span>
-<span class="k">if</span> (!dev-&gt;<span class="f">beginFrame</span>()) <span class="k">return</span>;       <span class="c">// 最小化 / 交换链重建 → 整帧跳过</span>
-cl = dev-&gt;<span class="f">commandList</span>();          <span class="c">// 内联录制走主列表</span>
-<span class="k">for</span> (pass : m_vec_renderpass) {      <span class="c">// 四个，按顺序</span>
-    pass-&gt;draw(scene);                  <span class="c">// GL 立即执行；VK 录进 cl</span>
-}
-<span class="f">overlayFn</span>(cl);                         <span class="c">// ImGui 合成到主列表</span>
-dev-&gt;<span class="f">endFrame</span>();                        <span class="c">// 提交（单元按下标顺序 → 主列表）</span>
-dev-&gt;<span class="f">present</span>();                         <span class="c">// 呈现</span></pre>
-
-  <p>两个后端共用这一段，<code>renderFrame</code> 里几乎没有后端分支（注释原话：「GL/VK 主循环零后端分支（ImGui backend 初始化除外）」）。真正分叉的只有两处，都在细节层：</p>
-
-  <div class="note">
-    <span class="nl">overlay 的插入点，两端真的不一样</span>
-    <b>VK：在 render pass 内、场景之后</b>（ImGui 用 dynamic rendering，附件格式由 <code>NativeHandles::colorFormat/depthFormat</code> 告诉它）。<br>
-    <b>GL：在默认帧缓冲、<code>GL_FRAMEBUFFER_SRGB</code> 关闭之后</b>（否则颜色差一截）。<br><br>
-    这条差异没法靠抽象抹平，只能写进契约——<code>setOverlayRenderer</code> 的注释里就是这么写的。
-  </div>
+  <div class="sec-head"><span class="sec-num">03</span><span class="sec-title">启动与主循环</span></div>
+  <p class="lead">项目不使用运行时环境变量：后端与调试开关一律走命令行参数或 UI 面板。构建期例外只有
+  <code>VULKAN_SDK</code>（CMake 探测 SDK 位置）。</p>
+<pre>main()
+ ├─ GLFW 建窗口                      <span class="c">// 按 --backend 选 GL 上下文 / NO_API</span>
+ ├─ 填 rhi::DeviceDesc               <span class="c">// backend、NativeWindow、shaderRootPath、enableValidation、msaaSamples</span>
+ ├─ RenderSystem::init(InitDesc)      <span class="c">// 引擎自建设备（或借用宿主的）</span>
+ ├─ preloadTextures / 字体 / 场景组装   <span class="c">// app 层职责</span>
+ ├─ ImGui 初始化                      <span class="c">// GL：共享上下文；VK：须把 nativeHandles().msaaSamples 填进</span>
+ │                                   <span class="c">//     ImGui_ImplVulkan_InitInfo::MSAASamples，否则每帧验证层报错</span>
+ ├─ 每帧 update() → renderFrame()     <span class="c">// GL/VK 主循环零后端分支（ImGui backend 初始化除外）</span>
+ ├─ RenderSystem::shutdown()          <span class="c">// 必须在 glfwTerminate 之前</span>
+ └─ glfwTerminate()</pre>
+  <p class="note">后端选择优先级：<code>--backend=</code> 参数 &gt; backend.cfg（0=GL / 1=VK，已 gitignore）&gt; 默认 GL。
+  宿主职责选后端，引擎不读这个参数。</p>
 </section>
 
+<!-- ============ 4 一帧 ============ -->
 <section id="s4">
-  <div class="sec-head"><span class="sec-num">05</span><span class="sec-title">RHI 抽象层：两个接口，六个句柄，八个 Desc</span></div>
+  <div class="sec-head"><span class="sec-num">04</span><span class="sec-title">一帧流程：任务序即执行序</span></div>
+  <p class="lead">宿主每帧调一次 <code>renderFrame()</code>。帧内全部 GPU 工作组装成一份顺序列表，
+  顺序即执行顺序，所有绘制同等对待，没有「主列表特殊元素」。</p>
 
-  <p class="lead">这一层的设计目标只有一个：<b>让 <code>src/render</code> 里一行后端代码都不出现。</b> <code>IRHIDevice</code> 的全部方法按用途分七组，看这张表就知道契约的边界画在哪。</p>
+<pre>renderFrame()
+ ├─ beginFrame()                 <span class="c">// false = 本帧跳过；VK 内含等 fence + acquire</span>
+ ├─ 组装帧任务（两条路径，见下）     <span class="c">// 任务序：拾取 → 阴影 RT → 清屏+地面 → 不透明块×k</span>
+ │                               <span class="c">//        → 天空 → 透明块×m → 选中 → UI overlay</span>
+ ├─ 分发（唯一入口）               <span class="c">// legacy: dispatchFrameTasks / DrawList: dispatchPlan</span>
+ ├─ 拾取回读（主线程，隔帧节奏）     <span class="c">// PickPass::collectResult</span>
+ ├─ endFrame()                   <span class="c">// VK: submit（一次）</span>
+ └─ present()                    <span class="c">// GL: 宿主 swapBuffers 回调 / VK: vkQueuePresentKHR</span></pre>
 
+  <p><b>三条 Pass 产出任务</b>（各自实现 <code>Pass::appendTasks</code>；DrawList 路径对应
+  <code>emitSteps</code>，同源同序）：</p>
   <table>
-    <tr><th>组</th><th>方法</th><th>说明</th></tr>
-    <tr><td class="nw">身份与能力</td><td><code>backend / info / capabilities</code></td><td><code>DeviceCapabilities</code> 是结构化能力表，调试面板、启动日志、上层路径选择共用。v3 起含四个<b>录制模型</b>字段：<code>maxParallelRecordings / framesInFlight / deferredSubmit / inlineDynamicBytes</code>，另有 <code>maxColorSamples</code>（颜色附件最大采样数上报——此前 MSAA 只有请求值 <code>DeviceDesc.msaaSamples</code>，无法查询）——上层只按这些字段决策，<b>不再看 <code>backend()</code> 身份</b>；新接入的后端只要如实自述，渲染层一行不改</td></tr>
-    <tr><td class="nw">资源创建</td><td><code>createBuffer / createTexture / createPipeline / createUniformBlock / createSampler / createRenderTarget</code></td><td>前三个纯虚（必须有），后三个有默认实现（默认「不支持」）</td></tr>
-    <tr><td class="nw">资源销毁</td><td><code>destroyBuffer / destroyTexture / destroyPipeline / destroyUniformBlock / destroySampler / destroyRenderTarget</code></td><td>都走延迟回收，不是当场 delete</td></tr>
-    <tr><td class="nw">有效性</td><td><code>alive(BufferHandle) / alive(TextureHandle) / …</code></td><td>默认只查 <code>id != 0</code>；后端覆写后增加「id 在范围 + 槽存活 + gen 一致」三条件</td></tr>
-    <tr><td class="nw">数据更新</td><td><code>updateBuffer</code></td><td>GL 是 <code>glBufferSubData</code>；VK 是 staging 拷贝或 HOST_VISIBLE 直写</td></tr>
-    <tr><td class="nw">帧循环</td><td><code>beginFrame / endFrame / present / onResize / framebufferSize / waitIdle</code></td><td><code>beginFrame</code> 返回 bool；<code>present</code> 独立；RHI 永不回查窗口系统（尺寸靠 <code>framebufferSize()</code>）</td></tr>
-    <tr><td class="nw">命令列表</td><td><code>commandList() / acquireRecordUnits(n) / recordUnit(i)</code></td><td>提交顺序 = <code>recordUnit(0..n)</code> 的下标顺序，之后接主列表（主列表负责 UI 收尾）；单元不够时调用方<b>整帧退回内联</b>，顺序依然正确</td></tr>
-    <tr><td class="nw">逃生舱</td><td><code>nativeHandles(NativeHandles&) / nativeBuffer / nativeTexture / nativeSampler / nativePipeline</code></td><td>按类型拆开，避免 <code>nativeHandle(RhiHandle)</code> 的跨类型歧义；正式路径不许依赖</td></tr>
+    <tr><th>Pass</th><th>产出</th><th>说明</th></tr>
+    <tr><td class="f">PickPass</td><td>拾取 GPU 段（ID 图）</td><td>CPU 回读留在分发后主线程做（隔帧节奏）；点击（&lt;300ms 且位移 &lt;20px）触发 <code>requestPick</code>，悬停移动 ≥3px 经 <code>setHover</code> 节流判断</td></tr>
+    <tr><td class="f">ShadowPass</td><td>阴影深度图（离屏 RT）</td><td>纯深度目标；GL 端 Pass 内部转 Reversed-Z 与 VK 一致；光空间矩阵经 <code>shadowLightVP()</code> 给主场景采样</td></tr>
+    <tr><td class="f">ScenePass</td><td>清屏+地面 / 不透明块×k / 天空 / 透明块×m / 选中</td><td>主场景全部内容；透明块按深度排序（blend 顺序敏感）；<code>finishStats()</code> 消费分发墙钟</td></tr>
   </table>
-
-  <div class="note">
-    <span class="nl">「默认实现 = 不支持」这个选择很关键</span>
-    <code>createSampler</code>、<code>createRenderTarget</code>、<code>readbackTexture</code> 都有默认实现：返回空句柄 / <code>false</code>。<br><br>
-    好处是<b>能力可以一个一个接</b>：GL 端还没做 B4 的时候，VK 端已经能建 RT 了，两边仍然能编译、能跑，只是 GL 拿到空句柄。这叫「只加不改」——契约每次扩展都不动已有后端。<br>
-    代价是<b>失败是静默的</b>：谁忘了检查返回值，会拿到一个空句柄继续往下走，然后黑屏。所以凡是调用这类方法的地方都必须判空，这也是为什么 <code>alive()</code> 要单独存在。
-  </div>
-
-  <p>句柄只有 <code>{id, gen}</code> 两个字段，派生六个强类型：<code>BufferHandle / TextureHandle / UniformBlockHandle / PipelineHandle / SamplerHandle / RenderTargetHandle</code>。它们是纯数据结构，<b>没有方法</b>——有方法的对象会被上层「顺手」调用，抽象立刻漏。有行为的只有 <code>IRHIDevice</code> 和 <code>IRHICommandList</code> 两个。</p>
-
-  <div class="warn">
-    <span class="nl">发现一处注释与实现不一致（不是 bug，是会误导人）</span>
-    <code>IRHIDevice.h</code> 的注释写着「<b>句柄 id 不复用</b>：销毁后槽位保留为失效」，但 <code>HandleTable</code> 已经有 <code>_freeSlots</code>，<code>alloc</code> 优先复用刚释放的槽，同时 <code>gen</code> 自增。<br><br>
-    实现是对的（复用 + 代际校验是标准做法），<b>注释是旧的</b>。但这类不一致最坑接手的人：他会按注释去假设 id 单调递增，然后写出 <code>id = size + 1</code> 这种依赖。
-  </div>
+  <p>UI overlay 是最后一个任务（<code>setOverlayRenderer</code> 回调，ImGui 在此绘制）；
+  GL 端在它之前关掉 <code>GL_FRAMEBUFFER_SRGB</code> 保持 ImGui 字节外观——sRGB 开关由
+  GLCommandList 在 Pass 边界自动处理，业务层只调 RHI 接口。</p>
 </section>
 
+<!-- ============ 5 RHI 契约 ============ -->
 <section id="s5">
-  <div class="sec-head"><span class="sec-num">06</span><span class="sec-title">Vulkan 后端是怎么组织的：九个模块</span></div>
+  <div class="sec-head"><span class="sec-num">05</span><span class="sec-title">RHI 契约：两个接口、七个句柄、能力驱动</span></div>
+  <p class="lead">契约按 Vulkan 抽象层级设计（显式、状态预先烘焙），而不是按 GL 便捷习惯。接口命名 v4 起对齐
+  Diligent：IRenderDevice / IDeviceContext / PipelineStateHandle / SRB。改动公共头必须同步本文档，
+  枚举只加不改。</p>
 
-  <p class="lead"><code>VkDevice.cpp</code> 有 96 KB，但真正「编排」的部分只占一部分——其余被拆成了下面九个模块。这个拆法本身就是架构。</p>
+  <h4 class="blk">IRenderDevice（资源 + 帧循环 + 上下文工厂）</h4>
+  <ul class="cl">
+    <li><b>资源创建/销毁</b>：<code>createBuffer / createTexture / createPipelineState / createUniformBlock /
+      createSampler / createRenderTarget / createShaderBinding</code>，对应 destroy*；<code>alive()</code> 句柄有效性（含代际）。</li>
+    <li><b>帧循环</b>：<code>beginFrame()（可失败）/ endFrame() / onResize / framebufferSize / present / waitIdle</code>。</li>
+    <li><b>录制上下文工厂（Diligent 语义）</b>：<code>immediateContext()</code> 恒 1 条（主线程）；
+      <code>createContext(deferred=true)</code> 延迟录制上下文，命令当帧经
+      <code>finishCommandList()</code> 封包、由 immediate 的 <code>executeCommandLists()</code> 按序执行。
+      GL 后端 deferred 返回主上下文（立即执行，串行语义不变）。</li>
+    <li><b>能力查询</b>：<code>capabilities()</code>、<code>info()</code>、<code>backend()</code>（只作标识）、
+      <code>nativeHandles()</code>（宿主接 ImGui / 第三方库用）、<code>deviceLost()</code>（TDR）。</li>
+    <li><b>DrawList 支持（v5）</b>：<code>supportsDrawList()</code>（false = 后端未接，分发器整帧回退闭包路径）、
+      <code>bindFrameArena()</code>（把本帧槽位的 arena 后备与四区配置绑给图）、
+      <code>packStepUniform / packDrawUniform</code>（Build 期 uniform 打包，名字→偏移解析与录制期同源）。</li>
+    <li><b>逃生舱</b>：<code>nativeBuffer / nativeTexture / nativePipeline…</code>（按类型拆分），
+      过渡期与第三方库互操作用，正式路径不依赖。</li>
+  </ul>
 
+  <h4 class="blk">IDeviceContext（命令录制，一条上下文同一时刻一个线程）</h4>
+  <ul class="cl">
+    <li><b>Pass 边界</b>：<code>beginRenderPass / endRenderPass</code>（GL 在此做状态保存/恢复 + sRGB + 视口；VK 直译 dynamic rendering）。</li>
+    <li><b>绑定</b>：<code>bindPipeline</code>（状态创建期烘焙）、<code>setUniform(按名)</code>、
+      <code>bindTexture(slot, samplerName)</code>、<code>setShaderBinding</code>（SRB 一次生效整包静态资源）、
+      <code>setDrawConstants</code>（一次绘制所需的 uniform 整块）、<code>setBoneData</code>（骨骼矩阵数组）。</li>
+    <li><b>动态数据</b>：<code>updateBuffer</code>（命令流语义，render pass 外）、
+      <code>bindDynamicVertexBuffer / bindDynamicIndexBuffer</code>（直通上下文帧内环，pass 内安全；实例矩阵/UI 顶点走这两条）。</li>
+    <li><b>DrawList 执行（v5）</b>：<code>beginStep / executePackets / endStep</code>（一步 = 一个 render pass 实例）；
+      <code>beginSecondary / endSecondary / executeSecondary</code>（VK secondary 并行翻译；GL 全部 no-op）。</li>
+    <li><b>绘制与调试</b>：<code>draw / drawIndexed / setViewport / setScissor / setSrgbWrite / pushDebugLabel /
+      nativeCommandBuffer</code>（ImGui VK 在当前帧内渲染用）。</li>
+  </ul>
+
+  <h4 class="blk">句柄：id + gen（代际）</h4>
+  <p><code>RhiHandle{ id, gen }</code> 强类型包装七个句柄：Buffer / Texture / UniformBlock / PipelineState /
+  ShaderBinding / Sampler / RenderTarget。gen 是槽位代际（销毁/复用时 +1），
+  <code>HandleTable::alive()</code> 校验 id 范围 + gen，访问已销毁/越界句柄返回 false 而非静默误用。</p>
+
+  <h4 class="blk">能力驱动：上层不读 backend()</h4>
+  <p>路径选择只看 <code>DeviceCapabilities</code>，不看 <code>Backend</code> 枚举（它只作日志/面板/原生句柄分发）。
+  录制模型三项是新后端接入的控制面：</p>
   <table>
-    <tr><th>模块</th><th>管什么</th><th>拆出去的理由</th></tr>
-    <tr><td class="mono">VkDevice</td><td>init 顺序、帧循环、资源创建、submit / present、能力查询入口</td><td>它只做「编排」，具体机制在下面八个里</td></tr>
-    <tr><td class="mono">VkCaps</td><td>版本、扩展、队列族、limits 探测</td><td>能力探测和初始化策略分开，便于面板展示和日志</td></tr>
-    <tr><td class="mono">VkSwapchain</td><td>交换链、图像、视图、renderDone 信号量（<b>按图像下标</b>）</td><td>重建逻辑与生命周期独立，避免和帧循环搅在一起</td></tr>
-    <tr><td class="mono">VkFrames</td><td>帧级同步：in-flight fence + imageAvailable，默认 2 槽位</td><td>「帧在飞」这件事只在一个小文件里说得清</td></tr>
-    <tr><td class="mono">VkDescriptors</td><td>两个 setLayout、全局 pipelineLayout、纹理描述符池、帧 uniform 环</td><td>描述符是最容易写错的部分，单独隔离</td></tr>
-    <tr><td class="mono">VkPipelines</td><td>管线创建 / 缓存</td><td>管线状态组合多，缓存策略独立演进</td></tr>
-    <tr><td class="mono">VkShaderReflect</td><td>读 SPIR-V 反射信息（binding、push constant 等）</td><td>参数对齐靠反射算，而不是靠人记</td></tr>
-    <tr><td class="mono">VkMemoryAllocator</td><td>显存分配（按内存类型与对齐分块）</td><td>不自己管内存，就得天天对着 VkDeviceMemory 猜</td></tr>
-    <tr><td class="mono">VkCommandList</td><td>录制：dynamic rendering、绑定、draw、set 判重</td><td>每条列表按槽位持有自己的命令缓冲（V3-6 起）</td></tr>
+    <tr><th>能力</th><th>GL</th><th>VK</th><th>含义</th></tr>
+    <tr><td class="f">maxParallelRecordings</td><td class="f">1</td><td class="f">hw−1，封顶 8</td><td>能同时录制的命令单元数；1 = 只能内联串行</td></tr>
+    <tr><td class="f">framesInFlight</td><td class="f">1</td><td class="f">2（槽位数）</td><td>帧在飞槽位</td></tr>
+    <tr><td class="f">deferredSubmit</td><td class="f">false（调用即执行）</td><td class="f">true（endFrame 才执行）</td><td>true 时录制只是写缓冲；false 不得假设「录了还能改」</td></tr>
+    <tr><td class="f">其余（按扩展）</td><td class="f">—</td><td class="f">按扩展查询</td><td>dynamicRendering / synchronization2 / timelineSemaphore / descriptorIndexing / wideLines / geometryShader（MoltenVK 为 false）/ maxColorSamples …</td></tr>
   </table>
 
-  <p><b>描述符是怎么排的</b>，这是整个 VK 后端最需要理解的一张图：</p>
+  <h4 class="blk">RHI 使用模式（每帧）</h4>
+<pre>auto* device = RenderSystem::getInstance().rhiDevice();   <span class="c">// 可能为空（后端未启用）</span>
+auto* cmd = device-&gt;immediateContext();                   <span class="c">// 主上下文（v4 起不再叫 commandList）</span>
+device-&gt;beginFrame();
+cmd-&gt;beginRenderPass(desc);          <span class="c">// VK: dynamic rendering；GL: FBO + 状态保存/恢复</span>
+cmd-&gt;bindPipeline(pipe);             <span class="c">// 管线 = 着色器 + 顶点布局 + 状态，创建期烘焙</span>
+cmd-&gt;setUniform("uMatrixMVP", v);    <span class="c">// GL: glUniform；VK: push constant / 帧内环</span>
+cmd-&gt;bindVertexBuffer(vb);  cmd-&gt;bindIndexBuffer(ib);
+cmd-&gt;drawIndexed(n);
+cmd-&gt;endRenderPass();
+device-&gt;endFrame();  device-&gt;present();</pre>
 
-  <table>
-    <tr><th>位置</th><th>内容</th><th>什么时候写</th></tr>
-    <tr><td class="mono">set0</td><td>帧 uniform 环：一次绘制数据一段，靠<b>动态偏移</b>取</td><td>每帧 <code>beginFrame</code> 归零；每次绘制 <code>allocDrawUniforms</code> 追加一段，返回偏移；环满会扩容</td></tr>
-    <tr><td class="mono">set1 .. N</td><td>每张纹理一个 set（写一次，之后只绑不更新）</td><td>纹理创建时写 sampler + view；池不够就扩容</td></tr>
-    <tr><td class="mono">兜底</td><td>白纹理 / 白 cubemap</td><td>未绑定的槽、上传还没完成的纹理都绑它，<b>槽 3 约定给 cubemap</b></td></tr>
-    <tr><td class="mono">共用</td><td>一个全局 pipelineLayout（所有管线共用）</td><td>init 时建；这就是为什么改槽位数会牵动管线</td></tr>
-    <tr><td class="mono">push constant</td><td>128 字节</td><td>小参数直传，不占描述符</td></tr>
-  </table>
-
-  <div class="note">
-    <span class="nl">三个「槽位数」别搞混，它们不一样</span>
-    <code>kMaxTexSlots = 8</code> 是常量上限；<code>VkDescriptors::_texSlotCount</code> 是按设备上限裁过之后的<b>实际可用值</b>（注释里那句「桌面卡通常 32、Intel / MoltenVK 可能 8，按上限裁，不够时只减少槽位，不崩」）；<code>frameSlotCount = 2</code> 是帧在飞数量（两套 uniform 环 + 两套描述符集）。<br><br>
-    GL 端有对应的耦合：<b>纹理槽数不能超过 GL 纹理单元数量</b>，所以这个值改动要同时看两边。
-  </div>
-
-  <p><b>同步只有两处，但都很关键。</b> 帧级：<code>VkFrames</code> 两个槽位，每槽一个 fence + 一个 imageAvailable；第 N 帧等第 N-2 帧的 fence 完成，所以 GPU 在跑时 CPU 已经在录下一帧。首帧的 fence 预置成已信号，否则第一帧就会卡在等待上。图像级：renderDone 信号量<b>按交换链图像下标</b>分配，不是按帧——这是躲 VUID 00067 的标准做法。资源级：删除滞后必须 <b>≥ 帧在飞数</b>（VK 取 max(槽数, 2)——<code>VulkanDevice::deleteLagFrames</code>，换 3 槽后端自动跟随；GL 用常量 2 作安全边际），且 flush 必须在 fence 之后、帧号自增之前。</p>
-
-  <div class="box">
-    <span class="nl">「驱动 API」那一层，我们有代码吗？</span>
-    <b>几乎没有。</b> 这一层属于 SDK，不属于我们——我们做的是<b>按正确顺序调用它</b>，不是实现它。硬要说「我们写的」，只有三样：<br><br>
-    <b>① 函数指针表。</b> instance / device 级 <code>vkGet*ProcAddr</code> 取地址。因为像 <code>vkCmdBeginRenderingKHR</code> 这种扩展函数，header 里只有声明，不取地址就是空指针——代码里因此存了 <code>PFN_vkCmdBeginRenderingKHR</code>，用之前还检查是否解析成功，失败就报错。<br>
-    <b>② 着色器编译。</b> GLSL → SPIR-V 在构建期由 <code>glslangValidator</code> 完成，缺了直接 configure 失败。<br>
-    <b>③ 同步与生命周期策略。</b> 什么时候等 fence、什么时候 reset、删一个资源要等几帧——这属于「调度」，是真正的设计工作。<br><br>
-    结论：<b>越往下，代码越少、责任越大。</b> 墙外那一段近似零行；真正费脑子的是 L4 里那四个时刻。
+  <div class="card">
+    <h4>术语对照（文档用目标词；代码改名进行中）</h4>
+    <p>v5 数据驱动录制的术语已按业界出处定稿（容器名随 Frostbite FrameGraph / UE RDG 一族，
+    执行模型最接近 Bungie Destiny 的多核翻译）。代码侧正在从阶段 1a 落地名向目标名改名，读到旧名时按下表对照：</p>
+    <table style="margin:8px 0">
+      <tr><th>本文档（目标词）</th><th>阶段 1a 落地名（改名前快照）</th></tr>
+      <tr><td class="f">DrawList</td><td class="f">FrameGraph（src/rhi/detail/DrawList.h）</td></tr>
+      <tr><td class="f">FrameAllocator</td><td class="f">FrameArena</td></tr>
+      <tr><td class="f">renderFrameDrawList / supportsDrawList</td><td class="f">renderFrameGraph / supportsFrameGraph</td></tr>
+    </table>
   </div>
 </section>
 
+<!-- ============ 6 多线程录制 ============ -->
 <section id="s6">
-  <div class="sec-head"><span class="sec-num">07</span><span class="sec-title">迁移的真实形态：不是两套代码，是一排开关</span></div>
+  <div class="sec-head"><span class="sec-num">06</span><span class="sec-title">多线程录制：两条机制，一个门禁</span></div>
+  <p class="lead"><b>多线程录制只对 Vulkan 成立</b>。GL 单上下文同一时刻只能一个线程持有
+  （<code>maxParallelRecordings = 1</code>），worker 线程上的 GL 调用会静默丢失——所以 GL 路径固定串行，
+  同一份业务代码只是不拆批，画面一致。</p>
 
-  <p class="lead">这是这个项目最值得说的架构特征。它没有「GL 分支 / VK 分支」，而是<b>每个绘制对象自己决定走哪条路径</b>，由 <code>RenderSettings</code> 里几个 bool 控制。</p>
+  <h4 class="blk">共同前提</h4>
+  <ul class="cl">
+    <li><b>帧级能力门禁</b>：<code>maxParallelRecordings &gt; 1</code> 才允许并行；多视口 tile 状态任务
+      （<code>parallelSafe = false</code>）强制整帧串行。</li>
+    <li><b>线程池帧级唯一持有</b>：RenderSystem 唯一持有（数量跟随 <code>settings.mtThreads</code>，
+      按 <code>maxParallelRecordings</code> 封顶，变化即重建——重建时机在帧首，无任务在飞，join 安全）。
+      各 pass 经参数借用，不存储、不归属单个 pass。GL（能力=1）永不建池。</li>
+    <li><b>上下文跟段走，不跟线程走</b>：池是共享队列，线程与段不保证一一对应。
+      一条上下文同一时刻只允许一个线程录制（契约级纪律）。</li>
+  </ul>
 
-  <table>
-    <tr><th>开关</th><th>管什么</th><th>状态</th></tr>
-    <tr><td class="mono">lineUseRHI</td><td>线条走 RHI 还是 legacy GL</td><td class="ok">M2，注释写明已过逐像素等价对比</td></tr>
-    <tr><td class="mono">modelUseRHI</td><td>模型走 RHI 还是 legacy GL</td><td class="ok">M4.2，GL 下可切换做 A/B</td></tr>
-    <tr><td class="mono">textUseRHI</td><td>文字走 SDF 图集还是 legacy 字形</td><td class="ok">D4，两端都已走 SDF</td></tr>
-  </table>
+  <div class="grid2">
+    <div class="card">
+      <h4>机制 A · legacy 闭包任务分段（v4）</h4>
+      <p>每个 pass 把本帧工作以 <code>FrameTask</code>（<code>std::function&lt;void(IDeviceContext*)&gt;</code>）
+      追加进任务表；<code>dispatchFrameTasks</code> 连续分段（不跨任务边界，段数 = 池线程数）：</p>
+      <p>每段一条<b>常驻 deferred 上下文</b>（<code>ensureWorkerContexts</code>）→ worker 录段、段末
+      <code>finishCommandList()</code> 封包 → 主线程 <code>executeCommandLists(段序)</code> 一次执行。
+      数组序 = 段序 = 任务序 = 执行序。GL 走不到这里（deferred 即 immediate，整帧内联主列表）。</p>
+    </div>
+    <div class="card">
+      <h4>机制 B · DrawList secondary 并行翻译（v5 阶段 1b）</h4>
+      <p><code>dispatchPlan</code> 逐步分发：小步（≤64 包）primary 直接 <code>executePackets</code> 串行直录；
+      大步（&gt;64 包且 <code>allowParallel</code>）切成 W 段，每个 worker
+      <code>beginSecondary → executePackets → endSecondary</code> 录一条 VK secondary
+      （继承步的附件格式），主线程按段序 <code>executeSecondary</code> 拼接进当前 render pass 实例。</p>
+      <p><b>并行只在「翻译」这一层</b>：执行仍是同一次 submit 内按段序——与机制 A 的
+      「并行录制、串行执行」同语义。</p>
+    </div>
+  </div>
 
-  <p>落到代码里是同一个句式，在 <code>mesh_pass</code>、<code>Line</code>、<code>Text</code> 里反复出现：</p>
-
-<pre><span class="c">// 形状一致：VK 上无路可退，必须是 RHI；GL 上由开关决定</span>
-bool useRHI = device &amp;&amp; (device-&gt;<span class="f">backend</span>() == rhi::Backend::Vulkan
-                          || settings.<span class="f">modelUseRHI</span>);
-<span class="k">if</span> (useRHI) {  <span class="c">// RHI：句柄 + 命令列表</span> }
-<span class="k">else</span>        {  <span class="c">// legacy：直接调 GL</span> }</pre>
-
-  <p>好处很具体：<b>可以同帧比对。</b> <code>selfTestAB</code>（M4.2 验证设施）就干这个——同一帧两条路径各画一次，逐像素比。这比「截图看一眼差不多」强一个量级，也比「迁完再说」安全一个量级。它把「两套路径并存」从风险变成了可测量。</p>
-
-  <div class="warn">
-    <span class="nl">代价必须说清</span>
-    每个绘制对象两条路径，代码量翻倍，而且<b>过期开关会变成谎话</b>：一条没人跑的 legacy 路径就是死代码，但布尔值看起来还很正经，后来的人会以为它还在用。<br><br>
-    纪律只有一条：<b>迁完就删开关和 legacy 路径</b>，别留着当安全绳。按这个标准，<code>textUseRHI</code> 已经两头同向了，可以埋；<code>modelUseRHI</code> 在 GL 上还有对比价值，先留。
+  <div class="card warn">
+    <h4>已知问题：secondary 灰度差异（红线）</h4>
+    <p>透明步（blend，混合顺序敏感）与纯深度步（阴影离屏 RT）在 secondary 下存在 ~5% 灰度差异、
+    0 validation error（疑似深度浮点精度，根因待查）。Build 期对这类步标
+    <code>allowParallel = false</code> 暂走串行。<b>这是绕过不是修复</b>——改造阶段 2 里有专项目
+    「secondary 灰度差定位」。</p>
   </div>
 </section>
 
+<!-- ============ 7 DrawList ============ -->
 <section id="s7">
-  <div class="sec-head"><span class="sec-num">08</span><span class="sec-title">鼠标点一下，背后发生了什么</span></div>
+  <div class="sec-head"><span class="sec-num">07</span><span class="sec-title">DrawList：数据驱动录制（v5，与 legacy 并存）</span></div>
+  <p class="lead">原则一句话：<b>Build 做决定，Record 只发射</b>。三段式：Build（主线程填图，惰性资源全部在此）
+  → Record（后端翻译，可并行）→ Submit（一次提交，步序拼接保序）。录制线程只读图、只写自己的命令缓冲——
+  并发安全靠构造排除，不靠锁。</p>
 
-  <p class="lead">这是全仓库最完整的一条链路，跨了 app、render、rhi、驱动四层。它的形状是被物理事实逼出来的：<b>屏幕上的像素在 GPU 上，CPU 不能当场问「这里是什么」。</b></p>
+  <p>DrawList 是<b>线性图</b>：步序即执行序，无自动调度/资源别名/无用步剔除（步上的 reads/writes 位是
+  将来长成真图的种子，屏障与 layout 推导已经用它）。pass 结构正从通用 <code>addStep</code> 向
+  <b>固定步结构</b>收敛（阴影 → 清屏+地面 → 不透明 → 天空 → 透明 → 选中 → UI 回调），固定结构换来可调试性。</p>
 
-  <div class="chain">
-    <div class="cg"><div class="cn">N</div><div class="cb"><span class="lay">app</span>左键抬起 → <code>RenderSystem::onMouseLeftUp</code> → <code>requestPick(x, y)</code>。<span class="gray">只记坐标，不做事。</span></div></div>
-    <div class="cg"><div class="cn">N</div><div class="cb"><span class="lay">render</span><code>m_pickReq.pending = true</code>；坐标从窗口坐标换算到帧缓冲像素。窗口尺寸与帧缓冲尺寸不同时这一步不能省，<b>这就是 <code>InitDesc</code> 要传两套尺寸的原因</b>。</div></div>
-    <div class="cg"><div class="cn">N</div><div class="cb"><span class="lay">render</span><code>CPickPass</code> 把场景画进 <code>m_pickRT</code>，每个物体涂成自己的 ID 颜色。<span class="gray">看着是画面，实际是数据。</span></div></div>
-    <div class="cg"><div class="cn">N+1</div><div class="cb"><span class="lay">rhi</span>回读那 1 个像素。<b>必须等下一帧</b>：这一帧的提交还没完成，现在读会读到上一帧内容。</div></div>
-    <div class="cg"><div class="cn">N+1</div><div class="cb"><span class="lay">render</span>解码 ID → 写 <code>settings.selectedId</code>（0 = 没选中，<code>BaseDraw::GetID</code>）。</div></div>
-    <div class="cg"><div class="cn">N+2</div><div class="cb"><span class="lay">render</span>主 Pass 里那个物体被淡蓝高亮，强度 <code>highlightStrength</code>；悬停走 <code>hoverId</code> + <code>hoverStrength</code>。</div></div>
-  </div>
+  <table>
+    <tr><th>对象</th><th>是什么</th><th>关键点</th></tr>
+    <tr><td class="f">DrawPacket</td><td>一笔绘制 = 一次 draw 的全部输入，纯数据</td>
+      <td><b>72B，布局锁 <code>static_assert</code></b>。5 句柄（pipeline / srb / dynTex / vb / ib）+ 8 个 u32
+      （数量、arena 偏移 uniforms/bones/pushOff/instances）。无 lambda、无对象指针、无惰性路径——
+      句柄在 Build 期已保证有效，Record 期只读，翻译器无字符串、无分配、无查表</td></tr>
+    <tr><td class="f">RenderStep</td><td>一步 = 一个 render pass 实例（或末尾主线程回调段）</td>
+      <td>target / clear / viewport（可选 <code>StepRect</code>，多视口 tile 用）/ writes·reads（<code>ResBit</code>，当前只有
+      <code>RB_Shadow</code>）/ <code>allowParallel</code> / <code>secondaryContents</code> / 步级常量
+      <code>stepPush[128]</code>（本步所有包共用一份）/ 内容二选一：<code>draws</code> 或 <code>callback</code>
+      （长尾 ImGui，恒主线程、仅末尾——<code>freeze()</code> 断言）</td></tr>
+    <tr><td class="f">FrameAllocator</td><td>帧内动态数据集中地，四个区段物化在同一 buffer</td>
+      <td>U（每对象 uniform）/ B（骨骼）/ I（实例）/ P（每对象 push 段）。per-slot 轮转 backing（VK=持久映射，
+      GL=CPU vector 立即上传）；各区 offset 0 预置<b>零块</b>（U=256 / B=6400 / I=64 / P=64），
+      未写入的 packet 退化为零块不崩帧；U/B 区定长块模式（写整块+尾部清零，与 legacy 语义一致）；
+      满载报错一次回落零块。<code>reset()</code> 在 beginFrame 之后调用——此刻该槽 fence 已等待，
+      脏写上一帧在读的区不可能发生</td></tr>
+  </table>
 
-  <p>悬停是同一套再加两层节流：位移阈值（<code>m_hoverLastX/Y</code>）和冷却帧数（<code>m_hoverCooldown</code>）。不节流的话，鼠标每动一像素就要画整张 ID 图——注释里也写了「避免每次 mousemove 都渲染整幅 ID 图」。</p>
+  <p>推送块布局是跨后端契约：<code>[0,64)</code> 步级常量（uViewProj 等，整步一份），
+  <code>[64,128)</code> 每对象段（uColor/uClipPlane/uHighlight）。同一步内 5000 个包不重复复制 128B——
+  步级常量只存一份，每对象只有 push 段偏移。</p>
 
-  <div class="note">
-    <span class="nl">这条链路说明两件事</span>
-    一、<b>回读是架构级成本</b>：任何「点一下看结果」的功能，天然带一到两帧延迟，UI 不能同步等。<br>
-    二、这只是「ID 图拾取」，不是 GPU 查询。以后要做大规模拾取，这条撑不住，得先用 <code>aabb</code> 在 CPU 上做射线求交预筛——包围盒已经在 <code>mesh</code> 里存着，只是现在没接这条路。
-  </div>
+  <h4 class="blk">两条路径并存与资格门禁</h4>
+  <p><code>renderFrame()</code> 每帧先猜资格（<code>graphEligibleThisFrame</code>，稳态判定）：
+  有拾取请求 / 选中 / 悬停命中 / 线框显示模式 / 多视口 / 场景含非 Model 可绘制物（Line/Text 等）/ 后端未接
+  （GL）→ 任一命中，<b>整帧回退 legacy 闭包路径</b>（宁可回退不可近似；两条路径同帧同景逐像素一致是
+  本阶段验收命题）。ScenePass 的 <code>emitSteps</code> 返回 false（内容未覆盖）也会中途直调 legacy 兜底。</p>
+  <table>
+    <tr><th></th><th>legacy（闭包）</th><th>DrawList（数据驱动）</th></tr>
+    <tr><td>开关</td><td class="f">默认 / --graph=0</td><td class="f">--graph=1 且资格通过</td></tr>
+    <tr><td>组装</td><td class="f">appendTasks 产 FrameTask 闭包</td><td class="f">emitSteps 产 RenderStep + DrawPacket</td></tr>
+    <tr><td>uniform</td><td class="f">录制期 setUniform 按名</td><td class="f">Build 期 packStepUniform/packDrawUniform 打包，录制期零字符串</td></tr>
+    <tr><td>并行</td><td class="f">deferred 上下文分段（机制 A）</td><td class="f">secondary 并行翻译（机制 B）</td></tr>
+    <tr><td>归宿</td><td class="f">阶段 3 删除（资格检查随之消失）</td><td class="f">阶段 3 唯一路径（帧图唯一化）</td></tr>
+  </table>
 </section>
 
+<!-- ============ 8 后端差异 ============ -->
 <section id="s8">
-  <div class="sec-head"><span class="sec-num">09</span><span class="sec-title">一个模型是怎么进到显存的</span></div>
-  <p class="lead">从 <code>res/model/duck.dae</code> 到屏幕上的一只鸭子，中间四个文件分工明确。</p>
-
+  <div class="sec-head"><span class="sec-num">08</span><span class="sec-title">两个后端，真实差在这几处</span></div>
+  <p class="lead">GL 后端是「翻译器」：把 Vulkan 语义的显式调用翻译回 GL 状态机；VK 后端是「直译」。
+  去后端化之后 render 层零分支。</p>
   <table>
-    <tr><th>文件</th><th>管什么</th><th>为什么单独存在</th></tr>
-    <tr><td class="mono">model.cpp</td><td>Assimp 读文件 → 节点树 / 网格 / 材质 / 动画</td><td>格式转换与场景图，跟 GPU 无关</td></tr>
-    <tr><td class="mono">model_data.h</td><td>中间数据（顶点、索引、材质参数）</td><td>把「Assimp 的结构」和「引擎的结构」隔开</td></tr>
-    <tr><td class="mono">mesh.cpp</td><td>网格 + <code>aabb</code> 包围盒</td><td>包围盒给 <code>frustumCull</code> 用（模型级保守剔除，像素不变，只省 draw）</td></tr>
-    <tr><td class="mono">mesh_pass.cpp</td><td>把网格真正画出去，两条路径</td><td>它就是 <code>modelUseRHI</code> 分支所在地</td></tr>
+    <tr><th>事项</th><th>OpenGL 3.3</th><th>Vulkan</th></tr>
+    <tr><td>着色器</td><td class="f">res/shaders/（GLSL 直编，无扩展名 vert_xxx/frag_xxx）</td><td class="f">res/shaders_vk/（.vert/.frag → 构建期 glslangValidator 编译为 .spv；管线缓存 res/shaders_vk/pipeline_cache.bin，已 gitignore）</td></tr>
+    <tr><td>uniform</td><td class="f">glUniform 按名（录制期字符串）</td><td class="f">push constant 固定布局 + 绘制数据走 set0 帧内环动态偏移</td></tr>
+    <tr><td>纹理/描述符</td><td class="f">绑纹理单元（GL_TEXTURE0+slot；samplerName 同步采样器 uniform）</td><td class="f">每张纹理自带描述符集（set1..4 各一个槽），绘制期不更新描述符</td></tr>
+    <tr><td>颜色空间</td><td class="f">默认帧缓冲 GL_FRAMEBUFFER_SRGB（Pass 边界自动开关）+ 颜色纹理 GL_SRGB8_ALPHA8</td><td class="f">sRGB 交换链 + Format::RGBA8_SRGB 颜色纹理（由附件格式驱动，setSrgbWrite 是 no-op）</td></tr>
+    <tr><td>Pass 边界状态</td><td class="f">beginRenderPass/endRenderPass 保存/恢复（含 sRGB/视口）——Vulkan 语义的 Pass 不允许泄漏状态给周边</td><td class="f">天然隔离</td></tr>
+    <tr><td>深度语义</td><td class="f">常规 Pass 按 GL 约定；纯深度 Pass（阴影）内部转 Reversed-Z 与 VK 一致</td><td class="f">全局 Reversed-Z（1=近/0=远）</td></tr>
+    <tr><td>帧在飞</td><td class="f">1（无显式帧在飞；DeletionQueue 用 kLagFrames 作安全边际）</td><td class="f">2 个槽位（VulkanFrames：每槽 fence + imageAvailable）</td></tr>
+    <tr><td>多线程录制</td><td class="f">恒串行（deferred 上下文 = 主上下文立即执行；secondary 三件套 no-op）</td><td class="f">deferred 上下文分段 / secondary 并行翻译</td></tr>
+    <tr><td>阴影</td><td colspan="2">两端同一 RHI 路径：ShadowPass → 离屏纯深度 RT（renderTargetDepthTexture）；
+      vert/frag_shadow_rhi 两端着色器目录都有；主场景采样同一张深度图</td></tr>
   </table>
-
-  <p>材质走 <code>PassColor</code> / <code>PassTexture</code>（两个正交的绘制变体），贴图走 <code>image.cpp</code>（stb_image）→ RHI <code>createTexture</code>。<code>PassColor</code> 和 <code>PassTexture</code> 分开，是为了让「纯色 / 贴图」不必在 shader 里做分支——<b>着色器变体比运行期分支便宜。</b></p>
-
-  <p><code>Utf8IOSystem</code> 很不起眼但很关键：Windows 上路径是 GBK，Assimp 要 UTF-8。<b>「中文目录下的模型读不进来」，九成是这里，而不是加载代码。</b></p>
-
-  <div class="warn">
-    <span class="nl">一处迁移期典型写法，收尾时要清</span>
-    <code>model.cpp</code> 里有一处判断是「<code>backend != Vulkan</code> 才做某段后处理」。这类「先假定是 GL、再补 VK 特例」的写法不会报错，但会让两端行为悄悄不同。收尾时应该反过来写成「默认正确 + 例外显式」，否则半年后没人知道哪条是基准。
-  </div>
+  <p class="note">字体/文字两端同一实现：FreeType → SDF 图集 → RHI 纹理。骨骼动画模型 RHI 路径未实现
+  （动画模型不入解析缓存，绘制时跳过并告警）。几何着色器 MoltenVK 不支持，多视口用循环绘制替代。</p>
 </section>
 
+<!-- ============ 9 VK 模块 ============ -->
 <section id="s9">
-  <div class="sec-head"><span class="sec-num">10</span><span class="sec-title">两个后端，真实差在这六处</span></div>
-  <p class="lead">除这六条，其他都应该由契约吸收掉。差在这六条之外，就说明抽象没写到位。</p>
-
-  <div class="chain">
-    <div class="cg"><div class="cn">1</div><div class="cb"><b>overlay 插入点。</b> VK 在 render pass 内、场景之后；GL 在默认帧缓冲、关掉 <code>GL_FRAMEBUFFER_SRGB</code> 之后。<span class="gray">ImGui 的 GL backend 会改全局状态。</span></div></div>
-    <div class="cg"><div class="cn">2</div><div class="cb"><b>回读行序。</b> <code>RenderSystem</code> 里有一行 <code>row = VK ? (127 - cy) : cy</code>。Vulkan 图像原点在上方，回读是倒的。<span class="gray">PPM 导出、拾取、A/B 对比都会撞上。</span></div></div>
-    <div class="cg"><div class="cn">3</div><div class="cb"><b>视口 y 轴。</b> 同样的翻转还出现在视口与拾取坐标，所以这类换算集中写、不要散落——散落就是逐个漏。</div></div>
-    <div class="cg"><div class="cn">4</div><div class="cb"><b>状态是否全局。</b> GL 有 <code>GLStateSnapshot</code>（深度、深度写、混合、剔除、FBO、视口、裁剪、多边形模式、线偏移），进 Pass 存、出 Pass 还原；VK 没有全局状态。</div></div>
-    <div class="cg"><div class="cn">5</div><div class="cb"><b>绑定时机。</b> GL <code>bindTexture</code> 立刻生效；VK 只记「第 slot 个是哪张图」，到 draw 才 <code>vkCmdBindDescriptorSets</code>——<b>拆成两次</b>：set0（帧数据+骨骼）带动态偏移，每绘制必绑；set1..N（纹理）连续相同就跳过。别捆成一次整包绑——set0 偏移每绘制都变，捆在一起会让纹理部分的跳过永远不生效（每绘制实付全部 set 的绑定成本）。</div></div>
-    <div class="cg"><div class="cn">6</div><div class="cb"><b>命令何时执行。</b> GL 的 <code>commandList()</code> 就是主列表本身，调用即刻生效（<code>deferredSubmit = false</code>）；VK 录完才在 <code>endFrame</code> 提交。</div></div>
-  </div>
-
-  <p>第 6 条是唯一一条<b>会悄悄出错</b>的：GL 上如果你录的顺序和提交顺序不一致，画面错乱但不报错。这条已经在契约里写清了——<code>IRHIDevice.h</code> 里「硬约束一：录制顺序必须等于提交顺序」和「硬约束二：一条单元同一时刻只许一个线程录」；而「<b>能不能并行录</b>」不再是后端身份问题，改由 <code>capabilities().maxParallelRecordings</code> 自述，<code>docs/4-RHI接口契约.md</code> 也有对应的一节。</p>
-
-  <p>另外顺带一条不算差异、但常被误认为差异的：<b>Vulkan 的深度范围是 0..1，GL 是 -1..1</b>；<b>Vulkan 的 y 朝下，GL 朝上</b>。投影矩阵要按后端选，这不是 bug，是两套裁剪空间定义。</p>
+  <div class="sec-head"><span class="sec-num">09</span><span class="sec-title">后端模块清单</span></div>
+  <p class="lead">命名约定：<code>Vk*</code> 前缀只属于 Vulkan SDK 类型；引擎自己的类一律 <code>Vulkan*</code> 前缀；
+  RHI 抽象用 <code>I*</code>。看代码能一眼分清「我们的类」和「SDK 对象」。</p>
+  <table>
+    <tr><th>模块</th><th>职责</th></tr>
+    <tr><td class="f">VulkanDevice</td><td>设备主体：实例/物理设备/逻辑设备、队列、资源创建、beginFrame/endFrame、能力查询、DrawList 支持（bindFrameArena / pack*Uniform）</td></tr>
+    <tr><td class="f">VulkanCommandList</td><td>命令录制：primary 本体 + secondary（beginSecondary/executeSecondary），每条上下文按槽位持命令缓冲</td></tr>
+    <tr><td class="f">VulkanFrames</td><td>帧级同步：每槽 in-flight fence + image-available 信号量，槽数默认 2，第 N 帧等第 N−2 帧 fence</td></tr>
+    <tr><td class="f">VulkanSwapchain</td><td>交换链与 present；过期重建走 onResize → beginFrame 返回 false</td></tr>
+    <tr><td class="f">VulkanMemoryAllocator</td><td>显存分配</td></tr>
+    <tr><td class="f">VulkanDescriptors</td><td>描述符集布局/池；set0 帧数据 + 每纹理 set1..4</td></tr>
+    <tr><td class="f">VulkanPipelines</td><td>管线烘焙与缓存（pipeline_cache.bin）</td></tr>
+    <tr><td class="f">VulkanShaderReflect</td><td>SPIR-V 反射：uniform 名→偏移/类型表（pack*Uniform 与 setUniform 同源）</td></tr>
+    <tr><td class="f">VulkanCaps</td><td>DeviceCapabilities 组装（含录制模型三项）</td></tr>
+  </table>
+  <p class="note">GL 后端对应：GLDevice（资源创建/销毁拆在 GLDeviceResources）、GLCommandList、GLProgram。
+  detail/ 是两端共用的内部值对象：DrawList、DeletionQueue、HandleTable、FrameUniformRing、CommandUnitPool。
+  Result.h 已建未接线（欠账，见第 11 节）。</p>
 </section>
 
+<!-- ============ 10 验证设施 ============ -->
 <section id="s10">
-  <div class="sec-head"><span class="sec-num">11</span><span class="sec-title">验证设施，也是架构的一部分</span></div>
-
-  <p class="lead">这个仓库有个不常见的优点：<b>它把「怎么证明自己对」写进了运行时代码</b>，不是只写在文档里。全部走命令行参数（早期是环境变量，已统一改掉），不影响正常跑。</p>
-
+  <div class="sec-head"><span class="sec-num">10</span><span class="sec-title">验证设施，也是架构的一部分</span></div>
+  <p class="lead">每条命令行开关都对应一类回归命题；v5 双轨验证（--graph=0/1 逐字节一致）是当前主验收手段。</p>
   <table>
-    <tr><th>开关 / 设施</th><th>验证什么</th><th>性质</th></tr>
-    <tr><td class="mono">--probe</td><td>第 30 帧回读屏幕采样点（GL）</td><td class="ok">正式调试设施</td></tr>
-    <tr><td class="mono">--dump-frame=N</td><td>第 N 帧导出整帧 PPM（GL/VK 各一份）</td><td class="ok">正式调试设施</td></tr>
-    <tr><td class="mono">--exit-after=N</td><td>跑 N 帧退出，验析构与缓存落盘</td><td class="ok">永久</td></tr>
-    <tr><td class="mono">--resize-at=N</td><td>指定帧改窗口尺寸，测交换链重建</td><td class="ok">永久</td></tr>
-    <tr><td class="mono">--pick-test</td><td>第 40 帧自动在屏幕中心拾取一次</td><td class="ok">永久（D2）</td></tr>
-    <tr><td class="mono">--stress=N / --mt=N</td><td>draw call 压测 / 多线程拆批</td><td class="ok">永久</td></tr>
-    <tr><td class="mono">--anim-demo / --anim</td><td>骨骼动画加载 / 播放</td><td class="ok">永久（E6）</td></tr>
-    <tr><td class="mono">DeviceDesc::enableValidation</td><td>验证层开关（Debug 默认开）</td><td class="ok">永久（A1）</td></tr>
+    <tr><th>开关</th><th>回归命题</th></tr>
+    <tr><td class="f">--graph=0 / --graph=1</td><td>闭包路径 vs DrawList 路径：纯 Model+Sky 场景逐字节一致、0 validation error</td></tr>
+    <tr><td class="f">--mt=N / --mt-stats</td><td>多线程录制：--mt=4 vs --mt=0 逐字节一致（性能数据需关验证层）</td></tr>
+    <tr><td class="f">--dump-frame=N</td><td>第 N 帧整帧导出 PPM（GL→frame_gl.ppm / VK→frame_vk.ppm），双后端比对的基础设施</td></tr>
+    <tr><td class="f">--exit-after=N</td><td>跑 N 帧正常退出：验析构与缓存落盘</td></tr>
+    <tr><td class="f">--resize-at=N</td><td>swapchain 重建回归</td></tr>
+    <tr><td class="f">--probe / --pick-test</td><td>回读采样点 / 自动拾取自检</td></tr>
+    <tr><td class="f">--stress=N / --frame-stats</td><td>draw call 压力 / cull+sort、record 分段计时</td></tr>
+    <tr><td class="f">--shadow-demo / --pbr-demo / --alpha-demo / --viewport-cams 等</td><td>各场景效果回归</td></tr>
   </table>
-
-  <p>门禁脚本 <code>tools/rhi_gate.sh</code> 把它们串成 9 次运行 + 一次分层检查：GL 四跑、VK 五跑。<b>VK 侧标准比 GL 严一档——验证层出现 error 即失败，WARN 不拦。</b> 这个不对称是有意的：VK 的错误最容易被「画面看着还行」掩盖。</p>
-
-  <p>脚本里还有一处真踩过的坑：macOS 上必须把 <code>DYLD_LIBRARY_PATH</code> 显式传给 <code>env</code>，因为部分环境（沙箱 / 硬化运行时）会在 exec 时剥掉继承变量，MoltenVK 找不到 ICD，<code>vkCreateInstance</code> 直接返回 -6。<b>这种坑不可能靠读文档预见，只能写进脚本。</b></p>
+  <p class="note">回读行序差异：VK row0=画面顶 / GL row0=画面底，拾取与 RT 验证设施按后端镜像——
+  契约层待统一（阶段 2「回读行序收口」）。Vulkan 验证层 Debug 构建默认开，走
+  <code>DeviceDesc::enableValidation</code>，无环境变量开关。</p>
 </section>
 
+<!-- ============ 11 边界与路线 ============ -->
 <section id="s11">
-  <div class="sec-head"><span class="sec-num">12</span><span class="sec-title">现在的真实边界，和下一步</span></div>
-  <p class="lead">按当前代码，不按计划。前几轮列过的六条里，四条已经关掉了。</p>
+  <div class="sec-head"><span class="sec-num">11</span><span class="sec-title">真实边界，和 ZW3D 四阶段改造路线</span></div>
+  <p class="lead">目标是嵌入 ZW3D（CAD 产品）。骨架保留，不推倒：Vulkan 语义优先 / 句柄+代际 /
+  能力驱动 / Diligent 式上下文。以下是与该目标对照后确认要改的边界，四阶段路线是重构基准。</p>
 
+  <h4 class="blk">四处结构性妥协（已确认要改）</h4>
+  <ul class="cl">
+    <li><b>双路径并存</b>：<code>renderFrameLegacy</code> + <code>renderFrameDrawList</code>，帧首猜资格
+      （graphEligibleThisFrame）——帧图应唯一化，资格检查是过渡态脚手架。</li>
+    <li><b>setUniform 按名是 GL 遗产倒挂</b>：正确形态是创建期反射 name→offset，录制期只收偏移
+      （Build 期 pack*Uniform 已是这套语义，录制期按名待删）。</li>
+    <li><b>固定 push 布局写进了公共契约</b>（kPushBlockSize 128B 等）——这是产品定位决策，动前先想清楚。</li>
+    <li><b>GL 遗迹</b>：setSrgbWrite、bindTexture 的 samplerName、RenderPassDesc.firstDefaultTargetUse。</li>
+  </ul>
+
+  <h4 class="blk">Type/格式欠账</h4>
+  <p>UniformValue 全 float 存储；VertexFormat 缺 Uint / UNorm8x4 / Half2（枚举只加不改可扩）；
+  Result.h 建了没接线；回读同步阻塞（hover 连续拾取不能卡帧）。</p>
+
+  <h4 class="blk">四阶段路线（重构基准）</h4>
   <table>
-    <tr><th>事</th><th>现状</th><th>说明</th></tr>
-    <tr><td class="nw">命令列表泄漏</td><td class="ok">已结（v3）</td><td>列表持有权改成「单元由设备统一分配」：<code>acquireRecordUnits / recordUnit</code>，上层不再持有列表，也就没有配对销毁这笔账；<code>createCommandList / destroyCommandList</code> 已从契约删除</td></tr>
-    <tr><td class="nw"><code>framebufferId</code></td><td class="ok">已删</td><td>RHI 抽象层不再有 GL 概念直通</td></tr>
-    <tr><td class="nw">纹理槽太少</td><td class="ok">已修</td><td><code>kMaxTexSlots</code> 已是 8，实际可用数按设备上限裁</td></tr>
-    <tr><td class="nw">句柄 id 不回收</td><td class="ok">已修</td><td>复用 + 代际自增已生效；只剩 <code>IRHIDevice.h</code> 那行旧注释没改（细节见第 05 节）</td></tr>
-    <tr><td class="nw">录制顺序契约</td><td class="ok">已写</td><td><code>IRHIDevice.h</code> 两条硬约束 + <code>docs/4-RHI接口契约.md</code> 对应章节</td></tr>
-    <tr><td class="nw">VK 上的阴影</td><td class="no">没有</td><td>不是「待迁」，是「还没写」：<code>shaders_vk</code> 无 shadow 着色器，<code>CShadowPass</code> 在 VK 下被跳过</td></tr>
-    <tr><td class="nw">MRT</td><td class="wait">没有</td><td><code>AttachmentLayout</code> 是单数。做延迟渲染那天必须改成数组 + count，会牵动所有建管线的地方</td></tr>
-    <tr><td class="nw">VK 多视口</td><td class="gray">未查清</td><td>GL 靠 <code>model_multiview.geom</code>；<code>shaders_vk</code> 没有对应着色器。要么没做，要么用了别的路子——需要你确认</td></tr>
-    <tr><td class="nw">GL 真并行录制</td><td class="no">不可能</td><td>永久约束，已写进硬约束二</td></tr>
-    <tr><td class="nw">legacy 路径</td><td class="wait">该收摊</td><td>开关与旧 GL 路径还并存，见第 07 节的纪律</td></tr>
+    <tr><th>阶段</th><th>主题</th><th>内容</th></tr>
+    <tr><td class="f">1</td><td><b>可嵌入性</b></td><td>去单例（RenderSystem → 普通类 Renderer，每文档/视图一实例；灯光/纹理缓存/相机下沉实例或 Scene）+ 设备级错误回调/日志注入 + <code>RHIFactory::createBestDevice</code>（VK 失败自动回退 GL）</td></tr>
+    <tr><td class="f">2</td><td><b>帧同步批</b></td><td>swapchain 资源化（<code>createSwapchain(NativeWindow) → SwapchainHandle</code>，多窗口多视图刚需）、fence/异步回读（hover 每帧拾取不能卡帧）、回读行序收口（统一 row0=top）、secondary 灰度差定位（红线）</td></tr>
+    <tr><td class="f">3</td><td><b>帧图唯一化</b></td><td>DrawList 成唯一路径（删 legacy，资格检查随之消失）+ uniform 反射偏移化（录制期零字符串）</td></tr>
+    <tr><td class="f">4</td><td><b>CAD 特性层</b></td><td>相机相对精度（floating origin，DrawUniforms 改 model-view 语义）、虚线 stipple（线展开加弧长属性）、固定布局去契约化</td></tr>
   </table>
 
-  <p>下一步最该做的不是继续加特性，而是<b>收摊</b>：把已经两头同向的 <code>textUseRHI</code> 埋掉，把没人跑的 legacy 路径逐条删。迁移项目最常见的失败不是迁不动，是<b>迁完一直不收摊，两套路径永远都在</b>，最后谁也不敢删。</p>
+  <h4 class="blk">ZW3D 硬约束（改造的对表）</h4>
+  <p>多文档多视图（多实例多 swapchain）· 大装配（十万级 draw）· hover 连续拾取 · 大坐标 float32 抖动 ·
+  宽线/虚线/剖切质量 · 长会话 TDR 可恢复 · 宿主自有 UI/线程。集成形态未定：倾向「引擎只出 RHI+Pass，
+  Scene/相机/输入宿主全权拥有」——待确认。</p>
 
-  <div class="warn">
-    <span class="nl">一个和代码无关、但必须先定的事</span>
-    代码注释和 <code>check_layers.cmake</code> 引用 <code>docs/ARCHITECTURE_INTERFACES.md</code>（§2.1 / §3.1 / §4.5），还引用了 <code>C1a C1b C5 A1 B1 D4 D5 D7 M3 V3-0 L0 L1</code> 这批条款编号，<b>但仓库里没有这个文件</b>。<br><br>
-    也就是说：最权威的那份架构文档现在不存在，规则只活在注释和这个 HTML 里。要么把这份改名为它，要么在文末附条款索引——建议后者，文件名保持 <code>1-架构设计</code>，把每个编号的意思固定下来。
+  <div class="card">
+    <h4>判断标准（每笔改动先过这一条）</h4>
+    <p>改动是「删全局状态 / 增能力」就安全；「把领域显示逻辑焊进通用层」才叫过拟合。
+    CAD 特性放可绘制对象 / pass 策略层，<b>不进 RHI</b>。</p>
   </div>
-
-  <p>三件「到那天一定逼你改结构」的事，现在不用做，但心里要有数：<b>bindless</b>（句柄从「一个资源一个 id」变成「一段 id」）、<b>自动同步的 Render Graph</b>（四个 Pass 的顺序和屏障从手写变成编译出来）、<b>多线程录制</b>（VK 可以，GL 不可能，这条永久留在契约上）。</p>
 </section>
 
 </main>
-
 <footer>
-  依据当前仓库代码 · 引用只到文件 + 符号名，不写行号（行号会漂移）<br>
-  配套：<code>0-架构图解.html</code> 讲「一帧怎么穿过四层」，这份讲「这个项目具体有什么」
+  图解版见 <a href="架构图解.html">架构图解.html</a>（一屏一个机制）；
+  RHI 录制重写的方案与里程碑见根目录 <a href="../RHI重写方案.html">RHI重写方案.html</a>；
+  历史对比材料 docs/RHI设计对比.html 按需查阅。
 </footer>
-
 </div>
 </body>
 </html>
