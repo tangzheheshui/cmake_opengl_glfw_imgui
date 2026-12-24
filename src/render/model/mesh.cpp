@@ -65,6 +65,17 @@ bool Mesh::emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRende
     return m_pass ? m_pass->emitShadowPacket(list, slot, device, shadowPipeline, lightVP, matModel)
                   : false;
 }
+bool Mesh::emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                               const Matrix& viewProj, const std::vector<Matrix>& matModel, int style) {
+    return m_pass ? m_pass->emitSelectionPacket(list, slot, device, viewProj, matModel, style)
+                  : false;
+}
+bool Mesh::emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                          rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj,
+                          const std::vector<Matrix>& matModel, uint16_t pickID) {
+    return m_pass ? m_pass->emitPickPacket(list, slot, device, pickPipeline, viewProj, matModel, pickID)
+                  : false;
+}
 
 bool Mesh::drawSelection(rhi::IDeviceContext* cmd, const Matrix& viewProj,
                             const std::vector<Matrix>& matModel, int style) {

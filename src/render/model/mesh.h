@@ -45,6 +45,11 @@ public:
     bool emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                           rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP,
                           const std::vector<Matrix>& matModel);
+    bool emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                             const Matrix& viewProj, const std::vector<Matrix>& matModel, int style);
+    bool emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                        rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj,
+                        const std::vector<Matrix>& matModel, uint16_t pickID);
     // D8 扩展：选中效果叠加层（描边/线框）
     bool drawSelection(rhi::IDeviceContext* cmd, const Matrix& viewProj,
                           const std::vector<Matrix>& matModel, int style);

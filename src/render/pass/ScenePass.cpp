@@ -399,5 +399,19 @@ bool ScenePass::emitSteps(rhi::DrawList& list, rhi::IRenderDevice* device,
     // ⑤ 透明（排序已定；blend 变体由 emitScenePacket 的 opacity 判定走）
     list.stepMutable(rhi::SS_Transparent).allowParallel = false;   // blend 混合顺序敏感：secondary 有差异，串行
     if (emitList(transparent, rhi::SS_Transparent)) return true;
+    // ⑥ 选中叠加（drawSelectionOverlay 的 emit 版：描边/线框包进 SS_Selection，
+    //    load 语义零块步——附件/深度全保留，同 legacy 的 rpLoad 任务）
+    if (settings->selectedId != 0 && settings->selectionStyle >= 1) {
+        for (auto& obj : drawList) {
+            if (obj->GetID() != settings->selectedId) continue;
+            if (auto model = std::dynamic_pointer_cast<Model>(obj)) {
+                if (!model->emitSelectionPacket(list, rhi::SS_Selection, device, tileVP,
+                                                settings->selectionStyle)) {
+                    return true;   // 未覆盖 → 整帧回退
+                }
+            }
+            break;   // 同 drawSelectionOverlay：只取第一个命中
+        }
+    }
     return true;
 }

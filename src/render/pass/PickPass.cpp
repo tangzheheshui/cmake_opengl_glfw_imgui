@@ -140,6 +140,64 @@ bool PickPass::appendTasks(std::vector<FrameTask>& out,
     return true;
 }
 
+// ---- v5 DrawList：appendTasks 的 Build 版（CPU 侧节流/自检逐行同源）----
+// GPU 段 = SS_Pick 槽一个 render pass 实例（ID 图 RT + 清屏 0 + ID 色直出包）。
+// 返回 false = 资源不可用 → 整帧回退闭包路径。
+bool PickPass::emitSteps(rhi::DrawList& list, rhi::IRenderDevice* device, Scene* scene,
+                         RenderSettings* settings) {
+    const bool selfTest = settings->pickTest;
+    if (!device) return false;
+
+    // 回读节奏：上一帧渲染的 ID 图，本帧分发后回读（与 appendTasks 同契约）
+    m_readbackArmed = m_pickReq.rendered;
+
+    // settings.pickTest：第 40 帧自动在屏幕中心拾取一次（场景稳定后）
+    if (selfTest && !m_pickReq.pending && !m_pickReq.rendered && ++m_selfTestFrame == 40) {
+        requestPick(m_windowW / 2.0, m_windowH * 0.55);   // 鸭子群中心附近
+    }
+    // D8 悬停拾取（节流）：同 appendTasks
+    if (settings->hoverEnabled && !m_pickReq.pending && !m_pickReq.rendered
+        && m_hoverLastX > -1e8 && --m_hoverCooldown <= 0) {
+        const double dx = m_hoverLastX - m_lastHoverX;
+        const double dy = m_hoverLastY - m_lastHoverY;
+        if (dx * dx + dy * dy > 9.0) {
+            m_lastHoverX = m_hoverLastX;
+            m_lastHoverY = m_hoverLastY;
+            m_hoverCooldown = 6;
+            requestPick(m_hoverLastX, m_hoverLastY, /*isHover=*/true);
+        }
+    }
+    if (!m_pickReq.pending) return true;   // 无渲染需求：SS_Pick 留空槽（分发期跳过）
+
+    ensureResources(device);
+    if (!m_pickPipeline.valid() || !m_pickRT.valid()) {
+        m_pickReq.pending = false;
+        return false;
+    }
+    const Matrix mtxVP = scene->GetActiveCamera()
+        ? scene->GetActiveCamera()->GetVPMatrix() : Matrix();
+
+    rhi::RenderStep& st = list.stepMutable(rhi::SS_Pick);
+    st.target       = m_pickRT;
+    st.clearColor   = true;
+    st.clearDepth   = true;
+    st.clearColorValue[0] = 0.0f;   // 清屏 = 无命中（a=0 与对象 a=1 区分）
+    st.clearColorValue[1] = 0.0f;
+    st.clearColorValue[2] = 0.0f;
+    st.clearColorValue[3] = 0.0f;
+    for (auto& obj : scene->GetObjs()) {
+        auto model = std::dynamic_pointer_cast<Model>(obj);
+        if (model) {
+            if (!model->emitPickPacket(list, rhi::SS_Pick, device, m_pickPipeline, mtxVP)) {
+                return false;
+            }
+        }
+    }
+    m_pickReq.pending  = false;
+    m_pickReq.rendered = true;
+    return true;
+}
+
 // ---- stage 1: 回读 + 解码（主线程；renderFrame 在分发后调用）----
 void PickPass::collectResult(rhi::IRenderDevice* device, Scene* scene, RenderSettings* settings) {
     const bool selfTest = settings->pickTest;

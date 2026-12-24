@@ -67,8 +67,8 @@ bool Model::drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadow
     return true;
 }
 
-// v5：帧图 emit——draw/drawShadow 的 Build 版。选中/悬停实例分拆（E7）不在此
-// 展开：分发器遇选中/悬停状态整帧回退闭包路径（阶段 2 再迁移）。
+// v5：帧图 emit——draw 的 Build 版。选中/悬停 tint 效果（styles 0/3）与
+// E7 实例分拆在此逐行同源（描边/线框样式走 SS_Selection 叠加槽）。
 bool Model::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                             const Matrix& viewProj) {
     uint32_t flags = getLightOpen() ? DrawOption::LIGHT_OPEN : 0;
@@ -79,9 +79,51 @@ bool Model::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRende
             opacity = std::min(opacity, rs.settings().xrayOpacity);
         }
     }
+
+    // D8/E7：选中/悬停效果位与实例分拆（与 draw() 逐行同源）
+    int effInstance = -1;
+    uint32_t effFlags = 0;
+    {
+        auto& rs = RenderSystem::getInstance();
+        const int selStyle = rs.settings().selectionStyle;
+        const bool tintStyle = (selStyle == 0 || selStyle == 3);   // 描边/线框由叠加层负责
+        if (rs.settings().selectedId == GetID() && rs.settings().highlightStrength > 0.0f) {
+            effInstance = rs.settings().selectedInstance;
+            if (tintStyle) effFlags = DrawOption::DRAW_HIGHLIGHT;
+        } else if (rs.settings().hoverEnabled && rs.settings().hoverId == GetID()
+                   && rs.settings().hoverStrength > 0.0f && tintStyle) {
+            effInstance = rs.settings().hoverInstance;
+            effFlags = DrawOption::DRAW_HOVER;   // 悬停提示（未选中时才显示）
+        }
+    }
+    const uint32_t baseFlags = flags & ~uint32_t(DrawOption::DRAW_HIGHLIGHT | DrawOption::DRAW_HOVER);
+    const uint32_t effFlagsFull = baseFlags | effFlags;
+
+    const bool needSplit = (effFlags != 0) && effInstance >= 0
+                           && effInstance < static_cast<int>(m_vec_modelMat.size());
     for (auto mesh : m_mesh) {
         mesh->setBoneMat(m_FinalBoneMatrices);
-        if (!mesh->emitScenePacket(list, slot, device, viewProj, m_vec_modelMat, flags, opacity)) {
+        if (!needSplit) {
+            // 整组一笔（无实例效果 / 效果作用于整组 / 描边线框样式）
+            if (!mesh->emitScenePacket(list, slot, device, viewProj, m_vec_modelMat,
+                                       effFlags ? effFlagsFull : baseFlags, opacity)) {
+                return false;
+            }
+            continue;
+        }
+        // E7：分两包——其余实例（无效果）+ 效果实例（高亮/悬停）；包序=绘制序
+        std::vector<Matrix> others;
+        others.reserve(m_vec_modelMat.size() - 1);
+        for (int i = 0; i < static_cast<int>(m_vec_modelMat.size()); ++i) {
+            if (i != effInstance) others.push_back(m_vec_modelMat[i]);
+        }
+        if (!others.empty()) {
+            if (!mesh->emitScenePacket(list, slot, device, viewProj, others, baseFlags, opacity)) {
+                return false;
+            }
+        }
+        std::vector<Matrix> one{m_vec_modelMat[static_cast<size_t>(effInstance)]};
+        if (!mesh->emitScenePacket(list, slot, device, viewProj, one, effFlagsFull, opacity)) {
             return false;
         }
     }
@@ -92,6 +134,28 @@ bool Model::emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRend
                              rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP) {
     for (auto mesh : m_mesh) {
         if (!mesh->emitShadowPacket(list, slot, device, shadowPipeline, lightVP, m_vec_modelMat)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// drawSelection 的 Build 版（SS_Selection 槽；管线惰性创建在 MeshPass 侧同款）
+bool Model::emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                                const Matrix& viewProj, int style) {
+    for (auto mesh : m_mesh) {
+        if (!mesh->emitSelectionPacket(list, slot, device, viewProj, m_vec_modelMat, style)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// drawPick 的 Build 版（SS_Pick 槽；pickID = GetID()，同 Model::drawPick）
+bool Model::emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                           rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj) {
+    for (auto mesh : m_mesh) {
+        if (!mesh->emitPickPacket(list, slot, device, pickPipeline, viewProj, m_vec_modelMat, GetID())) {
             return false;
         }
     }

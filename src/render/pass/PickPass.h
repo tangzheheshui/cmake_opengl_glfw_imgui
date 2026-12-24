@@ -6,6 +6,7 @@
 #pragma once
 
 #include "rhi/RhiTypes.h"
+#include "rhi/detail/DrawList.h"
 #include "Pass.h"
 
 class Scene;
@@ -26,6 +27,10 @@ public:
     bool appendTasks(std::vector<FrameTask>& out,
                      rhi::IRenderDevice* device, Scene* scene,
                      RenderSettings* settings) override;
+    // v5 DrawList：appendTasks 的 Build 版（同一套 CPU 侧节流/自检逻辑 +
+    // ID 图步产包进 SS_Pick 槽）。返回 false = 拾取资源不可用 → 整帧回退闭包。
+    bool emitSteps(rhi::DrawList& list, rhi::IRenderDevice* device, Scene* scene,
+                   RenderSettings* settings);
     // 回读 + 解码对象 ID（主线程；无待回读时空转）
     void collectResult(rhi::IRenderDevice* device, Scene* scene, RenderSettings* settings);
     // v5：本帧是否有待渲染的拾取请求（图路径未接拾取 → 分发器遇之回退闭包路径）

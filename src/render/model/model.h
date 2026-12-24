@@ -83,6 +83,12 @@ public:
                          const Matrix& viewProj);
     bool emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                           rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP);
+    // drawSelection 的 Build 版（SS_Selection 槽）
+    bool emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                             const Matrix& viewProj, int style);
+    // drawPick 的 Build 版（SS_Pick 槽；pickID = GetID()；pick 管线归 PickPass）
+    bool emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                        rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj);
     virtual void update() override;
     virtual void getDebugPoint(std::vector<glm::vec3> &vertices, std::vector<unsigned int> &indices) override;
     virtual bool isClick(const glm::vec3 &worldStart, const glm::vec3 &worldEnd, float &fDeep) override;

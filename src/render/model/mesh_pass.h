@@ -48,6 +48,13 @@ public:
     bool emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                           rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP,
                           const std::vector<Matrix>& matModel);
+    // drawSelection 的 Build 版（描边 hull / 线框叠加；管线惰性创建同款）
+    bool emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                             const Matrix& viewProj, const std::vector<Matrix>& matModel, int style);
+    // drawPick 的 Build 版（ID 色直出进拾取 RT；pick 管线归 PickPass）
+    bool emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                        rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj,
+                        const std::vector<Matrix>& matModel, uint16_t pickID);
 protected:
     void ensureGpuResources(rhi::IRenderDevice* device);   // 惰性创建 RHI 资源
     bool ensureAnimResources(rhi::IRenderDevice* device);  // E6：骨骼资源独立惰性建

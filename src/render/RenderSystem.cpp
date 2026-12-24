@@ -179,12 +179,11 @@ bool RenderSystem::drawListEligibleThisFrame() const {
     };
     if (!m_rhiDevice) return diag("无设备");
     if (!m_rhiDevice->supportsDrawList()) return diag("后端未接 DrawList");
-    if (m_pickPass.hasPendingRequest()) return diag("有拾取请求");
     const RenderSettings& st = m_settings;
     if (st.displayMode != 0) return diag("线框显示模式");
     if (st.viewportCount > 1) return diag("多视口");
-    if (st.selectedId != 0) return diag("有选中");
-    if (st.hoverEnabled && st.hoverId != 0) return diag("有悬停");
+    // 拾取段（SS_Pick）、选中叠加（SS_Selection）与悬停 tint（E7 实例分拆）
+    // 已 emit，不再门禁拦截
     if (!mCurScene) return diag("无场景");
     // 非 Model 可绘制物不再门禁拦截：Line/Text 已 emit（BaseDraw::emitScenePacket
     // 虚分发），未覆盖类型由 emit 返回 false 在 emitSteps 内整帧回退——门禁与
@@ -199,6 +198,11 @@ void RenderSystem::renderFrameDrawList() {
     m_rhiDevice->bindFrameAllocator(m_drawList.allocator);   // 本槽位后备 + 四区配置
 
     auto cam = mCurScene->GetActiveCamera();
+    // ⓪ 拾取段（有请求才有内容；CPU 侧节流/自检与 legacy appendTasks 同源）
+    if (!m_pickPass.emitSteps(m_drawList, m_rhiDevice, mCurScene.get(), &m_settings)) {
+        renderFrameLegacy();
+        return;
+    }
     m_shadowPass.emitSteps(m_drawList, m_rhiDevice, mCurScene.get(), &m_settings);
     if (!m_scenePass.emitSteps(m_drawList, m_rhiDevice, mCurScene.get(), &m_settings, cam)) {
         // 内容未覆盖（非 Model 可绘制物）→ 本帧整体回退闭包组装（直调，不再入

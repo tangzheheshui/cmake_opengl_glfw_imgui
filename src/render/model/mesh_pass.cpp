@@ -1003,6 +1003,164 @@ bool MeshPass::emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IR
     return true;
 }
 
+// drawSelection 的 Build 版（管线/资源惰性创建与 drawSelection 逐行同款；
+// uniform 进步常量/每对象块，实例/骨骼进 arena）。
+bool MeshPass::emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                                   const Matrix& viewProj, const std::vector<Matrix>& matModel, int style) {
+    if (!device) return false;
+    ensureGpuResources(device);
+    if (!m_rhiVB.valid() || !m_rhiIB.valid()) return false;
+    if (matModel.empty()) return false;
+
+    const bool anim = hasBones();
+    const bool wireStyle = (style != 1) || anim;   // 动画模型一律线框（同 drawSelection）
+
+    if (!wireStyle) {
+        // ---- 描边（inverted hull）----
+        if (!m_rhiOutlinePipeline.valid()) {
+            rhi::GraphicsPipelineDesc odesc;
+            odesc.shaders = {
+                { rhi::ShaderStage::Vertex,   "vert_outline_rhi" },
+                { rhi::ShaderStage::Fragment, "frag_outline_rhi" },
+            };
+            odesc.vertexLayout = _lastPipelineDesc.vertexLayout;
+            odesc.primitive = rhi::PrimitiveType::Triangles;
+            odesc.cull      = rhi::CullMode::Front;          // 只画背面 → 轮廓
+            odesc.depth     = { true, false };               // 深度只读：被遮挡处不出描边
+            odesc.blend     = { false };
+            odesc.attachment.samples = RenderSystem::mainTargetSamples(device);   // V3-15 契约
+            m_rhiOutlinePipeline = device->createPipelineState(odesc);
+            if (!m_rhiOutlinePipeline.valid()) {
+                ENGINE_LOG_WARN_ONCE("[SEL] outline pipeline creation failed");
+                return false;
+            }
+        }
+    } else {
+        // ---- 线框叠加 ----
+        if (anim && !m_rhiWirePipelineAnim.valid()) {
+            if (!ensureAnimResources(device)) return false;
+            rhi::GraphicsPipelineDesc wdesc = _animPipelineDesc;
+            wdesc.shaders = {
+                { rhi::ShaderStage::Vertex,   "vert_wireframe_rhi_anim" },
+                { rhi::ShaderStage::Fragment, "frag_wireframe_rhi" },
+            };
+            wdesc.vertexLayout.stride = 16 * sizeof(float);
+            wdesc.vertexLayout.attributes = {
+                { 0, rhi::VertexFormat::Float3, 0,  false },
+                { 1, rhi::VertexFormat::Float3, 12, false },
+                { 2, rhi::VertexFormat::Float2, 24, false },
+                { 3, rhi::VertexFormat::Float4, 32, false },
+                { 4, rhi::VertexFormat::Float4, 48, false },
+                { 5, rhi::VertexFormat::Float4, 0,  true },
+                { 6, rhi::VertexFormat::Float4, 16, true },
+                { 7, rhi::VertexFormat::Float4, 32, true },
+                { 8, rhi::VertexFormat::Float4, 48, true },
+            };
+            wdesc.primitive = rhi::PrimitiveType::Triangles;
+            wdesc.cull      = rhi::CullMode::None;
+            wdesc.depth     = { true, false };
+            wdesc.blend     = { false };
+            wdesc.raster.polygonMode = rhi::PolygonMode::Line;
+            m_rhiWirePipelineAnim = device->createPipelineState(wdesc);
+            if (!m_rhiWirePipelineAnim.valid()) {
+                ENGINE_LOG_WARN_ONCE("[SEL] anim wire pipeline creation failed");
+                return false;
+            }
+        }
+        if (!anim && !m_rhiSelWirePipeline.valid()) {
+            rhi::GraphicsPipelineDesc wdesc;
+            wdesc.shaders = {
+                { rhi::ShaderStage::Vertex,   "vert_wireframe_rhi" },
+                { rhi::ShaderStage::Fragment, "frag_wireframe_rhi" },
+            };
+            wdesc.vertexLayout = _lastPipelineDesc.vertexLayout;
+            wdesc.primitive = rhi::PrimitiveType::Triangles;
+            wdesc.cull      = rhi::CullMode::None;
+            wdesc.depth     = { true, false };
+            wdesc.blend     = { false };
+            wdesc.raster.polygonMode = rhi::PolygonMode::Line;
+            wdesc.attachment.samples = RenderSystem::mainTargetSamples(device);   // V3-15 契约
+            m_rhiSelWirePipeline = device->createPipelineState(wdesc);
+            if (!m_rhiSelWirePipeline.valid()) {
+                ENGINE_LOG_WARN_ONCE("[SEL] wire pipeline creation failed");
+                return false;
+            }
+        }
+    }
+    const rhi::PipelineStateHandle pipe = wireStyle
+        ? (anim ? m_rhiWirePipelineAnim : m_rhiSelWirePipeline)
+        : m_rhiOutlinePipeline;
+    if (!pipe.valid()) return false;
+
+    rhi::RenderStep& st = list.stepMutable(slot);
+    device->packStepUniform(pipe, "uViewProj",
+                            rhi::UniformValue::fromMat4(glm::value_ptr(Matrix::toMatrix(viewProj))), st);
+
+    rhi::DrawPacket p{};
+    p.pipeline      = pipe;
+    p.vb            = anim ? m_rhiVBAnim : m_rhiVB;
+    p.ib            = m_rhiIB;
+    p.indexCount    = static_cast<uint32_t>(m_mesh_data->indices.size());
+    p.instanceCount = static_cast<uint32_t>(matModel.size());
+    p.instances     = list.allocator.allocInstances(matModel.data(),
+                          static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
+    if (anim) {
+        if (!ensureAnimResources(device)) return false;
+        p.bones = list.allocator.allocBones(m_matBone->data(),
+                                         static_cast<uint32_t>(boneCount() * sizeof(glm::mat4)));
+    }
+    {   // 每对象 push 段：描边宽度（uClipPlane 复用，同 drawSelection）+ 描边色
+        const glm::vec4 selColor = selectionColorOf();
+        uint8_t block[rhi::kPushObjectSize] = {};
+        bool any = false;
+        if (!wireStyle) {
+            const float outlineParams[4] = { 0.035f, 0.0f, 0.0f, 0.0f };   // x=描边宽度（世界单位）
+            any |= device->packDrawUniform(pipe, "uClipPlane",
+                                           rhi::UniformValue::fromVec4(outlineParams), block);
+        }
+        any |= device->packDrawUniform(pipe, "uColor",
+                                       rhi::UniformValue::fromVec4(glm::value_ptr(selColor)), block);
+        if (any) p.pushOff = list.allocator.allocPush(block, sizeof(block));
+    }
+    st.draws.push_back(std::move(p));
+    return true;
+}
+
+// drawPick 的 Build 版（ID 色直出进拾取 RT；sRGB 编码还原约定与 drawPick 一致）
+bool MeshPass::emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                              rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj,
+                              const std::vector<Matrix>& matModel, uint16_t pickID) {
+    if (!device || !pickPipeline.valid()) return false;
+    ensureGpuResources(device);
+    if (!m_rhiVB.valid() || !m_rhiIB.valid()) return false;
+    if (matModel.empty()) return false;
+
+    rhi::RenderStep& st = list.stepMutable(slot);
+    device->packStepUniform(pickPipeline, "uViewProj",
+                            rhi::UniformValue::fromMat4(glm::value_ptr(Matrix::toMatrix(viewProj))), st);
+
+    rhi::DrawPacket p{};
+    p.pipeline      = pickPipeline;
+    p.vb            = m_rhiVB;
+    p.ib            = m_rhiIB;
+    p.indexCount    = static_cast<uint32_t>(m_mesh_data->indices.size());
+    p.instanceCount = static_cast<uint32_t>(matModel.size());
+    p.instances     = list.allocator.allocInstances(matModel.data(),
+                          static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
+    {   // ID 编码 → uPickColor（pick RT 为 sRGB 格式：byte→linear→byte 恒等）
+        const float r = color::srgbToLinear(static_cast<float>(pickID & 0xFF) / 255.0f);
+        const float g = color::srgbToLinear(static_cast<float>((pickID >> 8) & 0xFF) / 255.0f);
+        const float pickColor[4] = { r, g, 0.0f, 1.0f };
+        uint8_t block[rhi::kPushObjectSize] = {};
+        if (device->packDrawUniform(pickPipeline, "uPickColor",
+                                    rhi::UniformValue::fromVec4(pickColor), block)) {
+            p.pushOff = list.allocator.allocPush(block, sizeof(block));
+        }
+    }
+    st.draws.push_back(std::move(p));
+    return true;
+}
+
 bool MeshPass::drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadowPipeline,
                              const Matrix& lightVP, const std::vector<Matrix>& matModel) {
     auto& rs = RenderSystem::getInstance();

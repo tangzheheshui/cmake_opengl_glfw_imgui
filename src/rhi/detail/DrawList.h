@@ -59,12 +59,13 @@ enum ResBit : uint32_t {
 
 // ---- 固定 pass 槽位（顺序即执行序；空槽在分发期跳过）----
 enum StepSlot : uint32_t {
-    SS_Shadow      = 0,   // ① 阴影 RT（纯深度；writes=RB_Shadow）
+    SS_Pick        = 0,   // ⓪ 拾取 ID 图（有请求才有内容；空槽跳过不开 pass）
+    SS_Shadow      = 1,   // ① 阴影 RT（纯深度；writes=RB_Shadow）
     SS_Ground,             // ② 清屏 + 地面（本帧首个默认帧缓冲步）
     SS_Opaque,             // ③ 不透明（secondary 并行翻译的主战场）
     SS_Sky,                // ④ 天空盒（单包步，整块步常量）
     SS_Transparent,        // ⑤ 透明（blend 序敏感）
-    SS_Selection,          // ⑥ 选中叠加（emit 未接，预留槽位）
+    SS_Selection,          // ⑥ 选中叠加（描边/线框；空槽跳过）
     SS_Overlay,            // ⑦ UI 回调（恒主线程、恒末尾——结构性保证）
     SS_Count
 };
