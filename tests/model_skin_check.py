@@ -22,6 +22,7 @@ TH_LEG = 1.30        # y<0.60（小腿/膝区）
 TH_ALL = 1.45        # y<0.96（含髋区）整体上限
 TH_ARM = 1.30        # 臂区（|x|>0.19 且 y>0.96，肩肘腕全程）
 TH_COMPRESS = 0.50   # 任意边压缩下限（修复前实测 0.42，修复后 0.56）
+TH_SOLE_CLEARANCE = 0.002  # 步态循环鞋底最低 y（旧 hipY 0.95-0.03 时实测 -0.029 穿地）
 
 def parse_glb(data):
     assert data[:4] == b'glTF', 'not a GLB'
@@ -74,6 +75,9 @@ def m_apply(m, p):
     return (m[0]*p[0] + m[1]*p[1] + m[2]*p[2] + m[3],
             m[4]*p[0] + m[5]*p[1] + m[6]*p[2] + m[7],
             m[8]*p[0] + m[9]*p[1] + m[10]*p[2] + m[11])
+
+def clip_name_is_walk(name):
+    return 'walk' in name.lower()
 
 def main():
     gltf, blob = parse_glb(GLB_PATH.read_bytes())
@@ -199,10 +203,13 @@ def main():
     fails = []
     n_phases = 8
     report = []
+    # 地面净空用顶点集：鞋（静止 y<0.10 的最低一圈，即脚底）
+    sole_idx = [i for i in range(len(pos)) if pos[i][1] < 0.02]
     for clip in clips:
         worst = {'ankle': (0, None), 'leg': (0, None), 'all': (0, None),
                  'arm': (0, None)}
         min_compress = 1.0
+        sole_min_y = 1e9
         for ph in range(n_phases):
             t = clip['dur'] * ph / n_phases
             sk = skin_all(skin_matrices(clip['sample'](t)))
@@ -216,6 +223,10 @@ def main():
                     worst[z] = (r, ymid)
                 if r < min_compress:
                     min_compress = r
+            if clip_name_is_walk(clip['name']):
+                for si in sole_idx:
+                    if sk[si][1] < sole_min_y:
+                        sole_min_y = sk[si][1]
         clip_name = clip['name']
         zones = (('ankle', f'踝区 y<0.30', TH_ANKLE),
                  ('leg', '小腿/膝 y<0.60', TH_LEG),
@@ -232,6 +243,14 @@ def main():
                       f'阈值 ≥{TH_COMPRESS:.2f}  [{"OK" if c >= TH_COMPRESS else "FAIL"}]')
         if c < TH_COMPRESS:
             fails.append(f'[{clip_name}] 压缩 {c:.3f} < {TH_COMPRESS:.2f}')
+        # 地面净空：步态循环里鞋底不得穿透地面（y<0），且保留 ≥2mm 净空
+        if clip_name_is_walk(clip_name) and sole_idx:
+            ok = sole_min_y >= TH_SOLE_CLEARANCE
+            report.append(f'  [{clip_name:<4}] 地面净空(鞋底最低y)      {sole_min_y:+.4f}  '
+                          f'阈值 ≥{TH_SOLE_CLEARANCE:+.2f}  [{"OK" if ok else "FAIL"}]')
+            if not ok:
+                fails.append(f'[{clip_name}] 鞋底穿地：最低 y {sole_min_y:+.4f} < '
+                             f'{TH_SOLE_CLEARANCE:+.2f}（hipY 基线/振幅过大）')
 
     print(f'资产: {GLB_PATH.name}  顶点={len(pos)} 骨骼={len(joint_nodes)} '
           f'片段={[c["name"] for c in clips]}  采样相位={n_phases}')
