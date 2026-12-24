@@ -1,0 +1,53 @@
+#version 330 core
+// E6 骨骼动画 color 路径（无贴图材质）：属性布局与 vert_model_anim 完全一致
+// （MeshPass 动画交错 VB：pos0 + normal1 + uv2 + boneIds3 + weights4 + 实例矩阵5..8），
+// 输出为分离变量，与 frag_model_color（pFragPos/pNormal/vClipDistance）对接。
+// 历史：GL 侧动画 color 路径此前请求的 vert_model_anim_color 一直缺失，
+// 旧文件 vert_model_color_anim 是 legacy 布局（ivec4 骨骼 id、无实例矩阵），
+// 与 RHI 交错 VB 不兼容。cesiumman 自带贴图走纹理路径，从未暴露此缺口。
+layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec3 aNormal;
+layout (location = 2) in vec2 aTexCoord;   // 布局占位（color 路径不使用）
+layout (location = 3) in vec4 aBoneIds;
+layout (location = 4) in vec4 aWeights;
+layout (location = 5) in mat4 aInstanceMatrix;
+
+const int MAX_BONES = 100;
+const int MAX_BONE_INFLUENCE = 4;
+
+uniform mat4 uViewProj;
+uniform mat4 uFinalBonesMatrices[MAX_BONES];
+uniform vec4 uClipPlane;   // D7：xyz 法线，w 距离；与 vert_model_anim 保持接口一致
+
+out vec3 pFragPos;
+out vec3 pNormal;
+out float vClipDistance;
+
+void main()
+{
+    vec4 totalPosition = vec4(0.0);
+    vec3 localNormal = vec3(0.0);
+    bool anyBone = false;
+
+    for(int i = 0 ; i < MAX_BONE_INFLUENCE ; i++) {
+        int boneIndex = int(aBoneIds[i] + 0.5);
+        if(boneIndex < 0)
+            continue;
+        if(boneIndex >= MAX_BONES) {
+            break;
+        }
+        anyBone = true;
+        totalPosition += uFinalBonesMatrices[boneIndex] * vec4(aPos, 1.0) * aWeights[i];
+        // 法线用骨骼矩阵的 3x3（不含平移）加权
+        localNormal += mat3(uFinalBonesMatrices[boneIndex]) * aNormal * aWeights[i];
+    }
+    if (!anyBone) {
+        totalPosition = vec4(aPos, 1.0);   // 无骨骼权重：原位（bind pose）
+        localNormal = aNormal;
+    }
+
+    pFragPos = (aInstanceMatrix * totalPosition).xyz;
+    vClipDistance = dot(vec4(pFragPos, 1.0), uClipPlane);
+    pNormal = mat3(transpose(inverse(aInstanceMatrix))) * normalize(localNormal);
+    gl_Position = uViewProj * aInstanceMatrix * totalPosition;
+}

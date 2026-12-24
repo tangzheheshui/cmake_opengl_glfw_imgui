@@ -31,7 +31,7 @@ void DebugPanel::draw(RenderSettings& settings, const rhi::IRenderDevice* device
         // 开发验证设施走 --xxx 命令行参数，面板不再展示
         static bool animDemo = false;
         if (ImGui::MenuItem("骨骼动画角色", nullptr, &animDemo)) {
-            SceneDemo::setAnimatedDemo(animDemo);   // E6：UI 开关加载/隐藏 cesiumman
+            SceneDemo::setAnimatedDemo(animDemo);   // E6：UI 开关加载/隐藏骨骼动画角色
         }
         ImGui::MenuItem("播放动画", nullptr, &settings.animationEnabled);   // 关=静态 bind pose
         ImGui::Separator();

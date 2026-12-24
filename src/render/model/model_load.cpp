@@ -289,10 +289,15 @@ void Model::processMaterial(const aiScene* scene) {
             aiColor4D color(0.0, 0.0, 0.0, ambient.a);
             if (ambient == color) {
                 tmpMat->ambient = tmpMat->diffuse;
-            } 
+            }
             else {
                 tmpMat->ambient = {ambient.r, ambient.g, ambient.b, ambient.a};
             }
+        }
+        else {
+            // glTF/glb 等格式根本不导出 ambient 属性（读取失败）：同样回退 diffuse。
+            // 否则 Material 默认 ambient=0，光锥外区域只剩 ambient 项 → 模型纯黑剪影。
+            tmpMat->ambient = tmpMat->diffuse;
         }
         
         if(AI_SUCCESS == aiGetMaterialColor(mat, AI_MATKEY_COLOR_SPECULAR, &specular)) {

@@ -151,7 +151,7 @@ void build(int argc, char** argv, const std::string& rootPath) {
     if (const char* v = argValue(argc, argv, "viewports")) settings.viewportCount = std::atoi(v);  // C2：2/4 分屏
     const auto texPath = engine::fs::pathFromUtf8(rootPath) / "res" / "textures";
 
-    // 骨骼动画（--anim-demo）：加载 cesiumman.glb（人形机器人）
+    // 骨骼动画（--anim-demo）：加载 character_rigged.glb（参数化人形角色）
     if (argValue(argc, argv, "anim-static")) {
         RenderSystem::getInstance().settings().animationEnabled = false;   // 静态 bind pose 调试
     }

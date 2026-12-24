@@ -33,7 +33,7 @@ uniform float uOpacity;    // D3：不透明度（1 = 不透明；<1 走 blend �
 void main()
 {
     if (vClipDistance < 0.0) discard;   // D7：剖切
-    vec3 result;
+    vec3 result = vec3(0.0);   // 必须初始化：下方用 += 累加，未初始化是未定义行为（Mesa/llvmpipe 上输出纯黑）
     if (uLight.is_open) {
         vec3 normal = normalize(pNormal);
         vec3 dirLight = normalize(uLight.position.xyz - pFragPos);

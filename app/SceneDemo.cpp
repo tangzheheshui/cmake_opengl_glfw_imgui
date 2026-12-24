@@ -105,22 +105,23 @@ void buildScene(const std::string& rootPath, bool useVulkan) {
 
 
 
-    // 默认加载骨骼动画角色（cesiumman），静态 bind pose 显示（animationEnabled=false）
+    // 默认加载骨骼动画角色（character_rigged.glb，参数化生成），
+    // 静态 bind pose 显示（animationEnabled=false，--anim 打开播放）
     setAnimatedDemo(true);
 }
 
-void SceneDemo::setAnimatedDemo(bool visible) {
+void setAnimatedDemo(bool visible) {
     auto scene = RenderSystem::getInstance().GetCurScene();
     if (!scene) return;
     if (visible && !g_animMan && !g_animRootPath.empty()) {
         g_animMan = std::make_shared<Model>();
         g_animMan->LoadFile(engine::fs::utf8FromPath(
-            engine::fs::pathFromUtf8(g_animRootPath) / "res" / "model" / "cesiumman.glb"));
+            engine::fs::pathFromUtf8(g_animRootPath) / "res" / "model" / "character_rigged.glb"));
         g_animMan->setCount(1);
-        g_animMan->setPosition(0, {4.0f, 0.0f, 0.0f});
+        g_animMan->setPosition(0, {2.0f, 0.0f, 0.0f});   // 全局光锥（半角15°，轴向原点）内，锥外只剩 ambient 会近黑
         g_animMan->setScale(0, 4.0f);
         scene->AddObj(g_animMan);
-        ENGINE_LOG_INFO("[ANIM] 角色已显示 (cesiumman.glb; CC-BY, Analytical Graphics)");
+        ENGINE_LOG_INFO("[ANIM] 角色已显示 (character_rigged.glb; 16 骨骼, Walk/Wave, tools/character_glb_export.js 生成)");
     } else if (!visible && g_animMan) {
         scene->RemoveObj(g_animMan);
         g_animMan.reset();
