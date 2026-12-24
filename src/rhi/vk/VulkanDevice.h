@@ -88,8 +88,8 @@ public:
     IDeviceContext* createContext(bool deferred) override;
     void destroyContext(IDeviceContext*) override {}   // 上下文随设备存活（v4 缓存语义）
     // ---- v5：帧图（数据驱动录制）----
-    bool supportsFrameGraph() const override { return true; }
-    void bindFrameArena(FrameArena& arena) override;
+    bool supportsDrawList() const override { return true; }
+    void bindFrameAllocator(FrameAllocator& arena) override;
     bool packStepUniform(PipelineStateHandle pipeline, const char* name,
                          const UniformValue& value, RenderStep& step) override;
     bool packDrawUniform(PipelineStateHandle pipeline, const char* name,
@@ -202,7 +202,7 @@ private:
     void createWhiteFallbackTexture();
     VkFormat findDepthFormat() const;
     // v5：帧图 arena（per-slot 单 buffer 四段 + set0；init 期一次建好）
-    void createFrameArena();
+    void createFrameAllocator();
     // v5：packStep/packDraw 共用的 名字→偏移/类型 解析 + 写块（反射表同源 setUniform）
     bool packUniformResolve(PipelineStateHandle pipeline, const char* name,
                             const UniformValue& value, uint32_t& outOffset, uint32_t& outSize,

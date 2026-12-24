@@ -109,9 +109,9 @@ void RenderSystem::renderFrame() {
     // V3-0：beginFrame 失败（swapchain 过期/重建中）= 本帧跳过全部录制
     if (!m_rhiDevice->beginFrame()) return;
 
-    // v5：帧图路径（--graph=1 且本帧状态被覆盖；Build 在主线程，惰性资源在此）
-    if (m_settings.useGraph && graphEligibleThisFrame()) {
-        renderFrameGraph();
+    // v5：DrawList 路径（--graph=1 且本帧状态被覆盖；Build 在主线程，惰性资源在此）
+    if (m_settings.useGraph && drawListEligibleThisFrame()) {
+        renderFrameDrawList();
         return;
     }
     renderFrameLegacy();
@@ -159,54 +159,63 @@ void RenderSystem::draw() {
     renderFrame();
 }
 
-// ================= v5：帧图路径（--graph=1；详录见 rhi/detail/FrameGraph.h）=================
+// ================= v5：DrawList 路径（--graph=1；详录见 rhi/detail/DrawList.h）=================
 
 // 稳态判定：图路径阶段 1 只覆盖"无状态性交互"的帧。任一未覆盖状态 → 整帧走
 // 闭包路径（两条路径同帧同景逐像素一致是本阶段的验收命题，宁可回退不可近似）：
 //   · 选中/悬停：Model::draw 的实例分拆（E7）未 emit
 //   · 线框显示模式 / 多视口 / 拾取请求：drawSelection / tile / pick 未 emit
 //   · 非 Model 可绘制物（Line/Text/ImageRectangle）：emit 未写
-//   · 后端未接帧图（GL）：supportsFrameGraph 为 false
-bool RenderSystem::graphEligibleThisFrame() const {
-    if (!m_rhiDevice || !m_rhiDevice->supportsFrameGraph()) return false;
-    if (m_pickPass.hasPendingRequest()) return false;
+//   · 后端未接帧图（GL）：supportsDrawList 为 false
+bool RenderSystem::drawListEligibleThisFrame() const {
+    // 一次性诊断：useGraph 开着却不合格时，打印首条不满足项（排障用；稳态零输出）
+    static bool s_diagLogged = false;
+    auto diag = [&](const char* why) {
+        if (!s_diagLogged) {
+            s_diagLogged = true;
+            ENGINE_LOG_INFO("[DRAWLIST] 资格门禁不通过（每帧重查，此日志仅一次）：%s", why);
+        }
+        return false;
+    };
+    if (!m_rhiDevice) return diag("无设备");
+    if (!m_rhiDevice->supportsDrawList()) return diag("后端未接 DrawList");
+    if (m_pickPass.hasPendingRequest()) return diag("有拾取请求");
     const RenderSettings& st = m_settings;
-    if (st.displayMode != 0) return false;
-    if (st.viewportCount > 1) return false;
-    if (st.selectedId != 0) return false;
-    if (st.hoverEnabled && st.hoverId != 0) return false;
-    if (!mCurScene) return false;
+    if (st.displayMode != 0) return diag("线框显示模式");
+    if (st.viewportCount > 1) return diag("多视口");
+    if (st.selectedId != 0) return diag("有选中");
+    if (st.hoverEnabled && st.hoverId != 0) return diag("有悬停");
+    if (!mCurScene) return diag("无场景");
     for (auto& obj : mCurScene->GetObjs()) {
-        if (!std::dynamic_pointer_cast<Model>(obj)) return false;
+        if (!std::dynamic_pointer_cast<Model>(obj)) return diag("含非 Model 可绘制物");
     }
     return true;
 }
 
 // Build（主线程，pass::emitSteps 产步产包）→ freeze → 串行翻译 → 提交呈现。
 // 步序与闭包路径的任务序一致：阴影 → 清屏+地面 → 不透明 → 天空 → 透明 → UI 回调。
-void RenderSystem::renderFrameGraph() {
-    m_graph.clear();
-    m_rhiDevice->bindFrameArena(m_graph.arena);   // 本槽位后备 + 四区配置
+void RenderSystem::renderFrameDrawList() {
+    m_drawList.clear();
+    m_rhiDevice->bindFrameAllocator(m_drawList.allocator);   // 本槽位后备 + 四区配置
 
     auto cam = mCurScene->GetActiveCamera();
-    m_shadowPass.emitSteps(m_graph, m_rhiDevice, mCurScene.get(), &m_settings);
-    if (!m_scenePass.emitSteps(m_graph, m_rhiDevice, mCurScene.get(), &m_settings, cam)) {
+    m_shadowPass.emitSteps(m_drawList, m_rhiDevice, mCurScene.get(), &m_settings);
+    if (!m_scenePass.emitSteps(m_drawList, m_rhiDevice, mCurScene.get(), &m_settings, cam)) {
         // 内容未覆盖（非 Model 可绘制物）→ 本帧整体回退闭包组装（直调，不再入
         // renderFrame——避免 eligibility 判断与 emit 判定将来漂移造成递归）。
         // Build 早已退：arena 尚未 alloc，回退安全。
         renderFrameLegacy();
         return;
     }
-    {   // UI overlay：回调步（恒主线程；内部继续经典 context API，自管 render pass）
-        const uint32_t s = m_graph.addStep();
+    {   // UI overlay：回调槽 SS_Overlay（恒主线程；内部继续经典 context API，自管 render pass）
         rhi::RenderPassDesc rpLoad;
         rpLoad.clearColor = false;
         rpLoad.clearDepth = false;
-        m_graph.stepMutable(s).callback =
+        m_drawList.stepMutable(rhi::SS_Overlay).callback =
             [this, rpLoad](rhi::IDeviceContext* c) { drawOverlay(c, rpLoad); };
     }
-    m_graph.freeze();
-    dispatchPlan(m_graph);
+    m_drawList.freeze();
+    dispatchPlan(m_drawList);
 
     m_pickPass.collectResult(m_rhiDevice, mCurScene.get(), &m_settings);   // 主线程回读（无请求时空转）
     m_rhiDevice->endFrame();
@@ -218,13 +227,15 @@ void RenderSystem::renderFrameGraph() {
 // packets 切成 W 段，每个 worker 录一段 secondary（继承附件格式），主线程
 // 按段序 executeCommands 拼接 = 恢复 packet 全序。并行只在"翻译"这一层，
 // 执行仍是同一次 submit 内按序——与 legacy 的"并行录制、串行执行"同语义。
-void RenderSystem::dispatchPlan(rhi::FrameGraph& graph) {
+void RenderSystem::dispatchPlan(rhi::DrawList& list) {
     rhi::IDeviceContext* primary = m_rhiDevice->immediateContext();
     ThreadPool* pool = threadPool();
     const bool mt = pool && m_rhiDevice->capabilities().maxParallelRecordings > 1;
 
-    for (uint32_t i = 0; i < graph.stepCount(); ++i) {
-        const rhi::RenderStep& step = graph.step(i);
+    for (uint32_t i = 0; i < rhi::DrawList::stepCount(); ++i) {
+        const rhi::StepSlot slot = static_cast<rhi::StepSlot>(i);
+        const rhi::RenderStep& step = list.step(slot);
+        if (rhi::DrawList::emptyStep(step)) continue;   // 固定槽位：空槽不开 render pass
         if (step.isCallback()) { step.callback(primary); continue; }
 
         const uint32_t n = static_cast<uint32_t>(step.draws.size());
@@ -235,7 +246,7 @@ void RenderSystem::dispatchPlan(rhi::FrameGraph& graph) {
                                && step.allowParallel;
         if (useSecondary) {
             // freeze 后主线程分发前的 Record 期决策：本步内容经 secondary 提供
-            graph.stepMutable(i).secondaryContents = true;
+            list.stepMutable(slot).secondaryContents = true;
         }
         primary->beginStep(step);   // 一步一个 render pass 实例（secondary 步设 contents 标志）
         if (useSecondary) {
@@ -251,10 +262,10 @@ void RenderSystem::dispatchPlan(rhi::FrameGraph& graph) {
             m_collect.assign(ranges.size(), nullptr);
             for (size_t wi = 0; wi < ranges.size(); ++wi) {
                 const int w = static_cast<int>(wi);
-                pool->submit([this, wi, w, rng = ranges[wi], &graph, &step](int) {
+                pool->submit([this, wi, w, rng = ranges[wi], &list, &step](int) {
                     rhi::IDeviceContext* ctx = m_workerCtxs[w];
                     ctx->beginSecondary(step);
-                    ctx->executePackets(graph, &step.draws[rng.first], rng.second - rng.first);
+                    ctx->executePackets(list, &step.draws[rng.first], rng.second - rng.first);
                     ctx->endSecondary();
                     m_collect[wi] = ctx;   // 段序 = wi 序（静态连续分段）
                 });
@@ -264,7 +275,7 @@ void RenderSystem::dispatchPlan(rhi::FrameGraph& graph) {
             for (size_t k = 0; k < ranges.size(); ++k)
                 primary->executeSecondary(m_collect[k]);
         } else if (n > 0) {
-            primary->executePackets(graph, step.draws.data(), n);   // 串行直录
+            primary->executePackets(list, step.draws.data(), n);   // 串行直录
         }
         primary->endStep();
     }

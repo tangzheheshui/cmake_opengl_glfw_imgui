@@ -14,7 +14,7 @@
 #include <memory>
 #include <vector>
 #include "rhi/RhiTypes.h"
-#include "rhi/detail/FrameGraph.h"
+#include "rhi/detail/DrawList.h"
 #include "Pass.h"
 
 class Scene;
@@ -45,7 +45,7 @@ public:
     // v5：帧图 emit——按 legacy 顺序往图里加步（清屏+地面 / 不透明 / 天空 /
     // 透明）。选中叠加与多视口阶段 1 不 emit（分发器遇之回退闭包路径）。
     // 返回 false = 本帧内容不适合图路径（非 Model 可绘制物存在），调用方回退。
-    bool emitSteps(rhi::FrameGraph& graph, rhi::IRenderDevice* device, Scene* scene,
+    bool emitSteps(rhi::DrawList& list, rhi::IRenderDevice* device, Scene* scene,
                    RenderSettings* settings, const std::shared_ptr<Camera>& cam);
 
 private:
@@ -61,7 +61,7 @@ private:
     void drawGround(rhi::IDeviceContext* cmd, rhi::IRenderDevice* device,
                     const Matrix& viewProj, const RenderSettings& settings);
     // v5：地面 emit（一个包；uViewProj/uLightMat 都是步级常量）
-    void emitGroundPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+    void emitGroundPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                           const Matrix& viewProj, const RenderSettings& settings);
 
     // ---- 场景绘制：多视口 → 逐 tile → 产出任务（不分发）----

@@ -53,16 +53,16 @@ bool Mesh::drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadowP
 }
 
 // v5：帧图 emit 转发（MeshPass 的 Build 版路径）
-bool Mesh::emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+bool Mesh::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                            const Matrix& viewProj, const std::vector<Matrix>& matModel,
                            uint32_t flags, float opacity) {
-    return m_pass ? m_pass->emitScenePacket(graph, stepIdx, device, viewProj, matModel, flags, opacity)
+    return m_pass ? m_pass->emitScenePacket(list, slot, device, viewProj, matModel, flags, opacity)
                   : false;
 }
-bool Mesh::emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+bool Mesh::emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                             rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP,
                             const std::vector<Matrix>& matModel) {
-    return m_pass ? m_pass->emitShadowPacket(graph, stepIdx, device, shadowPipeline, lightVP, matModel)
+    return m_pass ? m_pass->emitShadowPacket(list, slot, device, shadowPipeline, lightVP, matModel)
                   : false;
 }
 

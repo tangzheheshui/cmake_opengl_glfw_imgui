@@ -327,7 +327,7 @@ void ScenePass::ensureGroundResources(rhi::IRenderDevice* device) {
 // ================= v5：帧图 emit（与 appendTasks 同源同序；阶段 1 覆盖稳态）=================
 
 // 地面 emit：一个包；uViewProj/uLightMat 皆步级常量（与 drawGround 同值）。
-void ScenePass::emitGroundPacket(rhi::FrameGraph& graph, uint32_t stepIdx,
+void ScenePass::emitGroundPacket(rhi::DrawList& list, rhi::StepSlot slot,
                                 rhi::IRenderDevice* device, const Matrix& viewProj,
                                 const RenderSettings& settings) {
     ensureGroundResources(device);
@@ -335,7 +335,7 @@ void ScenePass::emitGroundPacket(rhi::FrameGraph& graph, uint32_t stepIdx,
     // 守卫与 legacy drawGround 一致：地面 = 阴影接收面，阴影 Pass 关/贴图无效则不画
     if (!settings.drawShadowPass || !m_shadowPass || !m_shadowPass->shadowTexture().valid()) return;
 
-    rhi::RenderStep& st = graph.stepMutable(stepIdx);
+    rhi::RenderStep& st = list.stepMutable(slot);
     const glm::mat4 vp = Matrix::toMatrix(viewProj);
     const glm::mat4 lm = Matrix::toMatrix(m_shadowPass->shadowLightVP());
     device->packStepUniform(m_groundPipeline, "uViewProj",
@@ -354,7 +354,7 @@ void ScenePass::emitGroundPacket(rhi::FrameGraph& graph, uint32_t stepIdx,
 // 步表（顺序 = 执行序，与 legacy 任务表一致）：
 //   ② 清屏+地面 ③ 不透明 ④ 天空 ⑤ 透明（选中叠加/拾取阶段 1 不 emit）
 // 返回 false = 存在图路径未覆盖的可绘制物（Line/Text/Image 等）→ 整帧回退闭包。
-bool ScenePass::emitSteps(rhi::FrameGraph& graph, rhi::IRenderDevice* device,
+bool ScenePass::emitSteps(rhi::DrawList& list, rhi::IRenderDevice* device,
                          Scene* scene, RenderSettings* settings,
                          const std::shared_ptr<Camera>& cam) {
     if (!device || !scene || !settings || !cam) return true;
@@ -374,41 +374,32 @@ bool ScenePass::emitSteps(rhi::FrameGraph& graph, rhi::IRenderDevice* device,
         if (!std::dynamic_pointer_cast<Model>(obj)) return true;   // true = 内容未覆盖，回退
     }
 
-    // ② 清屏 + 地面（本帧第一个默认帧缓冲步：首用转换由后端簿记）
+    // ② 清屏 + 地面（固定槽 SS_Ground；本帧第一个默认帧缓冲步：首用转换由后端簿记）
     {
-        const uint32_t s = graph.addStep();
-        rhi::RenderStep& st = graph.stepMutable(s);
+        rhi::RenderStep& st = list.stepMutable(rhi::SS_Ground);
         st.clearColor = true;
         st.clearDepth = true;
         st.clearColorValue[0] = color::srgbToLinear(0.2f);
         st.clearColorValue[1] = color::srgbToLinear(0.3f);
         st.clearColorValue[2] = color::srgbToLinear(0.3f);
         st.clearColorValue[3] = 1.0f;
-        emitGroundPacket(graph, s, device, tileVP, *settings);
+        emitGroundPacket(list, rhi::SS_Ground, device, tileVP, *settings);
     }
     // ③ 不透明（drawList 序 = 绘制序；块拆分由分发期的 secondary 承接）
-    if (!opaque.empty()) {
-        const uint32_t s = graph.addStep();
-        for (auto& obj : opaque) {
-            if (auto model = std::dynamic_pointer_cast<Model>(obj))
-                model->emitScenePacket(graph, s, device, tileVP);
-        }
+    for (auto& obj : opaque) {
+        if (auto model = std::dynamic_pointer_cast<Model>(obj))
+            model->emitScenePacket(list, rhi::SS_Opaque, device, tileVP);
     }
     // ④ 天空（drawSkyPass 开关同 legacy；单包步，uViewMat/uProjMat 进 stepPush）
     if (settings->drawSkyPass) {
-        if (auto sky = scene->GetSkyBox()) {
-            const uint32_t s = graph.addStep();
-            sky->emitSkyPacket(graph, s, device, cam->GetViewMatrix(), cam->GetProjectMatrix());
-        }
+        if (auto sky = scene->GetSkyBox())
+            sky->emitSkyPacket(list, rhi::SS_Sky, device, cam->GetViewMatrix(), cam->GetProjectMatrix());
     }
     // ⑤ 透明（排序已定；blend 变体由 emitScenePacket 的 opacity 判定走）
-    if (!transparent.empty()) {
-        const uint32_t s = graph.addStep();
-        graph.stepMutable(s).allowParallel = false;   // blend 混合顺序敏感：secondary 有差异，串行
-        for (auto& obj : transparent) {
-            if (auto model = std::dynamic_pointer_cast<Model>(obj))
-                model->emitScenePacket(graph, s, device, tileVP);
-        }
+    list.stepMutable(rhi::SS_Transparent).allowParallel = false;   // blend 混合顺序敏感：secondary 有差异，串行
+    for (auto& obj : transparent) {
+        if (auto model = std::dynamic_pointer_cast<Model>(obj))
+            model->emitScenePacket(list, rhi::SS_Transparent, device, tileVP);
     }
     return true;
 }

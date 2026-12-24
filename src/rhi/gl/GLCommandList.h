@@ -20,6 +20,7 @@
 namespace rhi {
 
 class GLDevice;
+struct GLPipeline;   // v5 DrawList 翻译器参数（定义见 GLDevice.h）
 
 class GLCommandList final : public IDeviceContext {
 public:
@@ -47,6 +48,11 @@ public:
     void viewportSize(uint32_t& w, uint32_t& h) const override;   // 宽线展开换算用
     void setBoneData(const void* data, uint32_t size) override;   // 骨骼动画（E6）
 
+    // ---- v5 DrawList：数据驱动翻译（GL = 立即执行，串行；能力门禁恒不并行）----
+    void beginStep(const RenderStep& step) override;
+    void endStep() override;
+    void executePackets(const DrawList& list, const DrawPacket* pkts, uint32_t count) override;
+
     void draw(uint32_t vertexCount, uint32_t firstVertex = 0) override;
     void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0) override;
 
@@ -65,6 +71,18 @@ private:
     GLuint obtainVAO();
 
     void flushUniforms();           // 攒的 uniform 翻译成 glUniform*
+
+    // ---- v5 DrawList（GL 特有：program uniform 状态持久）----
+    // 步级常量：VK 一次 vkCmdPushConstants；GL 必须对「本步内每个管线」各喂一次
+    // （glUniform 存在 program 对象上，换管线就丢）——惰性，首次 bindPipeline 时喂。
+    void feedStepConstants(const GLPipeline& pipe);
+    // 采样器槽位约定：SRB 路径不带采样器名（GLSL sampler uniform 值 = 纹理单元号），
+    // 每管线首次包时按约定写一次（program 状态持久，跨帧有效）。
+    void applySamplerConvention(const GLPipeline& pipe);
+
+    const RenderStep*     _step = nullptr;          // 当前步（beginStep..endStep）
+    std::vector<uint32_t> _stepFedPipes;            // 本步已喂过步级常量的管线 id
+    std::vector<uint32_t> _samplerConvDone;         // 已应用采样器约定的管线 id
 
     // GL 是状态机，而 Vulkan 语义里 Pass 边界外的状态不该被 Pass 内的管线改变。
     // beginRenderPass 保存、endRenderPass 恢复这些状态，

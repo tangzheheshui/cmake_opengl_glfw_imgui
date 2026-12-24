@@ -133,6 +133,13 @@ void build(int argc, char** argv, const std::string& rootPath) {
     if (const char* v = argValue(argc, argv, "graph")) {   // v5：帧图数据驱动录制（1=开）
         settings.useGraph = std::atoi(v) != 0;
     }
+    // --pure-model：清掉非 Model 可绘制物（坐标轴等 demo 物件）——
+    // DrawList 双轨验证用纯 Model 场景（资格门禁要求全 Model）
+    if (argValue(argc, argv, "pure-model")) {
+        for (auto& obj : pScene->GetObjs())          // GetObjs 返回拷贝，遍历安全
+            if (!std::dynamic_pointer_cast<Model>(obj))
+                pScene->RemoveObj(obj);
+    }
     if (argValue(argc, argv, "mt-stats"))    settings.mtStats = true;
     if (argValue(argc, argv, "frame-stats")) settings.frameStats = true;
     if (argValue(argc, argv, "xray"))        settings.xrayEnabled = true;   // 全场景透明 → M1 透明拆批

@@ -11,7 +11,7 @@
 #include "mesh.h"
 #include <map>
 #include <vector>
-#include "rhi/detail/FrameGraph.h"
+#include "rhi/detail/DrawList.h"
 #include <glm/glm.hpp>
 #include "model_data.h"
 #include "../BaseDraw.h"
@@ -79,9 +79,9 @@ public:
     bool drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP);
     // v5：帧图 emit（draw/drawShadow 的 Build 版；选中/悬停分拆路径不 emit，
     // 分发器遇之整帧回退闭包路径）
-    bool emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+    bool emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                          const Matrix& viewProj);
-    bool emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+    bool emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                           rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP);
     virtual void update() override;
     virtual void getDebugPoint(std::vector<glm::vec3> &vertices, std::vector<unsigned int> &indices) override;

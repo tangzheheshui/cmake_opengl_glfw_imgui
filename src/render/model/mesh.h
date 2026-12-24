@@ -18,7 +18,7 @@
 #include "model_data.h"
 #include "math/matrix.h"
 #include "rhi/RhiTypes.h"
-#include "rhi/detail/FrameGraph.h"
+#include "rhi/detail/DrawList.h"
 
 namespace rhi { class IDeviceContext; class IRenderDevice; }
 class MeshPass;
@@ -39,10 +39,10 @@ public:
     bool drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadowPipeline,
                        const Matrix& lightVP, const std::vector<Matrix>& matModel);
     // v5：帧图 emit（经 MeshPass 的 Build 版路径）
-    bool emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+    bool emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                          const Matrix& viewProj, const std::vector<Matrix>& matModel,
                          uint32_t flags, float opacity);
-    bool emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+    bool emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                           rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP,
                           const std::vector<Matrix>& matModel);
     // D8 扩展：选中效果叠加层（描边/线框）

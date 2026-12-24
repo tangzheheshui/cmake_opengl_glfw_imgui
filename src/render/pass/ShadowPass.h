@@ -6,7 +6,7 @@
 #pragma once
 
 #include "rhi/RhiTypes.h"
-#include "rhi/detail/FrameGraph.h"
+#include "rhi/detail/DrawList.h"
 #include "Pass.h"
 
 class Scene;
@@ -24,7 +24,7 @@ public:
 
     // v5：帧图 emit——往图里加阴影步（纯深度 RT + 光空间矩阵步级常量）。
     // 与 appendTasks 同源同序（阴影步在本帧步表最前）。
-    void emitSteps(rhi::FrameGraph& graph, rhi::IRenderDevice* device, Scene* scene,
+    void emitSteps(rhi::DrawList& list, rhi::IRenderDevice* device, Scene* scene,
                    RenderSettings* settings);
 
     // 阴影贴图（主场景地面 PCF 采样用）

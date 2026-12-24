@@ -16,7 +16,7 @@
 #define IDeviceContext_h
 
 #include "RhiTypes.h"
-#include "detail/FrameGraph.h"
+#include "detail/DrawList.h"
 
 namespace rhi {
 
@@ -117,17 +117,17 @@ public:
     // 没调用的绘制走默认零块（着色器骨骼混合以 id<0 判空，退化为原位）。
     virtual void setBoneData(const void* /*data*/, uint32_t /*size*/) {}
 
-    // ---- v5：帧图执行（数据驱动录制；类型见 detail/FrameGraph.h）----
-    // 三者只在 Build 完成的 FrameGraph 上由分发器调用：
+    // ---- v5：帧图执行（数据驱动录制；类型见 detail/DrawList.h）----
+    // 三者只在 Build 完成的 DrawList 上由分发器调用：
     //   beginStep：按步开 render pass 实例（附件/load/store/首用屏障/步级 push），
-    //              默认实现空 = 后端未接帧图（supportsFrameGraph 为 false）。
+    //              默认实现空 = 后端未接帧图（supportsDrawList 为 false）。
     //   executePackets：把包段翻译成命令。串行 = 录进当前上下文本体；
     //              VK 并行（后续阶段）= 录进 secondary。
     //   endStep：关 render pass 实例。
     virtual void beginStep(const RenderStep& step) { (void)step; }
     virtual void endStep() {}
-    virtual void executePackets(const FrameGraph& graph, const DrawPacket* pkts, uint32_t count) {
-        (void)graph; (void)pkts; (void)count;
+    virtual void executePackets(const DrawList& list, const DrawPacket* pkts, uint32_t count) {
+        (void)list; (void)pkts; (void)count;
     }
 
     // ---- v5 阶段 1b：secondary 并行翻译（VK secondary command buffer）----

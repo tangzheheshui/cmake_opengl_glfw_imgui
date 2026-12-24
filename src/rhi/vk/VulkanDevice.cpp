@@ -466,12 +466,12 @@ void VulkanDevice::queuePendingCommandBuffer(VkCommandBuffer cb) {
     _pendingCmdBuffers.push_back(cb);
 }
 
-// ================= v5：帧图 arena + Build 期 uniform 打包 =================
+// ================= v5：DrawList allocator + Build 期 uniform 打包 =================
 
 // per-slot 持久映射单 buffer（U/B/I/P 四段）。创建模式与 FrameUniformRing 相同
 //（HOST_VISIBLE|HOST_COHERENT 持久映射），但全帧共享一份——替代"每命令列表每槽
 // 1MB 环"。set0 复用 createFrameSet（单 buffer 双 binding 机制平移）。
-void VulkanDevice::createFrameArena() {
+void VulkanDevice::createFrameAllocator() {
     const uint32_t slots = _frames.slotCount();
     if (slots == 0) return;
     _arena.resize(slots);
@@ -515,18 +515,18 @@ void VulkanDevice::createFrameArena() {
         std::memset(a.mapped, 0, a.totalBytes);
     }
     if (!_arena.empty() && _arena[0].buffer != VK_NULL_HANDLE) {
-        ENGINE_LOG_INFO("[VK] frame arena: %u slot(s) x %u bytes (graph path ready)",
+        ENGINE_LOG_INFO("[VK] frame allocator: %u slot(s) x %u bytes (draw-list path ready)",
                         slots, _arena[0].totalBytes);
     }
 }
 
 // 每帧 Build 前由分发器调用：把当前槽位的映射地址 + 四区配置绑给图。
 // 配置与 legacy 环语义逐项对齐：U/B 定长块（尾部清零）、零块预留、动态偏移对齐。
-void VulkanDevice::bindFrameArena(FrameArena& arena) {
+void VulkanDevice::bindFrameAllocator(FrameAllocator& arena) {
     const uint32_t slot = _frames.index();
     if (slot >= _arena.size() || !_arena[slot].mapped) return;
     const uint32_t uboAlign = minUboAlignment();
-    FrameArena::RegionCfg u{}, b{}, i{}, p{};
+    FrameAllocator::RegionCfg u{}, b{}, i{}, p{};
     u.capBytes  = 2u * 1024 * 1024; u.align = uboAlign; u.zeroBytes = kDrawUniformsSize; u.blockBytes = kDrawUniformsSize;
     b.capBytes  = 256 * 1024;       b.align = uboAlign; b.zeroBytes = kBoneDataSize;    b.blockBytes = kBoneDataSize;
     i.capBytes  = 512 * 1024;       i.align = 64;       i.zeroBytes = 64;

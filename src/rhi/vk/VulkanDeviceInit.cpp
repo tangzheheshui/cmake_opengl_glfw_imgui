@@ -602,7 +602,7 @@ void VulkanDevice::createDescriptorObjects() {
         ENGINE_LOG_ERROR("[VK] descriptor objects init failed");
     }
     // v5：帧图 arena（per-slot 持久映射 buffer + set0）——帧图路径的数据底座
-    createFrameArena();
+    createFrameAllocator();
     // 默认 uniform block：未显式持有 block 的绘制（冒烟三角形/贴图四边形）使用。
     // V3-2 起只是身份与尺寸记录，没有 GPU 资源。
     _defaultUniformBlock = createUniformBlock(kDrawUniformsSize);

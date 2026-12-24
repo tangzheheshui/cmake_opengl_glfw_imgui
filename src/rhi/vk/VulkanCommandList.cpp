@@ -679,7 +679,7 @@ uint64_t VulkanCommandList::nativeCommandBuffer() const {
     return reinterpret_cast<uint64_t>(commandBuffer());
 }
 
-// ================= v5：帧图执行（详录见 IDeviceContext.h / detail/FrameGraph.h）=================
+// ================= v5：帧图执行（详录见 IDeviceContext.h / detail/DrawList.h）=================
 
 // 步 → RenderPassDesc（复用既有 beginRenderPass 全套：RT 布局屏障/视口/负高度/sRGB）。
 // 首用布局转换判定由本列表簿记（_defaultTargetUsed），业务层不再传标志。
@@ -717,7 +717,7 @@ void VulkanCommandList::endStep() {
 }
 
 // 包段 → 命令。录制线程的全部工作：查表/拷贝/发射，零分配零字符串。
-void VulkanCommandList::executePackets(const FrameGraph& graph, const DrawPacket* pkts, uint32_t count) {
+void VulkanCommandList::executePackets(const DrawList& list, const DrawPacket* pkts, uint32_t count) {
     claimThread();
     if (!pkts || count == 0) return;
     if (!_inRenderPass || _formatMismatch) return;   // 步级跳过 = legacy 的逐绘制跳过
@@ -758,7 +758,7 @@ void VulkanCommandList::executePackets(const FrameGraph& graph, const DrawPacket
         // ---- set0：arena 帧集 + 动态偏移（绘制数据块 + 骨骼块；每绘制必绑）----
         // 四段合并在同一 buffer → 动态偏移 = 段内偏移 + 区 base
         const uint32_t dynOffsets[2] = {
-            graph.arena.uniformOffset(p.uniforms), graph.arena.bonesOffset(p.bones)
+            list.allocator.uniformOffset(p.uniforms), list.allocator.bonesOffset(p.bones)
         };
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
                                 _device->pipelineLayout(), 0, 1, &frameSet, 2, dynOffsets);
@@ -768,7 +768,7 @@ void VulkanCommandList::executePackets(const FrameGraph& graph, const DrawPacket
             vkCmdPushConstants(cb, _device->pipelineLayout(),
                                VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                kPushStepConstSize, kPushObjectSize,
-                               graph.arena.pushBytes(p.pushOff));
+                               list.allocator.pushBytes(p.pushOff));
         }
 
         // ---- 几何 ----
@@ -777,7 +777,7 @@ void VulkanCommandList::executePackets(const FrameGraph& graph, const DrawPacket
         vkCmdBindVertexBuffers(cb, 0, 1, &vb, &zero);
         if (p.instances) {   // 实例矩阵 = arena I 区（binding1，绝对偏移）
             const VkBuffer ib = _device->arenaInstanceBuffer(_slot);
-            VkDeviceSize off = graph.arena.instanceOffset(p.instances);
+            VkDeviceSize off = list.allocator.instanceOffset(p.instances);
             vkCmdBindVertexBuffers(cb, 1, 1, &ib, &off);
         }
         if (p.ib.valid()) {

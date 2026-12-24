@@ -110,15 +110,14 @@ bool ShadowPass::appendTasks(std::vector<FrameTask>& out,
     return true;
 }
 
-// ---- v5：帧图 emit（与 appendTasks 同源；步级常量 = uLightMat）----
-void ShadowPass::emitSteps(rhi::FrameGraph& graph, rhi::IRenderDevice* device,
+// ---- v5：DrawList emit（与 appendTasks 同源；步级常量 = uLightMat）----
+void ShadowPass::emitSteps(rhi::DrawList& list, rhi::IRenderDevice* device,
                           Scene* scene, RenderSettings* settings) {
     if (!device || !scene || !settings->drawShadowPass) return;
     ensureResources(device);
     if (!m_shadowRT.valid() || !m_shadowPipeline.valid()) return;
 
-    const uint32_t s = graph.addStep();
-    rhi::RenderStep& st = graph.stepMutable(s);
+    rhi::RenderStep& st = list.stepMutable(rhi::SS_Shadow);
     st.target     = m_shadowRT;
     st.clearDepth = true;          // 纯深度目标（无颜色附件）
     st.writes     = rhi::RB_Shadow;   // 依赖声明：场景步 reads 据此推屏障/layout 转换
@@ -133,11 +132,11 @@ void ShadowPass::emitSteps(rhi::FrameGraph& graph, rhi::IRenderDevice* device,
     uint32_t drawn = 0;
     for (auto& obj : scene->GetObjs()) {
         if (auto model = std::dynamic_pointer_cast<Model>(obj)) {
-            if (model->emitShadowPacket(graph, s, device, m_shadowPipeline, lightVP)) ++drawn;
+            if (model->emitShadowPacket(list, rhi::SS_Shadow, device, m_shadowPipeline, lightVP)) ++drawn;
         }
     }
     if (!m_loggedOnce && drawn > 0) {
         m_loggedOnce = true;
-        ENGINE_LOG_INFO("[SHADOW] graph path: %u model(s) into shadow step", drawn);
+        ENGINE_LOG_INFO("[SHADOW] draw-list path: %u model(s) into shadow step", drawn);
     }
 }

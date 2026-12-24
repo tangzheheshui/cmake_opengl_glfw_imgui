@@ -352,4 +352,93 @@ bool GLDevice::alive(TextureHandle h)  const { return _textures.alive(h); }
 bool GLDevice::alive(PipelineStateHandle h) const { return _pipelines.alive(h); }
 bool GLDevice::alive(SamplerHandle h)  const { return _samplers.alive(h); }
 
+// ================= v5 DrawList（GL = CPU arena + 立即翻译；串行）=================
+
+GLPipeline& GLDevice::pipelineMutable(PipelineStateHandle h) {
+    return _pipelines.get(h.id);
+}
+
+// GL 无映射后备：arena 走 CPU 模式（host vector，bindBacking 内部自管）。
+// 四区容量/零块/定长块配置与 VK bindFrameAllocator 逐项一致（U=256 定长块、
+// B=6400 定长块、I/P 对齐 64）——两条路径的包在同一 emit 代码下语义相同。
+void GLDevice::bindFrameAllocator(FrameAllocator& arena) {
+    FrameAllocator::RegionCfg u{}, b{}, i{}, p{};
+    u.capBytes = 2u * 1024 * 1024; u.align = 256; u.zeroBytes = 256;  u.blockBytes = 256;   // kDrawUniformsSize
+    b.capBytes = 256 * 1024;       b.align = 256; b.zeroBytes = 6400; b.blockBytes = 6400;  // kBoneDataSize = kMaxBones*64
+    i.capBytes = 512 * 1024;       i.align = 64;  i.zeroBytes = 64;
+    p.capBytes = 256 * 1024;       p.align = 64;  p.zeroBytes = 64;
+    arena.bindBacking(nullptr, u.capBytes + b.capBytes + i.capBytes + p.capBytes, u, b, i, p);
+}
+
+// 按名查/建 push 块布局条目。GLSL 无 push_constant 块可反射：首次 pack 调用
+// 顺序分配（stepCall ? 步级游标 : 每对象游标，16B 对齐）——emit 侧打包顺序与
+// GLSL 声明顺序一致，结果与 VK SPIR-V 反射表逐字段对齐。location 缓存在条目里
+// （program 对象随管线常驻，location 稳定）。仅 Build 期主线程调用，无锁。
+int GLDevice::packResolve(PipelineStateHandle pipeline, const char* name,
+                          const UniformValue& value, bool stepCall) {
+    if (!pipeline.valid()) return -1;
+    GLPipeline& pipe = pipelineMutable(pipeline);
+    if (!pipe.program || !pipe.program->valid()) return -1;
+    for (size_t k = 0; k < pipe.pushTable.size(); ++k)
+        if (pipe.pushTable[k].name == name) return static_cast<int>(k);
+    const GLint loc = pipe.program->locationOf(name);
+    if (loc < 0) return -1;   // 管线未用该名（与 VK 反射表未命中同语义：静默跳过）
+
+    GLPushEntry e;
+    e.name    = name;
+    e.loc     = loc;
+    e.isMat4  = (value.type == UniformValue::Type::Mat4);
+    e.isVec3  = (value.type == UniformValue::Type::Vec3);
+    e.isInt   = (value.type == UniformValue::Type::Int);
+    e.floats  = e.isMat4 ? 16u : (e.isVec3 ? 3u : (value.type == UniformValue::Type::Float ||
+                                                 value.type == UniformValue::Type::Int ? 1u : 4u));
+    const uint32_t sizeBytes = e.isMat4 ? 64u : 16u;
+    uint32_t off;
+    if (stepCall) {
+        off = (pipe.stepCursor + 15u) & ~15u;
+        if (off + sizeBytes > kPushBlockSize) return -1;   // 布局溢出：按未用处理
+        pipe.stepCursor = off + sizeBytes;
+    } else {
+        off = (pipe.objCursor + 15u) & ~15u;
+        if (off + sizeBytes > kPushBlockSize) return -1;   // 每对象区越界：按未用处理
+        pipe.objCursor = off + sizeBytes;
+    }
+    e.offset     = off;
+    e.stepRegion = stepCall;
+    pipe.pushTable.push_back(std::move(e));
+    return static_cast<int>(pipe.pushTable.size()) - 1;
+}
+
+// 把 UniformValue 写进 push 块字节（GL 无 Reversed-Z 修正——GL 深度语义由
+// GLCommandList 在 Pass 边界处理，与 VK pack 的 needsReversedZFix 不同源）。
+static void glWritePushValue(float* dst, const GLPushEntry& e, const UniformValue& v) {
+    if (e.isMat4) {
+        std::memcpy(dst, v.data, 16 * sizeof(float));
+    } else if (e.isVec3) {
+        std::memcpy(dst, v.data, 3 * sizeof(float));
+        dst[3] = 1.0f;                     // 与 setUniform 的 Vec3 约定一致
+    } else {
+        std::memcpy(dst, v.data, e.floats * sizeof(float));
+    }
+}
+
+bool GLDevice::packStepUniform(PipelineStateHandle pipeline, const char* name,
+                               const UniformValue& value, RenderStep& step) {
+    const int idx = packResolve(pipeline, name, value, true);
+    if (idx < 0) return false;
+    const GLPushEntry& e = pipelineMutable(pipeline).pushTable[static_cast<size_t>(idx)];
+    glWritePushValue(reinterpret_cast<float*>(step.stepPush + e.offset), e, value);
+    return true;
+}
+
+bool GLDevice::packDrawUniform(PipelineStateHandle pipeline, const char* name,
+                               const UniformValue& value, uint8_t (&block)[kPushObjectSize]) {
+    const int idx = packResolve(pipeline, name, value, false);
+    if (idx < 0) return false;
+    const GLPushEntry& e = pipelineMutable(pipeline).pushTable[static_cast<size_t>(idx)];
+    if (e.offset < kPushStepConstSize) return false;   // [0,64) 是步级常量区，emit 侧误用
+    glWritePushValue(reinterpret_cast<float*>(block + (e.offset - kPushStepConstSize)), e, value);
+    return true;
+}
+
 } // namespace rhi

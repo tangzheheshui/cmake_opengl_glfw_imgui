@@ -815,7 +815,7 @@ bool MeshPass::drawSelection(rhi::IDeviceContext* cmd, const Matrix& viewProj,
 // drawImpl 的 Build 版：du 组装/LOD/SRB/骨骼逐行同源；差异仅在——
 // uniform 进 arena（下标）、实例矩阵进 arena I 区（不建 legacy 实例缓冲）、
 // 步级常量由 ScenePass 在步上 pack（此处不碰 [0,64)）。
-bool MeshPass::emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+bool MeshPass::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                                const Matrix& viewProj, const std::vector<Matrix>& matModel,
                                uint32_t flags, float opacity) {
     auto& rs = RenderSystem::getInstance();
@@ -899,14 +899,14 @@ bool MeshPass::emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IR
     // stepPush 全零、整个步的绘制用零投影矩阵（画出错位置/消失）。
     device->packStepUniform(pipe, "uViewProj",
                             rhi::UniformValue::fromMat4(glm::value_ptr(Matrix::toMatrix(viewProj))),
-                            graph.stepMutable(stepIdx));
+                            list.stepMutable(slot));
     p.indexCount    = drawIndexCount;
     p.instanceCount = static_cast<uint32_t>(matModel.size());
-    p.uniforms      = graph.arena.allocUniforms(&du, sizeof(du));
-    p.instances     = graph.arena.allocInstances(matModel.data(),
+    p.uniforms      = list.allocator.allocUniforms(&du, sizeof(du));
+    p.instances     = list.allocator.allocInstances(matModel.data(),
                           static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
     if (anim) {
-        p.bones = graph.arena.allocBones(m_matBone->data(),
+        p.bones = list.allocator.allocBones(m_matBone->data(),
                                          static_cast<uint32_t>(boneCount() * sizeof(glm::mat4)));
     }
     // 每对象 push 段 [64,128)：uClipPlane/uHighlight/uHover（与 drawImpl 同值同序）
@@ -926,14 +926,14 @@ bool MeshPass::emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IR
         const glm::vec4 hv = hoverValueOf(flags);
         if (device->packDrawUniform(pipe, "uHover",
                                     rhi::UniformValue::fromVec4(glm::value_ptr(hv)), block)) any = true;
-        p.pushOff = any ? graph.arena.allocPush(block, sizeof(block)) : 0;
+        p.pushOff = any ? list.allocator.allocPush(block, sizeof(block)) : 0;
     }
-    graph.stepMutable(stepIdx).draws.push_back(std::move(p));
+    list.stepMutable(slot).draws.push_back(std::move(p));
     return true;
 }
 
 // drawShadow 的 Build 版（uLightMat 是步级常量——由 ShadowPass pack 在步上）。
-bool MeshPass::emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+bool MeshPass::emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                                rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP,
                                const std::vector<Matrix>& matModel) {
     (void)lightVP;
@@ -976,6 +976,15 @@ bool MeshPass::emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::I
     if (animShadow) {
         shadowPipeline = m_rhiShadowPipelineAnim;
         drawVB = m_rhiVBAnim;
+        // uLightMat 的步级常量条目按「管线」登记（ShadowPass 只 pack 了静态影子
+        // 管线）。VK 共享 pipelineLayout，步级 push 一次全管线生效；GL 的
+        // glUniform 存在 program 对象上——动画影子管线必须有自己的条目，
+        // 否则 GL 翻译器喂不到，影子蒙皮用零光空间矩阵（影子错位/自阴影错）。
+        // 重复 pack 幂等（同字节写同偏移），VK 侧无感。
+        device->packStepUniform(shadowPipeline, "uLightMat",
+                                rhi::UniformValue::fromMat4(
+                                    glm::value_ptr(Matrix::toMatrix(lightVP))),
+                                list.stepMutable(slot));
     }
 
     rhi::DrawPacket p{};
@@ -984,13 +993,13 @@ bool MeshPass::emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::I
     p.ib            = m_rhiIB;
     p.indexCount    = static_cast<uint32_t>(m_mesh_data->indices.size());
     p.instanceCount = static_cast<uint32_t>(matModel.size());
-    p.instances     = graph.arena.allocInstances(matModel.data(),
+    p.instances     = list.allocator.allocInstances(matModel.data(),
                           static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
     if (animShadow) {
-        p.bones = graph.arena.allocBones(m_matBone->data(),
+        p.bones = list.allocator.allocBones(m_matBone->data(),
                                          static_cast<uint32_t>(boneCount() * sizeof(glm::mat4)));
     }
-    graph.stepMutable(stepIdx).draws.push_back(std::move(p));
+    list.stepMutable(slot).draws.push_back(std::move(p));
     return true;
 }
 

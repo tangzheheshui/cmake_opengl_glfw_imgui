@@ -69,7 +69,7 @@ bool Model::drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadow
 
 // v5：帧图 emit——draw/drawShadow 的 Build 版。选中/悬停实例分拆（E7）不在此
 // 展开：分发器遇选中/悬停状态整帧回退闭包路径（阶段 2 再迁移）。
-bool Model::emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+bool Model::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                             const Matrix& viewProj) {
     uint32_t flags = getLightOpen() ? DrawOption::LIGHT_OPEN : 0;
     float opacity = getAlpha();
@@ -81,17 +81,17 @@ bool Model::emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRend
     }
     for (auto mesh : m_mesh) {
         mesh->setBoneMat(m_FinalBoneMatrices);
-        if (!mesh->emitScenePacket(graph, stepIdx, device, viewProj, m_vec_modelMat, flags, opacity)) {
+        if (!mesh->emitScenePacket(list, slot, device, viewProj, m_vec_modelMat, flags, opacity)) {
             return false;
         }
     }
     return true;
 }
 
-bool Model::emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+bool Model::emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                              rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP) {
     for (auto mesh : m_mesh) {
-        if (!mesh->emitShadowPacket(graph, stepIdx, device, shadowPipeline, lightVP, m_vec_modelMat)) {
+        if (!mesh->emitShadowPacket(list, slot, device, shadowPipeline, lightVP, m_vec_modelMat)) {
             return false;
         }
     }

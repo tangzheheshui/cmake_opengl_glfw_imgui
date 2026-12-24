@@ -575,6 +575,120 @@ void GLCommandList::drawIndexed(uint32_t indexCount, uint32_t instanceCount, uin
     }
 }
 
+// ================= v5 DrawList：数据驱动翻译（GL = 立即执行，串行）=================
+// 语义镜像 VK 翻译器，逐包重用 legacy GL 原语（bindPipeline / setDrawConstants /
+// setBoneData / bindDynamicVertexBuffer / drawIndexed）。GL 特有两点：
+//  · program uniform 状态持久 → 步级常量按（步, 管线）惰性下发一次；每对象 push
+//    段每包全量写（不写会残留上一包的高亮/剖切——VK push 逐包覆盖没有此问题）；
+//  · GLSL 采样器 uniform 的值 = 纹理单元号，SRB 路径不带采样器名 → 按槽位约定
+//    每管线写一次（与 legacy bindTexture 的 samplerName 调用逐点对齐）。
+
+// GL 槽位约定表（名字 = render 层 bindTexture 的 samplerName，槽位 = 契约纹理槽）
+static int glSamplerSlotConvention(const std::string& n) {
+    if (n == "uTexture")   return 3;   // sky cubemap（Sky::drawSky 绑槽 3）
+    if (n == "uShadowMap") return 4;   // 阴影贴图（MeshPass / drawGround 绑槽 4）
+    return -1;
+}
+
+static void glSetUniformByEntry(GLProgram& prog, const GLPushEntry& e, const float* src) {
+    if (e.isMat4)           prog.setMat4(e.name.c_str(), src);
+    else if (e.isInt)       prog.setInt(e.name.c_str(), static_cast<int>(src[0]));
+    else if (e.isVec3)      prog.setFloat3(e.name.c_str(), src[0], src[1], src[2]);
+    else if (e.floats == 4) prog.setFloat4(e.name.c_str(), src[0], src[1], src[2], src[3]);
+    else                    prog.setFloat(e.name.c_str(), src[0]);
+}
+
+void GLCommandList::applySamplerConvention(const GLPipeline& pipe) {
+    if (!pipe.program) return;
+    for (uint32_t id : _samplerConvDone)
+        if (id == _curPipeline.id) return;
+    _samplerConvDone.push_back(_curPipeline.id);
+    pipe.program->use();
+    for (const auto& [n, loc] : pipe.program->samplerUniforms()) {
+        const int slot = glSamplerSlotConvention(n);
+        if (slot >= 0) glUniform1i(loc, slot);
+    }
+}
+
+void GLCommandList::feedStepConstants(const GLPipeline& pipe) {
+    if (!_step) return;
+    for (uint32_t id : _stepFedPipes)
+        if (id == _curPipeline.id) return;
+    _stepFedPipes.push_back(_curPipeline.id);
+    if (!pipe.pushTable.empty()) pipe.program->use();
+    for (const auto& e : pipe.pushTable) {
+        if (!e.stepRegion) continue;
+        glSetUniformByEntry(*pipe.program, e,
+                            reinterpret_cast<const float*>(_step->stepPush + e.offset));
+    }
+}
+
+void GLCommandList::beginStep(const RenderStep& step) {
+    rhi::RenderPassDesc d;
+    d.renderTarget = step.target;
+    d.clearColor   = step.clearColor;
+    d.clearDepth   = step.clearDepth;
+    std::memcpy(d.clearColorValue, step.clearColorValue, sizeof(d.clearColorValue));
+    beginRenderPass(d);   // 复用 legacy：FBO / 清屏 / sRGB / 状态快照 / 视口全在这
+    if (step.viewport) {  // tile：StepRect = 目标左上原点（同 setScissor 契约）
+        const StepRect& r = *step.viewport;
+        setViewport(static_cast<float>(r.x), static_cast<float>(r.y + r.h),
+                    static_cast<float>(r.w), static_cast<float>(-r.h));
+        setScissor(r.x, r.y, r.w, r.h);
+    }
+    _step = &step;
+    _stepFedPipes.clear();
+}
+
+void GLCommandList::endStep() {
+    endRenderPass();
+    _step = nullptr;
+}
+
+void GLCommandList::executePackets(const DrawList& list, const DrawPacket* pkts, uint32_t count) {
+    if (!_inPass || !pkts || count == 0) return;
+    for (uint32_t k = 0; k < count; ++k) {
+        const DrawPacket& p = pkts[k];
+        if (!p.pipeline.valid() || !p.vb.valid()) continue;
+        bindPipeline(p.pipeline);            // 状态 + 附件格式校验（同 legacy）
+        if (_formatMismatch) continue;
+        const GLPipeline& pipe = _device->pipeline(_curPipeline);
+        if (!pipe.program) continue;
+
+        feedStepConstants(pipe);             // 步级常量（惰性，每步每管线一次）
+        applySamplerConvention(pipe);        // 采样器槽位约定（每管线一次）
+
+        {   // 每对象 push 段：每包全量写；0 = 零块（各区 offset 0 预置零）
+            const uint8_t* blk = list.allocator.pushBytes(p.pushOff);
+            pipe.program->use();
+            for (const auto& e : pipe.pushTable) {
+                if (e.stepRegion) continue;
+                glSetUniformByEntry(*pipe.program, e,
+                                    reinterpret_cast<const float*>(blk + (e.offset - kPushStepConstSize)));
+            }
+        }
+        // 绘制级数据（灯光/材质）：arena U 区定长 256B；0 → 零块（黑但不崩）
+        setDrawConstants(list.allocator.uniformBytes(p.uniforms), 256);
+        // 静态纹理包（槽 0..3）+ 逐帧阴影贴图（槽 4，名与 legacy 同）
+        if (p.srb.valid()) setShaderBinding(p.srb);
+        if (p.dynTex.valid()) bindTexture(p.dynTex, 4, "uShadowMap");
+        // 骨骼（arena B 区定长 6400B；0 = 非动画包不写，与 drawImpl 只在 anim 上传一致）
+        if (p.bones) setBoneData(list.allocator.bonesBytes(p.bones), 6400);
+        // 几何：静态 VB + 实例流（arena I 区，n×64B；0 → 不绑，同 VK 翻译器）+ IB
+        bindVertexBuffer(p.vb);
+        if (p.instances) {
+            bindDynamicVertexBuffer(1, list.allocator.instanceBytes(p.instances),
+                                    p.instanceCount * 64u);   // mat4 = 64B（实例矩阵契约）
+        }
+        if (p.ib.valid()) {
+            bindIndexBuffer(p.ib);
+            drawIndexed(p.indexCount, p.instanceCount, p.firstIndex);
+        } else {
+            draw(p.vertexCount);
+        }
+    }
+}
+
 void GLCommandList::pushDebugLabel(const char* label) {
     // 需要 GL_KHR_debug 扩展支持；这里保守处理
 #ifdef GL_KHR_debug

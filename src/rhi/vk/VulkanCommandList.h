@@ -51,7 +51,7 @@ public:
     // ---- v5：帧图执行（beginStep/endStep/executePackets；详录见 IDeviceContext.h）----
     void beginStep(const RenderStep& step) override;
     void endStep() override;
-    void executePackets(const FrameGraph& graph, const DrawPacket* pkts, uint32_t count) override;
+    void executePackets(const DrawList& list, const DrawPacket* pkts, uint32_t count) override;
     // ---- v5 阶段 1b：secondary 并行翻译 ----
     void beginSecondary(const RenderStep& step) override;
     void endSecondary() override;

@@ -8,7 +8,7 @@
 #define IRenderDevice_h
 
 #include "RhiTypes.h"
-#include "detail/FrameGraph.h"
+#include "detail/DrawList.h"
 #include <cstddef>
 #include <memory>
 #include <vector>
@@ -141,12 +141,12 @@ public:
     // 等待 GPU 完成（调试/销毁前用；GL: glFinish；Vulkan: vkDeviceWaitIdle）
     virtual void waitIdle() = 0;
 
-    // ---- v5：帧图（数据驱动录制；见 detail/FrameGraph.h）----
+    // ---- v5：帧图（数据驱动录制；见 detail/DrawList.h）----
     // 支持声明：false = 后端未接帧图，分发器整帧回退闭包路径（GL 现状）。
-    virtual bool supportsFrameGraph() const { return false; }
+    virtual bool supportsDrawList() const { return false; }
     // 每帧 Build 前调用一次：把本帧槽位的 arena 后备（VK=持久映射）与
     // 各区配置（对齐/零块/定长块）绑给图。后端持有存储，图持有游标。
-    virtual void bindFrameArena(FrameArena& arena) { (void)arena; }
+    virtual void bindFrameAllocator(FrameAllocator& arena) { (void)arena; }
     // Build 期 uniform 打包（主线程；录制的 setUniform 的 Build 版）：
     //   packStepUniform：解析名字→偏移/类型，写入 step.stepPush（步级常量，
     //     如 uViewProj/uLightMat/uViewMat——本步所有绘制共用一份）。

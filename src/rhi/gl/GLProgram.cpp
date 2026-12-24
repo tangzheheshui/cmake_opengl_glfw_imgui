@@ -97,6 +97,8 @@ bool GLProgram::compile(const std::string& vertPath,
         return false;
     }
     _locs.clear();
+    _samplers.clear();
+    _samplersEnumerated = false;
     return true;
 }
 
@@ -142,6 +144,24 @@ void GLProgram::setMat4Array(const char* name, const float* m, int count) const 
 
 GLint GLProgram::arrayElementCount(const char* name) const {
     return loc((std::string(name) + "[0]").c_str());
+}
+
+// DrawList 翻译用：枚举活动 sampler uniform（首次调用后缓存）。
+// GL 采样器 uniform 的值 = 纹理单元号；DrawList 的 SRB 路径不带采样器名，
+// 翻译器按槽位约定写一次（program 状态持久，跨帧有效）。
+const std::vector<std::pair<std::string, GLint>>& GLProgram::samplerUniforms() const {
+    if (_samplersEnumerated || !_id) return _samplers;
+    _samplersEnumerated = true;
+    GLint n = 0;
+    glGetProgramiv(_id, GL_ACTIVE_UNIFORMS, &n);
+    char buf[128];
+    for (GLint i = 0; i < n; ++i) {
+        GLsizei len = 0; GLint size = 0; GLenum type = 0;
+        glGetActiveUniform(_id, static_cast<GLuint>(i), sizeof(buf), &len, &size, &type, buf);
+        if (type == GL_SAMPLER_2D || type == GL_SAMPLER_CUBE || type == GL_SAMPLER_2D_SHADOW)
+            _samplers.emplace_back(buf, glGetUniformLocation(_id, buf));
+    }
+    return _samplers;
 }
 
 } // namespace rhi

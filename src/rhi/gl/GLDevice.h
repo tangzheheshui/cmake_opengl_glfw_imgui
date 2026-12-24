@@ -67,9 +67,27 @@ struct GLSampler {
     SamplerDesc desc;   // 留档（调试/对比 VK 端 sampler 一致性）
 };
 
+// v5 DrawList（GL）：push 块布局条目。GLSL 无 push_constant 块可反射，GL 侧按
+// Build 期首次 pack 调用顺序分配偏移——emit 侧打包顺序与 GLSL 声明顺序一致，
+// 分配结果与 VK SPIR-V 反射表逐字段对齐（uViewProj@0 / uClipPlane@64 / uHighlight@80…）。
+// 步级/每对象双游标分区，语义同 VK packStepUniform/packDrawUniform 的 [0,64)/[64,128) 纪律。
+struct GLPushEntry {
+    std::string name;
+    GLint       loc        = -1;
+    uint32_t    offset     = 0;     // push 块内绝对偏移（0..127）
+    uint32_t    floats     = 4;     // glUniform 分量数（mat4=16）
+    bool        isMat4     = false;
+    bool        isVec3     = false; // 写 3 分量 + w=1（与 UniformValue Vec3 约定一致）
+    bool        isInt      = false;
+    bool        stepRegion = false; // true = 步级常量区（packStepUniform 分配）
+};
+
 struct GLPipeline {
     std::unique_ptr<GLProgram> program;   // L0：RHI 自有 GLSL 编译器（原 render/shader.h）
     GraphicsPipelineDesc desc;
+    std::vector<GLPushEntry> pushTable;
+    uint32_t stepCursor = 0;   // 步级常量区游标（sky 双 mat4 用满整块 128B）
+    uint32_t objCursor  = 64;  // 每对象区游标（[64,128)）
 };
 
 class GLDevice final : public IRenderDevice {
@@ -140,6 +158,14 @@ public:
     void destroyShaderBinding(ShaderBindingHandle) override {}
     const TextureHandle* shaderBindingTextures(ShaderBindingHandle h, uint32_t& count) const;
 
+    // ---- v5 DrawList（GL = CPU arena + 立即翻译；串行，能力门禁恒不并行）----
+    bool supportsDrawList() const override { return true; }
+    void bindFrameAllocator(FrameAllocator& arena) override;
+    bool packStepUniform(PipelineStateHandle pipeline, const char* name,
+                         const UniformValue& value, RenderStep& step) override;
+    bool packDrawUniform(PipelineStateHandle pipeline, const char* name,
+                         const UniformValue& value, uint8_t (&block)[kPushObjectSize]) override;
+
     uint64_t nativeBuffer(BufferHandle h)   const override;
     uint64_t nativeTexture(TextureHandle h) const override;
     uint64_t nativeSampler(SamplerHandle h) const override;
@@ -165,6 +191,12 @@ public:
     detail::DeletionQueue& deletionQueue() { return _delQueue; }
 
 private:
+    // v5 DrawList：按名查/建 push 块布局条目（GL 无反射源，首次 pack 顺序分配；
+    // 返回表内下标，-1 = 管线未用该名）。仅 Build 期主线程调用。
+    int packResolve(PipelineStateHandle pipeline, const char* name,
+                    const UniformValue& value, bool stepCall);
+    GLPipeline& pipelineMutable(PipelineStateHandle h);
+
     // C1a：RHI 不持有窗口——尺寸与交换回调来自 DeviceDesc（宿主职责）
     std::string _shaderRootPath;
     FramebufferSize _size;

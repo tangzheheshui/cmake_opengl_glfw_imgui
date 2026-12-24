@@ -129,12 +129,12 @@ private:
 private:
 	// 在当前已开启的 render pass 内录制（场景路径复用，不自行 beginFrame）
 	void drawOverlay(rhi::IDeviceContext* cmd, const rhi::RenderPassDesc& rpLoad);
-    void renderFrameLegacy();   // v4 闭包路径（既有主流程；帧图路径的对照组）
-    // ---- v5：帧图路径（--graph=1；与闭包路径并存，逐像素可对照）----
-    bool graphEligibleThisFrame() const;   // 稳态判定（非覆盖状态整帧走闭包）
-    void renderFrameGraph();               // Build → freeze → dispatch
-    void dispatchPlan(rhi::FrameGraph& graph);   // 分发：小步串行、大步 secondary 并行翻译
-    rhi::FrameGraph m_graph;               // 帧图（成员持有，步容量跨帧复用）
+    void renderFrameLegacy();   // v4 闭包路径（既有主流程；DrawList 路径的对照组）
+    // ---- v5：DrawList 路径（--graph=1；与闭包路径并存，逐像素可对照）----
+    bool drawListEligibleThisFrame() const;   // 稳态判定（非覆盖状态整帧走闭包）
+    void renderFrameDrawList();               // Build → freeze → dispatch
+    void dispatchPlan(rhi::DrawList& list);   // 分发：小步串行、大步 secondary 并行翻译
+    rhi::DrawList m_drawList;               // 绘制列表（成员持有，固定 7 槽容量跨帧复用）
 	std::function<void(rhi::IDeviceContext*)> m_overlayFn;
 	void loadTexture(const std::filesystem::path& dirPath);
     std::shared_ptr<TextureMng> m_texMng;

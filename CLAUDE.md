@@ -100,8 +100,11 @@ src/                    -- 引擎层（engine 静态库）
   CMakeLists.txt        -- engine 库定义 + Vulkan 检测 + SPIR-V 构建规则
   rhi/                  -- RHI 抽象层（Vulkan 语义设计，详见 docs/架构设计.html）
     RhiTypes.h            句柄/描述符/UniformValue（bgfx 风格每-draw uniform 块）
-    IRHIDevice.h          设备：资源创建 + beginFrame/endFrame + onResize
-    IRHICommandList.h     命令录制：beginRenderPass → bindPipeline → setUniform → draw
+    IRenderDevice.h       设备：资源创建 + beginFrame/endFrame + onResize
+    IDeviceContext.h      命令录制：beginRenderPass → bindPipeline → setUniform → draw
+                          + v5 DrawList 执行（beginStep/executePackets/endStep/secondary）
+    detail/DrawList.h     v5 数据驱动录制契约：固定 7 槽（SS_Shadow..SS_Overlay）
+                          + FrameAllocator（帧内四段 U/B/I/P 线性分配）
     RHIFactory.h/cpp      后端工厂
     gl/                   OpenGL 后端（GLDevice / GLCommandList，"翻译器"实现）
     vk/                   Vulkan 后端（VulkanDevice / VkCommandList，"直译"实现，M3 ✅）
@@ -171,7 +174,7 @@ Pass 边界处理；业务层只调 RHI 接口。
 
 ```cpp
 auto* device = RenderSystem::getInstance().rhiDevice();   // 可能为空（后端未启用）
-auto* cmd = device->commandList();
+auto* cmd = device->immediateContext();   // 录制上下文（v5 另有 deferred 上下文做 secondary 并行翻译）
 device->beginFrame();
 cmd->beginRenderPass(desc);        // Vulkan: swapchain framebuffer；GL: FBO 直通
 cmd->bindPipeline(pipe);           // 管线 = 着色器文件名 + 顶点布局 + 状态（创建期烘焙）

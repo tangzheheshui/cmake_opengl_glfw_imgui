@@ -10,7 +10,7 @@
 #include "render/RenderSystem.h"
 #include "rhi/IRenderDevice.h"
 #include "rhi/IDeviceContext.h"
-#include "rhi/detail/FrameGraph.h"
+#include "rhi/detail/DrawList.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <cstring>
 #include <vector>
@@ -133,13 +133,13 @@ void Sky::ensureGpuResources(rhi::IRenderDevice* device) {
 
 // v5：天空盒 emit——单绘制步：uViewMat@0/uProjMat@64 皆步级常量（pack 进
 // stepPush），packet 只带几何与纹理包。
-bool Sky::emitSkyPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+bool Sky::emitSkyPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                        const Matrix& viewMat, const Matrix& projMat) {
     if (!device) return false;
     ensureGpuResources(device);
     if (!m_rhiPipelineState.valid() || !m_rhiVB.valid() || !m_rhiCubeTex.valid()) return false;
 
-    rhi::RenderStep& st = graph.stepMutable(stepIdx);
+    rhi::RenderStep& st = list.stepMutable(slot);
     const glm::mat4 v = Matrix::toMatrix(viewMat);
     const glm::mat4 p = Matrix::toMatrix(projMat);
     device->packStepUniform(m_rhiPipelineState, "uViewMat",

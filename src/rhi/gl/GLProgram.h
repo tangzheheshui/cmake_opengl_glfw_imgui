@@ -49,11 +49,19 @@ public:
     // 着色器未声明该数组时返回 -1；E6 骨骼上传按它截断，防越界。
     GLint arrayElementCount(const char* name) const;
 
+    // DrawList 打包用：按名查 location（同 loc 缓存；-1 = 管线未用该名）
+    GLint locationOf(const char* name) const { return loc(name); }
+    // DrawList 翻译用：活动 sampler uniform 清单（GLSL 采样器 uniform 的值 =
+    // 纹理单元号，链接后枚举一次缓存；翻译器按槽位约定写一次，program 状态持久）
+    const std::vector<std::pair<std::string, GLint>>& samplerUniforms() const;
+
 private:
     GLint loc(const char* name) const;   // 首查缓存
 
     GLuint _id = 0;
     mutable std::unordered_map<std::string, GLint> _locs;
+    mutable std::vector<std::pair<std::string, GLint>> _samplers;
+    mutable bool _samplersEnumerated = false;
 };
 
 } // namespace rhi

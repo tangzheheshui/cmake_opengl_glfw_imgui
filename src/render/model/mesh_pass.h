@@ -12,7 +12,7 @@
 #include <mutex>
 #include <map>
 #include "rhi/RhiTypes.h"
-#include "rhi/detail/FrameGraph.h"
+#include "rhi/detail/DrawList.h"
 #include "glm/glm.hpp"
 #include "camera/camera.h"
 #include "model_data.h"
@@ -42,10 +42,10 @@ public:
                        const Matrix& lightVP, const std::vector<Matrix>& matModel);
     // ---- v5：帧图 emit（drawImpl/drawShadow 的 Build 期版本——组装数据进包，
     // 录制期翻译。displayMode/选中线框路径暂不 emit，分发器遇之回退闭包路径）----
-    bool emitScenePacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+    bool emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                          const Matrix& viewProj, const std::vector<Matrix>& matModel,
                          uint32_t flags, float opacity);
-    bool emitShadowPacket(rhi::FrameGraph& graph, uint32_t stepIdx, rhi::IRenderDevice* device,
+    bool emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                           rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP,
                           const std::vector<Matrix>& matModel);
 protected:
