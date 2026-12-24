@@ -373,47 +373,56 @@ svg .red{fill:#e6ecf4;font-weight:650}
           <text class="h" x="40" y="44">多线程录制：一个门禁，两条机制（并行只在翻译层）</text>
 
           <!-- 门禁 -->
-          <rect class="bx solid" x="40" y="72" width="1520" height="92" rx="10"/>
-          <text class="t2" x="64" y="102">并行门禁（三者同时成立才并行；任一不成立 → 整帧串行内联）</text>
-          <text class="d" x="64" y="132">① capabilities().maxParallelRecordings &gt; 1（GL = 1 恒串行：GL 上下文只在主线程 current，worker 上的 GL 调用静默丢失）</text>
-          <text class="d" x="64" y="154">② parallelSafe（多视口 tile 状态任务 = false，强制串行）　③ 池非空：线程池 RenderSystem 唯一持有 · 数量跟随 mtThreads · 按能力封顶 · GL 恒不建池</text>
+          <rect class="bx solid" x="40" y="72" width="1520" height="84" rx="10"/>
+          <text class="t2" x="64" y="100">并行门禁（三者同时成立才并行；任一不成立 → 整帧串行内联）</text>
+          <text class="d" x="64" y="126">① capabilities().maxParallelRecordings &gt; 1（GL = 1 恒串行：GL 上下文只在主线程 current，worker 上的 GL 调用静默丢失）</text>
+          <text class="d" x="64" y="150">② parallelSafe（多视口 tile 状态任务 = false，强制串行）　③ 池非空：线程池 RenderSystem 唯一持有 · 数量跟随 mtThreads · 按能力封顶 · GL 恒不建池</text>
 
           <!-- 机制 A -->
-          <rect class="bx solid" x="40" y="190" width="740" height="360" rx="10"/>
-          <text class="t" x="64" y="224">机制 A · legacy 闭包任务分段（v4）</text>
-          <text class="num" x="64" y="262">1</text><text class="d" x="88" y="262">appendTasks：各 Pass 产 FrameTask 闭包表（顺序 = 执行顺序）</text>
-          <text class="num" x="64" y="318">2</text><text class="d" x="88" y="318">连续分段：段数 = 池线程数，分段不跨任务边界</text>
-          <text class="num" x="64" y="374">3</text><text class="d" x="88" y="374">每段一条常驻 deferred 上下文（ensureWorkerContexts）</text>
-          <text class="num" x="64" y="430">4</text><text class="d" x="88" y="430">worker：录段 → 段末 finishCommandList() 封包（当帧必须）</text>
-          <text class="num" x="64" y="486">5</text><text class="d" x="88" y="486">主线程 executeCommandLists(段序)：数组序 = 任务序 = 执行序</text>
-          <text class="d2" x="88" y="522">GL 走不到这里——deferred 即 immediate，整帧内联主列表</text>
+          <rect class="bx solid" x="40" y="176" width="740" height="296" rx="10"/>
+          <text class="t" x="64" y="208">机制 A · legacy 闭包任务分段（v4）</text>
+          <text class="num" x="64" y="244">1</text><text class="d" x="88" y="244">appendTasks：各 Pass 产 FrameTask 闭包表（顺序 = 执行顺序）</text>
+          <text class="num" x="64" y="284">2</text><text class="d" x="88" y="284">连续分段：段数 = 池线程数，分段不跨任务边界</text>
+          <text class="num" x="64" y="324">3</text><text class="d" x="88" y="324">每段一条常驻 deferred 上下文（ensureWorkerContexts）</text>
+          <text class="num" x="64" y="364">4</text><text class="d" x="88" y="364">worker：录段 → 段末 finishCommandList() 封包（当帧必须）</text>
+          <text class="num" x="64" y="404">5</text><text class="d" x="88" y="404">主线程 executeCommandLists(段序)：数组序 = 任务序 = 执行序</text>
+          <text class="d2" x="88" y="436">GL 走不到这里——deferred 即 immediate，整帧内联主列表</text>
 
           <!-- 机制 B -->
-          <rect class="bx solid" x="820" y="190" width="740" height="360" rx="10"/>
-          <text class="t" x="844" y="224">机制 B · DrawList secondary 并行翻译（v5 阶段 1b）</text>
-          <text class="num" x="844" y="262">1</text><text class="d" x="868" y="262">dispatchPlan 逐步分发；小步（≤64 包）primary 直接 executePackets</text>
-          <text class="num" x="844" y="318">2</text><text class="d" x="868" y="318">大步（&gt;64 包 且 allowParallel）：切成 W 段（静态连续分段）</text>
-          <text class="num" x="844" y="374">3</text><text class="d" x="868" y="374">worker：beginSecondary → executePackets → endSecondary</text>
-          <text class="d2" x="868" y="396">　 （secondary 继承步的附件格式，录进自己的命令缓冲）</text>
-          <text class="num" x="844" y="452">4</text><text class="d" x="868" y="452">主线程 executeSecondary 按段序拼进当前 render pass 实例</text>
-          <text class="num" x="844" y="508">5</text><text class="d" x="868" y="508">执行仍是同一次 submit 内按段序——与机制 A 同语义</text>
+          <rect class="bx solid" x="820" y="176" width="740" height="296" rx="10"/>
+          <text class="t" x="844" y="208">机制 B · DrawList secondary 并行翻译（v5 阶段 1b）</text>
+          <text class="num" x="844" y="244">1</text><text class="d" x="868" y="244">dispatchPlan 逐步分发；小步（≤64 包）primary 直接 executePackets</text>
+          <text class="num" x="844" y="284">2</text><text class="d" x="868" y="284">大步（&gt;64 包 且 allowParallel）：切 W 段（静态连续分段）</text>
+          <text class="num" x="844" y="324">3</text><text class="d" x="868" y="324">worker：beginSecondary → executePackets → endSecondary（继承步附件格式）</text>
+          <text class="num" x="844" y="364">4</text><text class="d" x="868" y="364">主线程 executeSecondary 按段序拼进当前 render pass 实例</text>
+          <text class="num" x="844" y="404">5</text><text class="d" x="868" y="404">并行只在「翻译」层：执行仍是同一次 submit 内按段序</text>
+          <text class="d2" x="868" y="436">串行与并行走同一份步表，只有分段循环的边界不同</text>
+
+          <!-- 划分实例 -->
+          <rect class="grp" x="40" y="492" width="1520" height="186" rx="10"/>
+          <text class="t2" x="64" y="524">例：2 个 box、2 个线程 → 不拆，一个线程录完（两路径都有小量门禁）；够大才按 per = ceil(n/W) 连续分段</text>
+          <text class="t2" x="64" y="552">DrawList · 划分单位 = 包（DrawPacket）</text>
+          <text class="d" x="64" y="578">2 个 box：步内 ≤64 包 → 不进线程，primary 一次 executePackets 直录</text>
+          <text class="d" x="64" y="602">够大才拆。n=200 · W=2：per=100 → worker0 录包 [0,100)、worker1 录包 [100,200)</text>
+          <text class="d2" x="64" y="626">各自 beginSecondary → executePackets → endSecondary；</text>
+          <text class="d2" x="64" y="648">主线程 executeSecondary 按段序拼接 = 恢复包全序</text>
+          <text class="t2" x="844" y="552">legacy · 划分单位 = 任务（FrameTask），不是单个 draw</text>
+          <text class="d" x="844" y="578">小量门禁：不透明+透明 ≤64 → 整段一块不拆，2 个 box 永远在同一块任务里</text>
+          <text class="d" x="844" y="602">例：任务表 [阴影, 清屏+地面, 不透明块, 天空, 选中, UI]，W=2 → per=ceil(6/2)=3</text>
+          <text class="d2" x="844" y="626">worker0 录任务 0..2（那 2 个 box 在不透明块里）；worker1 录任务 3..5；</text>
+          <text class="d2" x="844" y="648">大场景不透明按 2×线程数切块（细粒度；段序即执行序）</text>
 
           <!-- 线程安全要点 -->
-          <rect class="grp" x="40" y="576" width="1080" height="192" rx="10"/>
-          <text class="t2" x="64" y="608">线程安全要点</text>
-          <text class="d" x="64" y="638">· 一条上下文同一时刻只允许一个线程（契约级）</text>
-          <text class="d" x="64" y="664">· 上下文跟段走，不跟线程走——池是共享队列，线程与段不保证一一对应</text>
-          <text class="d" x="64" y="690">· DrawList 录制线程只读图、只写自己的命令缓冲——并发安全靠构造排除，不靠锁</text>
-          <text class="d" x="64" y="716">· 各 pass 经参数借用线程池，不存储、不归属单个 pass；重建只在帧首（无任务在飞，join 安全）</text>
+          <rect class="grp" x="40" y="698" width="1080" height="96" rx="10"/>
+          <text class="t2" x="64" y="726">线程安全要点</text>
+          <text class="d" x="64" y="752">· 一条上下文同一时刻只允许一个线程（契约级）；上下文跟段走，不跟线程走——池是共享队列，段与线程不一一对应</text>
+          <text class="d" x="64" y="776">· DrawList 录制线程只读图、只写自己的命令缓冲——安全靠构造排除不靠锁；池 RenderSystem 唯一持有，pass 只借参数</text>
 
           <!-- 红线 -->
-          <rect class="bx solid" x="1160" y="576" width="400" height="192" rx="10"/>
-          <text class="red" x="1184" y="608">红线 · secondary 灰度差异</text>
-          <text class="d" x="1184" y="638">透明步 / 纯深度步在 secondary 下</text>
-          <text class="d" x="1184" y="662">存在 ~5% 灰度差、0 validation error</text>
-          <text class="d" x="1184" y="686">（疑似深度浮点精度）</text>
-          <text class="d" x="1184" y="716">→ allowParallel=false 暂串行；</text>
-          <text class="d" x="1184" y="740">根因待查（阶段 2 专项目）</text>
+          <rect class="bx solid" x="1160" y="698" width="400" height="96" rx="10"/>
+          <text class="red" x="1184" y="726">红线 · secondary 灰度差异</text>
+          <text class="d" x="1184" y="752">透明步 / 纯深度步 secondary 下 ~5% 灰度差、0 validation error</text>
+          <text class="d" x="1184" y="776">→ allowParallel=false 暂串行，根因待查（阶段 2）</text>
         </svg>
       </section>
 

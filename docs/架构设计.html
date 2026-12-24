@@ -319,6 +319,21 @@ device-&gt;endFrame();  device-&gt;present();</pre>
     </div>
   </div>
 
+  <h4 class="blk">划分实例：2 个 box、2 个线程会怎样？</h4>
+  <p>两机制同一划分公式：连续分段，<code>per = ceil(n / W)</code>，段与段不重叠、不跨边界，段序 = 提交序。
+  但<b>小量不拆</b>——并行的目的是摊薄大帧的录制时间，不是小帧也拆：</p>
+  <ul class="cl">
+    <li><b>2 个 box → 一个线程录完</b>。DrawList 路径：拆批门禁要求步内 &gt;64 包且 <code>allowParallel</code>，
+      2 个包由 primary 一次 <code>executePackets</code> 直录；legacy 路径：切块门禁要求不透明+透明 &gt;64
+      （ScenePass），2 个 box 整段一块 = 1 个任务。</li>
+    <li><b>够大才拆（DrawList）</b>：n=200、W=2 → per=100，worker0 录包 [0,100)、worker1 录包 [100,200)
+      （各自 beginSecondary → executePackets → endSecondary），主线程按段序 <code>executeSecondary</code>
+      拼接 = 恢复包全序。</li>
+    <li><b>legacy 的划分单位是任务不是 draw</b>：任务表 [阴影, 清屏+地面, 不透明块×k, 天空, 透明块×m, 选中, UI]
+      按 ceil(任务数/W) 切成连续两段（上例 worker0 录阴影+清屏地面+不透明块，worker1 录其余）；大场景不透明按
+      2×线程数切块（细粒度好均衡）。2 个 box 永远在同一个块任务里，由分到该段的线程一次录完。</li>
+  </ul>
+
   <div class="card warn">
     <h4>已知问题：secondary 灰度差异（红线）</h4>
     <p>透明步（blend，混合顺序敏感）与纯深度步（阴影离屏 RT）在 secondary 下存在 ~5% 灰度差异、
