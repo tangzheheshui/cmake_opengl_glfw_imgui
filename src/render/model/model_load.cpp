@@ -448,6 +448,13 @@ std::shared_ptr<Mesh> Model::processMesh(aiMesh *mesh, const aiScene *scene) {
             meshData->normals.push_back(AssimpGLMHelpers::GetGLMVec(mesh->mNormals[i]));
         }
         
+        // vertex colors（COLOR_0；glTF 经 Assimp 进 mColors[0]，线性色）
+        if (mesh->mColors[0]) {
+            meshData->colors.push_back({mesh->mColors[0][i].r,
+                                        mesh->mColors[0][i].g,
+                                        mesh->mColors[0][i].b});
+        }
+
         // texture coordinates
         if(mesh->mTextureCoords[0]) // does the mesh contain texture coordinates?
         {

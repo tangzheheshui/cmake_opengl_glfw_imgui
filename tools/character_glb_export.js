@@ -83,15 +83,30 @@ BONES.forEach(function (b, i) { BONE[b.name] = i; });
 /* ================= 网格数据（每顶点最多 4 个骨骼权重） ================= */
 var MESH = { pos: [], col: [], jnt: [], wgt: [], idx: [], nrm: null };
 var COL = {
-  skin:   [0.95, 0.79, 0.66],
-  hair:   [0.16, 0.11, 0.08],
+  skin:   [0.96, 0.81, 0.69],
+  hair:   [0.15, 0.10, 0.07],
   eye:    [0.08, 0.07, 0.07],
   brow:   [0.19, 0.13, 0.09],
-  lips:   [0.72, 0.44, 0.40],
-  shirt:  [0.25, 0.46, 0.79],
-  shirtD: [0.18, 0.36, 0.66],
-  pants:  [0.19, 0.23, 0.33],
-  shoe:   [0.93, 0.94, 0.96]
+  lips:   [0.74, 0.45, 0.42],
+  shirt:  [0.23, 0.44, 0.78],
+  shirtD: [0.16, 0.33, 0.62],
+  pants:  [0.16, 0.19, 0.27],
+  shoe:   [0.94, 0.95, 0.97]
+};
+
+/* PBR 参数（按部位）：写入 GLB 材质的 pbrMetallicRoughness 因子。
+   皮肤/布料粗糙高反射弱，眼睛/头发/鞋面更光滑。引擎 model_load 目前取默认值，
+   读取 AI_MATKEY_METALLIC_FACTOR/ROUGHNESS_FACTOR 后即可生效。 */
+var PART_PBR = {
+  skin:   { metallic: 0.00, roughness: 0.50 },
+  hair:   { metallic: 0.00, roughness: 0.32 },
+  eye:    { metallic: 0.00, roughness: 0.10 },
+  brow:   { metallic: 0.00, roughness: 0.50 },
+  lips:   { metallic: 0.00, roughness: 0.28 },
+  shirt:  { metallic: 0.00, roughness: 0.90 },
+  shirtD: { metallic: 0.00, roughness: 0.90 },
+  pants:  { metallic: 0.00, roughness: 0.85 },
+  shoe:   { metallic: 0.10, roughness: 0.25 }
 };
 
 function addVert(p, col, w) {
@@ -116,23 +131,28 @@ function wTorso(p) {
   return [[BONE.hips, tH], [BONE.spine, (1 - tH) * (1 - tC)], [BONE.chest, (1 - tH) * tC]];
 }
 function makeArmW(bU, bF, bHa, bC) {
+  /* 蒙皮拉伸优化（数值回归 tests/model_skin_check.py，与 character-rigged.html 同步）：
+     - 肩部不与胸混合：挥手右上臂举 -132° 时肩带剪切峰值 2.30 → 1.16（「胳膊断了」的根源），
+       肩缝靠三角肌补环（内收斜坡）与躯干的几何重叠隐藏
+     - 肘过渡带加宽 1.20~1.36 摊薄剪切梯度（Walk 1.37 → 1.11） */
   return function (p) {
     var y = p[1];
-    var tC = clamp01((y - 1.50) / 0.07);
-    var tU = clamp01((y - 1.24) / 0.12);
+    var tU = clamp01((y - 1.20) / 0.16);
     var tHa = clamp01((1.09 - y) / 0.07);
-    var a = 1 - tC, b = a * (1 - tU), c = b * (1 - tHa);
-    return [[bC, tC], [bU, a * tU], [bF, c], [bHa, b * tHa]];
+    var a = 1 - tU;
+    return [[bU, tU], [bF, a * (1 - tHa)], [bHa, a * tHa]];
   };
 }
 function makeLegW(bHips, bTh, bSh, bFt) {
+  /* 蒙皮拉伸优化（数值回归见 tests/model_skin_check.py，与 character-rigged.html 同步）：
+     - 踝部不混合：裤管全归小腿、鞋全归脚（混合时踝部边拉伸峰值 1.82 → 1.00）
+     - 膝/髋过渡带加宽摊薄剪切梯度：膝 0.43~0.57、髋 0.85~0.95，勿改窄 */
   return function (p) {
     var y = p[1];
-    var tH = clamp01((y - 0.88) / 0.07);
-    var tS = clamp01((0.55 - y) / 0.10);
-    var tF = clamp01((0.115 - y) / 0.05);
+    var tH = clamp01((y - 0.85) / 0.10);
+    var tS = clamp01((0.57 - y) / 0.14);
     var a = 1 - tH;
-    return [[bHips, tH], [bTh, a * (1 - tS)], [bSh, a * tS * (1 - tF)], [bFt, a * tS * tF]];
+    return [[bHips, tH], [bTh, a * (1 - tS)], [bSh, a * tS]];
   };
 }
 function wNeck(p) {
@@ -217,11 +237,13 @@ function loftZ(rings, seg, capStart, capEnd) {
     { y: 1.020, rx: 0.164, rz: 0.107, col: S_, w: wTorso },
     { y: 1.100, rx: 0.148, rz: 0.100, col: S_, w: wTorso },
     { y: 1.200, rx: 0.150, rz: 0.100, col: S_, w: wTorso },
-    { y: 1.320, rx: 0.166, rz: 0.110, col: S_, w: wTorso, z: 0.004 },
+    { y: 1.265, rx: 0.159, rz: 0.106, col: S_, w: wTorso },
+    { y: 1.330, rx: 0.171, rz: 0.114, col: S_, w: wTorso, z: 0.005 },
     { y: 1.420, rx: 0.180, rz: 0.118, col: S_, w: wTorso, z: 0.008 },
-    { y: 1.500, rx: 0.180, rz: 0.112, col: S_, w: wTorso, z: 0.006 },
-    { y: 1.560, rx: 0.150, rz: 0.092, col: S_, w: wTorso, z: 0.002 },
-    { y: 1.600, rx: 0.098, rz: 0.070, col: S_, w: wTorso }
+    { y: 1.500, rx: 0.182, rz: 0.112, col: S_, w: wTorso, z: 0.006 },
+    { y: 1.545, rx: 0.168, rz: 0.100, col: S_, w: wTorso, z: 0.004 },
+    { y: 1.585, rx: 0.138, rz: 0.088, col: S_, w: wTorso, z: 0.002 },
+    { y: 1.612, rx: 0.098, rz: 0.070, col: S_, w: wTorso }
   ], 28, true, true);
 
   /* ---- 衣领 ---- */
@@ -273,21 +295,27 @@ function loftZ(rings, seg, capStart, capEnd) {
     var bH = s > 0 ? BONE.handL : BONE.handR;
     var wA = makeArmW(bU, bF, bH, BONE.chest);
     var r = function (y, rad, col) { return { y: y, x: x, rx: rad, rz: rad, col: col, w: wA }; };
+    var r2 = function (y, cx, rad, col) { return { y: y, x: cx * s, rx: rad, rz: rad, col: col, w: wA }; };
     loftY([
+      /* 前臂皮肤（袖口以下） */
       r(1.035, 0.034, SK_),
-      r(1.075, 0.039, SK_),
+      r(1.080, 0.040, SK_),
       r(1.140, 0.046, SK_),
-      r(1.200, 0.053, SK_),
-      r(1.260, 0.052, SK_),
-      r(1.300, 0.050, SK_),
-      r(1.340, 0.052, SK_),
-      r(1.400, 0.055, SK_),
-      r(1.420, 0.057, SK_),
-      r(1.420, 0.060, S_),
-      r(1.470, 0.064, S_),
-      r(1.520, 0.068, S_),
-      r(1.560, 0.065, S_),
-      r(1.600, 0.046, S_)
+      r(1.200, 0.052, SK_),
+      r(1.260, 0.0515, SK_),
+      r(1.320, 0.0525, SK_),
+      r(1.380, 0.0545, SK_),
+      /* 短袖：袖口在肘过渡带之上（y≥1.38 全 upperArm，摆臂/挥手刚性不拉伸），
+         整段上臂+肩一块布料，摆臂不露缝 */
+      r2(1.380, 0.240, 0.0570, S_),
+      r2(1.430, 0.240, 0.0625, S_),
+      r2(1.480, 0.240, 0.0650, S_),
+      r2(1.520, 0.240, 0.0655, S_),
+      r2(1.552, 0.2395, 0.0635, S_),
+      /* 三角肌圆顶：内收收顶，最高点不超过肩线（突出收敛） */
+      r2(1.570, 0.2360, 0.0585, S_),
+      r2(1.586, 0.2280, 0.0475, S_),
+      r2(1.598, 0.2150, 0.0330, S_)
     ], 18, true, true);
     /* 手掌 + 拇指 */
     addSphere([x, 0.985, 0.010], [0.036, 0.056, 0.046], 14, 9, SK_, bH);
@@ -488,12 +516,13 @@ function buildGLB() {
   var primitives = groups.map(function (g) {
     var ind = new Uint16Array(g.indices);
     var idxAcc = addAcc(addView(ind, 34963), 5123, g.indices.length, 'SCALAR');
+    var pbr = PART_PBR[keyOf(g.color)] || { metallic: 0, roughness: 0.75 };
     materials.push({
       name: 'mat_' + materials.length + '_' + keyOf(g.color),
       pbrMetallicRoughness: {
         baseColorFactor: [g.color[0], g.color[1], g.color[2], 1],
-        metallicFactor: 0,
-        roughnessFactor: 0.75
+        metallicFactor: pbr.metallic,
+        roughnessFactor: pbr.roughness
       }
     });
     return {

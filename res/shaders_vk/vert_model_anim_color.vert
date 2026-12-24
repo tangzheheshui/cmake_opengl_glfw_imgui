@@ -1,6 +1,6 @@
 #version 450
-// E6 骨骼动画（VK 变体，纯色路径）：与 GL 组合 vert_model_anim + frag_model_color
-// 语义一致。输出布局匹配 frag_model_color.frag（loc0=pFragPos loc1=pNormal loc2=clip）。
+// E6 骨骼动画（VK 变体，纯色路径）：与 GL 组合 vert_model_anim_color + frag_model_vcolor
+// 语义一致。输出布局匹配 frag_model_vcolor.frag（loc0=pFragPos loc1=pNormal loc2=clip loc3=vColor）。
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aTexCoord;   // 动画 VB 带 uv 槽，声明但不用
@@ -10,6 +10,7 @@ layout(location = 5) in vec4 iRow0;
 layout(location = 6) in vec4 iRow1;
 layout(location = 7) in vec4 iRow2;
 layout(location = 8) in vec4 iRow3;
+layout(location = 9) in vec3 aColor;      // COLOR_0 顶点色（glTF 线性色；无色网格填白）
 
 const int MAX_BONES = 100;
 const int MAX_BONE_INFLUENCE = 4;
@@ -43,6 +44,7 @@ layout(push_constant) uniform PC {
 layout(location = 0) out vec3 pFragPos;
 layout(location = 1) out vec3 pNormal;
 layout(location = 2) out float vClipDistance;
+layout(location = 3) out vec3 vColor;
 
 void main()
 {
@@ -68,5 +70,6 @@ void main()
     pFragPos = (aInstanceMatrix * totalPosition).xyz;
     vClipDistance = dot(vec4(pFragPos, 1.0), pc.uClipPlane);
     pNormal = mat3(transpose(inverse(aInstanceMatrix))) * normalize(localNormal);
+    vColor = aColor;
     gl_Position = pc.uViewProj * aInstanceMatrix * totalPosition;
 }

@@ -210,32 +210,35 @@ bool MeshPass::ensureAnimResources(rhi::IRenderDevice* device) {
     const size_t vn = md->positions.size();
     if (vn == 0 || md->indices.empty()) return false;
 
-    // ---- 专用交错 VB（16 float/顶点）+ 专用管线 ----
+    // ---- 专用交错 VB（19 float/顶点）+ 专用管线 ----
     // 静态 VB 仍保留，供阴影/拾取走 bind pose。
     // 着色器按贴图/纯色分路：GL 侧 vert_model_anim 共用，VK 侧颜色路径有专属变体。
+    // 纯色路径末尾带 COLOR_0 顶点色（缺省白），片元 frag_model_vcolor 以顶点色为 albedo。
     std::vector<float> av;
-    av.reserve(vn * 16);
+    av.reserve(vn * 19);
     for (size_t i = 0; i < vn; ++i) {
         const auto& p = md->positions[i];
         const glm::vec3 n = i < md->normals.size() ? md->normals[i] : glm::vec3(0, 1, 0);
         const glm::vec2 t = i < md->coords.size() ? md->coords[i] : glm::vec2(0);
         const glm::ivec4 id = i < md->boneIDs.size() ? md->boneIDs[i] : glm::ivec4(-1);
         const glm::vec4 w   = i < md->weights.size() ? md->weights[i] : glm::vec4(0);
-        const float vals[16] = {
+        const glm::vec3 c   = i < md->colors.size() ? md->colors[i] : glm::vec3(1);
+        const float vals[19] = {
             p.x, p.y, p.z, n.x, n.y, n.z, t.x, t.y,
             static_cast<float>(id.x), static_cast<float>(id.y),
             static_cast<float>(id.z), static_cast<float>(id.w),
             w.x, w.y, w.z, w.w,
+            c.r, c.g, c.b,
         };
-        av.insert(av.end(), vals, vals + 16);
+        av.insert(av.end(), vals, vals + 19);
     }
 
     rhi::GraphicsPipelineDesc adesc;
     adesc.shaders = {
         { rhi::ShaderStage::Vertex,   m_textured ? "vert_model_anim" : "vert_model_anim_color" },
-        { rhi::ShaderStage::Fragment, m_textured ? "frag_model"       : "frag_model_color" },
+        { rhi::ShaderStage::Fragment, m_textured ? "frag_model"       : "frag_model_vcolor" },
     };
-    adesc.vertexLayout.stride = 16 * sizeof(float);   // pos3+normal3+uv2+boneId4+weight4
+    adesc.vertexLayout.stride = 19 * sizeof(float);   // pos3+normal3+uv2+boneId4+weight4+color3
     adesc.vertexLayout.instanceStride = sizeof(Matrix);
     adesc.vertexLayout.attributes = {
         { 0, rhi::VertexFormat::Float3, 0,  false },
@@ -243,6 +246,7 @@ bool MeshPass::ensureAnimResources(rhi::IRenderDevice* device) {
         { 2, rhi::VertexFormat::Float2, 24, false },
         { 3, rhi::VertexFormat::Float4, 32, false },   // 骨骼 id（float 承载）
         { 4, rhi::VertexFormat::Float4, 48, false },   // 权重
+        { 9, rhi::VertexFormat::Float3, 64, false },   // COLOR_0 顶点色（线性）
         { 5, rhi::VertexFormat::Float4, 0,  true },    // 实例矩阵 4 行
         { 6, rhi::VertexFormat::Float4, 16, true },
         { 7, rhi::VertexFormat::Float4, 32, true },

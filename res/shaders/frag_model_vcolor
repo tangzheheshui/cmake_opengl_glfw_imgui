@@ -1,0 +1,59 @@
+#version 330 core
+// 动画 color 路径专属片元：albedo 来自 COLOR_0 顶点色（vColor，glTF 线性色），
+// 取代 frag_model_color 的 uMaterail.ambient/diffuse（引擎默认材质色曾把角色渲染成灰白）。
+// 光照模型与其余接口（剖切/高亮/不透明度）与 frag_model_color 保持一致。
+out vec4 FragColor;
+
+in vec3 pFragPos;
+in vec3 pNormal;
+in vec3 vColor;
+in float vClipDistance;
+
+struct Light {
+    bool is_open;
+    vec3 position;
+    vec3 direction;
+    float cosTheta;
+    vec3 ambient;
+    vec3 diffuse;
+    vec3 specular;
+};
+
+uniform Light uLight;
+uniform vec3 uCameraPos;
+uniform vec4 uHighlight;   // D8：选中高亮 rgb 颜色 + a 强度（0 = 关）
+uniform vec4 uHover;       // 悬停高亮（更弱的提示色，不覆盖选中）
+uniform float uOpacity;    // D3：不透明度（1 = 不透明；<1 走 blend 管线）
+
+void main()
+{
+    if (vClipDistance < 0.0) discard;   // D7：剖切
+    vec3 result = vec3(0.0);
+    if (uLight.is_open) {
+        vec3 normal = normalize(pNormal);
+        vec3 dirLight = normalize(uLight.position.xyz - pFragPos);
+        float cos = dot(-dirLight, normalize(uLight.direction));
+
+        // ambient
+        result += uLight.ambient * vColor;
+
+        if (cos > uLight.cosTheta) {
+            // diffuse
+            float diff = max(dot(dirLight, normal), 0.0);
+            result += uLight.diffuse * vColor * diff;
+
+            // specular（无材质参数，固定弱高光）
+            vec3 viewDir = normalize(uCameraPos - pFragPos);
+            vec3 halfwayDir = normalize(dirLight + viewDir);
+            float spec = pow(max(dot(normal, halfwayDir), 0.0), 32.0);
+            result += uLight.specular * spec * 0.18;
+        }
+    } else {
+        result = vColor;
+    }
+
+    result = mix(result, uHighlight.rgb, uHighlight.a);
+    result = mix(result, uHover.rgb, uHover.a);
+
+    FragColor = vec4(result, uOpacity);
+}

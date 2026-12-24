@@ -25,7 +25,9 @@ GLDevice::GLDevice(const DeviceDesc& desc)
     , _size{desc.width, desc.height}
     , _window(desc.window)
     , _probe(desc.probe)
-    , _dumpFrame(desc.dumpFrame) {
+    , _dumpFrame(desc.dumpFrame)
+    , _pixelProbePoints(desc.pixelProbePoints)
+    , _probeFrame(desc.probeFrame) {
     if (!_window.valid() || !_window.swapBuffers) {
         ENGINE_LOG_ERROR("[GL] DeviceDesc.window invalid or missing swapBuffers callback "
                          "(host owns window/swap, see docs ARCHITECTURE_INTERFACES §3.2)");
@@ -237,12 +239,31 @@ void GLDevice::present() {
     // 必须在 swap 之前读，交换后默认帧缓冲内容不可靠。
     const bool probeEnabled = _probe;
     const bool dumpEnabled  = _dumpFrame > 0;
-    const int  probeFrameTarget = dumpEnabled ? _dumpFrame : 30;
+    const bool pixelProbeEnabled = !_pixelProbePoints.empty();
+    const int  probeFrameTarget = dumpEnabled ? _dumpFrame
+                                  : (pixelProbeEnabled ? _probeFrame : 30);
     static int probeFrame = 0;
-    if ((probeEnabled || dumpEnabled) && ++probeFrame == probeFrameTarget) {
+    if ((probeEnabled || dumpEnabled || pixelProbeEnabled) && ++probeFrame == probeFrameTarget) {
         const int w = static_cast<int>(_size.width);
         const int h = static_cast<int>(_size.height);
         if (w > 0 && h > 0) {
+            if (pixelProbeEnabled) {
+                glPixelStorei(GL_PACK_ALIGNMENT, 1);
+                for (size_t i = 0; i < _pixelProbePoints.size(); ++i) {
+                    const auto& pt = _pixelProbePoints[i];
+                    // 归一化左上原点 → GL 像素坐标（GL 原点在左下，翻 y）
+                    const int px = std::clamp(static_cast<int>(pt.first * w), 0, w - 1);
+                    const int py = h - 1 - std::clamp(static_cast<int>(pt.second * h), 0, h - 1);
+                    unsigned char p[4] = {0, 0, 0, 0};
+                    float depth = 0.f;
+                    glReadPixels(px, py, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p);
+                    glReadPixels(px, py, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth);
+                    ENGINE_LOG_INFO("[PIXELPROBE] #%-2d 屏(%d,%d) 归一(%.3f,%.3f) RGBA=%d,%d,%d,%d 深度=%.4f",
+                                    static_cast<int>(i), px, h - 1 - py, pt.first, pt.second,
+                                    p[0], p[1], p[2], p[3], depth);
+                }
+                std::fflush(stdout);
+            }
             if (probeEnabled) {
                 char line[256]; int off = 0;
                 off += std::snprintf(line + off, sizeof(line) - off, "[GLPROBE] srgb=%d",

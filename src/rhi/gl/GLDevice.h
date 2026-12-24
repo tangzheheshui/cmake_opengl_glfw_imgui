@@ -205,6 +205,8 @@ private:
     uint32_t _msaaSamples = 1;   // 来自 DeviceDesc，须与上下文 GL_SAMPLES 一致
     bool     _probe     = false; // --probe：第 N 帧回读采样点打印
     int      _dumpFrame = 0;     // --dump-frame=N：第 N 帧导出整帧 PPM
+    std::vector<std::pair<float, float>> _pixelProbePoints;  // --pixel-probe 屏幕点
+    int      _probeFrame = 30;   // --probe-frame=N：探针/采样帧号
     // V3-0：GL 无 fence，帧号由 beginFrame 推进（GL 路径 RenderSystem 每帧调用；
     // 遗留叠加路径的多次调用幂等无副作用）
     uint64_t _frameCount = 0;

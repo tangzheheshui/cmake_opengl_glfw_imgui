@@ -1,6 +1,7 @@
 #version 330 core
-// E6 骨骼动画 color 路径（无贴图材质）：属性布局与 vert_model_anim 完全一致
-// （MeshPass 动画交错 VB：pos0 + normal1 + uv2 + boneIds3 + weights4 + 实例矩阵5..8），
+// E6 骨骼动画 color 路径（无贴图材质）：属性布局与 vert_model_anim 基本一致，
+// 另带顶点色（MeshPass 动画交错 VB：pos0 + normal1 + uv2 + boneIds3 + weights4
+// + 实例矩阵5..8 + color9，stride 19 float），
 // 输出为分离变量，与 frag_model_color（pFragPos/pNormal/vClipDistance）对接。
 // 历史：GL 侧动画 color 路径此前请求的 vert_model_anim_color 一直缺失，
 // 旧文件 vert_model_color_anim 是 legacy 布局（ivec4 骨骼 id、无实例矩阵），
@@ -11,6 +12,7 @@ layout (location = 2) in vec2 aTexCoord;   // 布局占位（color 路径不使�
 layout (location = 3) in vec4 aBoneIds;
 layout (location = 4) in vec4 aWeights;
 layout (location = 5) in mat4 aInstanceMatrix;
+layout (location = 9) in vec3 aColor;      // COLOR_0 顶点色（glTF 线性色；无色网格填白）
 
 const int MAX_BONES = 100;
 const int MAX_BONE_INFLUENCE = 4;
@@ -21,6 +23,7 @@ uniform vec4 uClipPlane;   // D7：xyz 法线，w 距离；与 vert_model_anim �
 
 out vec3 pFragPos;
 out vec3 pNormal;
+out vec3 vColor;
 out float vClipDistance;
 
 void main()
@@ -49,5 +52,6 @@ void main()
     pFragPos = (aInstanceMatrix * totalPosition).xyz;
     vClipDistance = dot(vec4(pFragPos, 1.0), uClipPlane);
     pNormal = mat3(transpose(inverse(aInstanceMatrix))) * normalize(localNormal);
+    vColor = aColor;
     gl_Position = uViewProj * aInstanceMatrix * totalPosition;
 }

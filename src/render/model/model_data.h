@@ -19,6 +19,7 @@ struct MeshData {
     std::vector<glm::vec3> positions;
     std::vector<glm::vec3> normals;
     std::vector<glm::vec2> coords;
+    std::vector<glm::vec3> colors;   // COLOR_0 顶点色（glTF 线性色；动画 color 路径用）
     std::vector<glm::vec3> tangents;
     std::vector<glm::vec3> bitTangents;
     std::vector<glm::ivec4> boneIDs;
