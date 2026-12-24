@@ -123,8 +123,10 @@ void MeshPass::ensureGpuResources(rhi::IRenderDevice* device) {
     verts.reserve(vn * 8);
     for (size_t i = 0; i < vn; ++i) {
         const auto& p = md->positions[i];
-        const auto& n = md->normals[i];
-        const auto& t = md->coords[i];
+        // 无法线/无 UV 的网格（如程序化生成的 character_rigged.glb 部分图元）
+        // coords/normals 可短于 positions——越界即 Debug CRT 断言（首帧阴影路径必现）
+        const glm::vec3 n = i < md->normals.size() ? md->normals[i] : glm::vec3(0, 1, 0);
+        const glm::vec2 t = i < md->coords.size() ? md->coords[i] : glm::vec2(0);
         verts.push_back(p.x); verts.push_back(p.y); verts.push_back(p.z);
         verts.push_back(n.x); verts.push_back(n.y); verts.push_back(n.z);
         verts.push_back(t.x); verts.push_back(t.y);

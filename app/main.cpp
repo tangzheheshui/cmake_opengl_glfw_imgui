@@ -15,6 +15,8 @@
 #include <cstdlib>
 #include <crtdbg.h>
 #include <csignal>
+#include <windows.h>
+#include <dbghelp.h>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -50,9 +52,48 @@ const char* argValue(int argc, char** argv, const char* name) {
 }
 } // namespace
 
+#pragma comment(lib, "dbghelp.lib")
+
 #ifdef _DEBUG
 // Debug CRT 断言（vector 越界等）→ SIGABRT → 崩溃回溯打印调用栈（--debug-log 时安装）
-static int AssertAbortHook(int, char*, int*) {
+static void PrintAssertStack() {
+    void* frames[32];
+    USHORT n = ::CaptureStackBackTrace(0, 32, frames, nullptr);
+    ::SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
+    ::SymInitialize(::GetCurrentProcess(), nullptr, TRUE);
+    for (USHORT i = 0; i < n; ++i) {
+        char buf[sizeof(SYMBOL_INFO) + 256] = {};
+        auto* sym = reinterpret_cast<SYMBOL_INFO*>(buf);
+        sym->SizeOfStruct = sizeof(SYMBOL_INFO);
+        sym->MaxNameLen = 255;
+        DWORD64 disp = 0;
+        DWORD lineDisp = 0;
+        if (::SymFromAddr(::GetCurrentProcess(), reinterpret_cast<DWORD64>(frames[i]), &disp, sym)) {
+            IMAGEHLP_LINE64 line = {};
+            line.SizeOfStruct = sizeof(IMAGEHLP_LINE64);
+            const bool hasLine = ::SymGetLineFromAddr64(::GetCurrentProcess(),
+                reinterpret_cast<DWORD64>(frames[i]), &lineDisp, &line);
+            std::fprintf(stderr, "  #%-2d %s + %llu  (%s:%lu)\n", i, sym->Name,
+                         static_cast<unsigned long long>(disp),
+                         hasLine ? line.FileName : "?", hasLine ? line.LineNumber : 0ul);
+        } else {
+            std::fprintf(stderr, "  #%-2d 0x%p\n", i, frames[i]);
+        }
+    }
+    std::fflush(stderr);
+}
+
+static int AssertAbortHook(int reportType, char* message, int*) {
+    // 断言文本（含触发文件/行号）直接打出来再转 SIGABRT——
+    // Windows 上 CrashBacktrace 是 no-op，没有这段就只有 exit=3 没有定位信息
+    if (message && *message) {
+        std::fprintf(stderr, "[CRT-ASSERT] %s\n", message);
+        std::fflush(stderr);
+    } else {
+        std::fprintf(stderr, "[CRT-ASSERT] report type=%d (no message)\n", reportType);
+        std::fflush(stderr);
+    }
+    PrintAssertStack();
     raise(SIGABRT);
     return 1;
 }
