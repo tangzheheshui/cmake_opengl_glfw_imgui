@@ -194,6 +194,8 @@ bool RenderSystem::drawListEligibleThisFrame() const {
 // Build（主线程，pass::emitSteps 产步产包）→ freeze → 串行翻译 → 提交呈现。
 // 步序与闭包路径的任务序一致：阴影 → 清屏+地面 → 不透明 → 天空 → 透明 → UI 回调。
 void RenderSystem::renderFrameDrawList() {
+    static bool s_once = false;
+    if (!s_once) { s_once = true; ENGINE_LOG_INFO("[DRAWLIST] 帧图（packet）路径生效"); }
     m_drawList.clear();
     m_rhiDevice->bindFrameAllocator(m_drawList.allocator);   // 本槽位后备 + 四区配置
     m_drawList.setTileCount(m_settings.viewportCount > 1 ? m_settings.viewportCount : 1);

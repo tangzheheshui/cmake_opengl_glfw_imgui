@@ -62,7 +62,9 @@ struct RenderSettings {
     // ---- 渲染开关（面板控制）----
     uint32_t viewportCount = 1;    // 多视口 1/2/4
     int      mtThreads     = 0;    // 多线程录制工作线程数（0/1=串行；N=池内 N 个线程并行，主线程只提交+等待）
-    bool     useGraph      = false;   // v5：DrawList 数据驱动录制（--graph=1；未覆盖状态整帧回退闭包路径）
+    bool     useGraph      = true;    // v5：DrawList 数据驱动录制（packet 路径）为默认；
+                                      // --graph=0 回退闭包（lambda）路径作对照。
+                                      // 未覆盖状态（VK 多视口等）整帧自动回退闭包路径
     bool     frameStats    = false; // 帧统计开关
     bool     cullStats     = false; // 剔除统计
     bool     mtStats       = false; // 多线程计时开关
