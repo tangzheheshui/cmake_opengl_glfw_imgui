@@ -79,13 +79,14 @@ public:
     bool drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP);
     // v5：帧图 emit（draw/drawShadow 的 Build 版；选中/悬停分拆路径不 emit，
     // 分发器遇之整帧回退闭包路径）
-    bool emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                         const Matrix& viewProj);
+    bool emitScenePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                         rhi::IRenderDevice* device, const Matrix& viewProj,
+                         const rhi::StepRect* tileRect = nullptr) override;
     bool emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                           rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP);
     // drawSelection 的 Build 版（SS_Selection 槽）
-    bool emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                             const Matrix& viewProj, int style);
+    bool emitSelectionPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                             rhi::IRenderDevice* device, const Matrix& viewProj, int style);
     // drawPick 的 Build 版（SS_Pick 槽；pickID = GetID()；pick 管线归 PickPass）
     bool emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                         rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj);

@@ -629,8 +629,15 @@ void GLCommandList::beginStep(const RenderStep& step) {
     d.clearColor   = step.clearColor;
     d.clearDepth   = step.clearDepth;
     std::memcpy(d.clearColorValue, step.clearColorValue, sizeof(d.clearColorValue));
+    if (step.viewport) {   // tile 步：先 scissor 后清屏——glClear 尊重 scissor，
+        // 逐 tile 只清自己的矩形（与 legacy 的「tile 状态任务 → 清屏任务」序一致）
+        const StepRect& r = *step.viewport;
+        const int targetH = _curTargetHeight > 0 ? _curTargetHeight : 0;
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(r.x, targetH - r.y - r.h, r.w, r.h);
+    }
     beginRenderPass(d);   // 复用 legacy：FBO / 清屏 / sRGB / 状态快照 / 视口全在这
-    if (step.viewport) {  // tile：StepRect = 目标左上原点（同 setScissor 契约）
+    if (step.viewport) {  // tile 视口：StepRect = 目标左上原点（同 setScissor 契约）
         const StepRect& r = *step.viewport;
         setViewport(static_cast<float>(r.x), static_cast<float>(r.y + r.h),
                     static_cast<float>(r.w), static_cast<float>(-r.h));
@@ -642,6 +649,14 @@ void GLCommandList::beginStep(const RenderStep& step) {
 
 void GLCommandList::endStep() {
     endRenderPass();
+    // tile 步收尾：裁剪/视口复位（legacy「视口复位任务」的等价物——否则
+    // 快照恢复会把 tile scissor 带给后续 overlay / 下一帧）
+    glDisable(GL_SCISSOR_TEST);
+    const auto fb = _device->framebufferSize();
+    glViewport(0, 0, static_cast<GLint>(fb.width), static_cast<GLint>(fb.height));
+    _curTargetHeight = static_cast<int>(fb.height);
+    _vpW = fb.width;
+    _vpH = fb.height;
     _step = nullptr;
 }
 

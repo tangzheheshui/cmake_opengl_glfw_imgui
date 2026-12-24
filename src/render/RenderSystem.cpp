@@ -180,9 +180,10 @@ bool RenderSystem::drawListEligibleThisFrame() const {
     if (!m_rhiDevice) return diag("无设备");
     if (!m_rhiDevice->supportsDrawList()) return diag("后端未接 DrawList");
     const RenderSettings& st = m_settings;
-    if (st.viewportCount > 1) return diag("多视口");
-    // 线框显示模式（D5）、拾取段（SS_Pick）、选中叠加（SS_Selection）与
-    // 悬停 tint（E7 实例分拆）已 emit，不再门禁拦截
+    if (st.viewportCount > 1) return diag("多视口（VK DrawList tile 路径存在间歇性挂死，待查；GL tile 路径已验证正确）");
+    // 已 emit 不再拦截：线框显示模式（D5）、拾取段（SS_Pick）、选中叠加
+    //（SS_Selection）、悬停 tint（E7 实例分拆）、Line/Text——门禁仅剩
+    // 多视口一项（见上）与设备级检查
     if (!mCurScene) return diag("无场景");
     // 非 Model 可绘制物不再门禁拦截：Line/Text 已 emit（BaseDraw::emitScenePacket
     // 虚分发），未覆盖类型由 emit 返回 false 在 emitSteps 内整帧回退——门禁与
@@ -195,26 +196,28 @@ bool RenderSystem::drawListEligibleThisFrame() const {
 void RenderSystem::renderFrameDrawList() {
     m_drawList.clear();
     m_rhiDevice->bindFrameAllocator(m_drawList.allocator);   // 本槽位后备 + 四区配置
+    m_drawList.setTileCount(m_settings.viewportCount > 1 ? m_settings.viewportCount : 1);
 
     auto cam = mCurScene->GetActiveCamera();
     // ⓪ 拾取段（有请求才有内容；CPU 侧节流/自检与 legacy appendTasks 同源）
+    // ① 阴影（均只填 tile 0 的槽——每帧一次，tile 内容在 ScenePass 逐 tile 展开）
     if (!m_pickPass.emitSteps(m_drawList, m_rhiDevice, mCurScene.get(), &m_settings)) {
         renderFrameLegacy();
         return;
     }
     m_shadowPass.emitSteps(m_drawList, m_rhiDevice, mCurScene.get(), &m_settings);
     if (!m_scenePass.emitSteps(m_drawList, m_rhiDevice, mCurScene.get(), &m_settings, cam)) {
-        // 内容未覆盖（非 Model 可绘制物）→ 本帧整体回退闭包组装（直调，不再入
+        // 内容未覆盖（emit 未接的类型）→ 本帧整体回退闭包组装（直调，不再入
         // renderFrame——避免 eligibility 判断与 emit 判定将来漂移造成递归）。
         // Build 早已退：arena 尚未 alloc，回退安全。
         renderFrameLegacy();
         return;
     }
-    {   // UI overlay：回调槽 SS_Overlay（恒主线程；内部继续经典 context API，自管 render pass）
+    {   // UI overlay：末 tile 的回调槽 SS_Overlay（恒主线程；经典 context API，自管 pass）
         rhi::RenderPassDesc rpLoad;
         rpLoad.clearColor = false;
         rpLoad.clearDepth = false;
-        m_drawList.stepMutable(rhi::SS_Overlay).callback =
+        m_drawList.stepMutable(m_drawList.tileCount() - 1, rhi::SS_Overlay).callback =
             [this, rpLoad](rhi::IDeviceContext* c) { drawOverlay(c, rpLoad); };
     }
     m_drawList.freeze();
@@ -235,10 +238,9 @@ void RenderSystem::dispatchPlan(rhi::DrawList& list) {
     ThreadPool* pool = threadPool();
     const bool mt = pool && m_rhiDevice->capabilities().maxParallelRecordings > 1;
 
-    for (uint32_t i = 0; i < rhi::DrawList::stepCount(); ++i) {
-        const rhi::StepSlot slot = static_cast<rhi::StepSlot>(i);
-        const rhi::RenderStep& step = list.step(slot);
-        if (rhi::DrawList::emptyStep(step)) continue;   // 固定槽位：空槽不开 render pass
+    for (uint32_t i = 0; i < list.stepCount(); ++i) {   // 线性步 = tile-major（tile × 槽）
+        const rhi::RenderStep& step = list.stepAt(i);
+        if (rhi::DrawList::emptyStep(step)) continue;   // 空槽不开 render pass
         if (step.isCallback()) { step.callback(primary); continue; }
 
         const uint32_t n = static_cast<uint32_t>(step.draws.size());
@@ -249,7 +251,7 @@ void RenderSystem::dispatchPlan(rhi::DrawList& list) {
                                && step.allowParallel;
         if (useSecondary) {
             // freeze 后主线程分发前的 Record 期决策：本步内容经 secondary 提供
-            list.stepMutable(slot).secondaryContents = true;
+            list.stepAt(i).secondaryContents = true;
         }
         primary->beginStep(step);   // 一步一个 render pass 实例（secondary 步设 contents 标志）
         if (useSecondary) {

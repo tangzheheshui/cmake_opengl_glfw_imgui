@@ -53,10 +53,11 @@ bool Mesh::drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadowP
 }
 
 // v5：帧图 emit 转发（MeshPass 的 Build 版路径）
-bool Mesh::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                           const Matrix& viewProj, const std::vector<Matrix>& matModel,
+bool Mesh::emitScenePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                           rhi::IRenderDevice* device, const Matrix& viewProj,
+                           const std::vector<Matrix>& matModel,
                            uint32_t flags, float opacity) {
-    return m_pass ? m_pass->emitScenePacket(list, slot, device, viewProj, matModel, flags, opacity)
+    return m_pass ? m_pass->emitScenePacket(list, tile, slot, device, viewProj, matModel, flags, opacity)
                   : false;
 }
 bool Mesh::emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
@@ -65,15 +66,17 @@ bool Mesh::emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRende
     return m_pass ? m_pass->emitShadowPacket(list, slot, device, shadowPipeline, lightVP, matModel)
                   : false;
 }
-bool Mesh::emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                               const Matrix& viewProj, const std::vector<Matrix>& matModel, int style) {
-    return m_pass ? m_pass->emitSelectionPacket(list, slot, device, viewProj, matModel, style)
+bool Mesh::emitSelectionPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                               rhi::IRenderDevice* device, const Matrix& viewProj,
+                               const std::vector<Matrix>& matModel, int style) {
+    return m_pass ? m_pass->emitSelectionPacket(list, tile, slot, device, viewProj, matModel, style)
                   : false;
 }
-bool Mesh::emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+bool Mesh::emitPickPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                          rhi::IRenderDevice* device,
                           rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj,
                           const std::vector<Matrix>& matModel, uint16_t pickID) {
-    return m_pass ? m_pass->emitPickPacket(list, slot, device, pickPipeline, viewProj, matModel, pickID)
+    return m_pass ? m_pass->emitPickPacket(list, tile, slot, device, pickPipeline, viewProj, matModel, pickID)
                   : false;
 }
 

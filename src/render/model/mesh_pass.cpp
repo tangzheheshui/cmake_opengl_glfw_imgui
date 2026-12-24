@@ -815,8 +815,9 @@ bool MeshPass::drawSelection(rhi::IDeviceContext* cmd, const Matrix& viewProj,
 // drawImpl 的 Build 版：du 组装/LOD/SRB/骨骼逐行同源；差异仅在——
 // uniform 进 arena（下标）、实例矩阵进 arena I 区（不建 legacy 实例缓冲）、
 // 步级常量由 ScenePass 在步上 pack（此处不碰 [0,64)）。
-bool MeshPass::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                               const Matrix& viewProj, const std::vector<Matrix>& matModel,
+bool MeshPass::emitScenePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                               rhi::IRenderDevice* device, const Matrix& viewProj,
+                               const std::vector<Matrix>& matModel,
                                uint32_t flags, float opacity) {
     auto& rs = RenderSystem::getInstance();
     if (!device || matModel.empty()) return false;
@@ -856,7 +857,7 @@ bool MeshPass::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRe
     }
     if (displayMode == 1 && m_rhiPipelineStateWire.valid()) {
         // ---- 纯线框（替代着色；恒静态 VB，同 recordWireframePass）----
-        if (emitWireframePacket(list, slot, device, viewProj, matModel)) {
+        if (emitWireframePacket(list, tile, slot, device, viewProj, matModel)) {
             return true;
         }
         return false;   // 线框包失败 → 整帧回退
@@ -913,7 +914,7 @@ bool MeshPass::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRe
     // stepPush 全零、整个步的绘制用零投影矩阵（画出错位置/消失）。
     device->packStepUniform(pipe, "uViewProj",
                             rhi::UniformValue::fromMat4(glm::value_ptr(Matrix::toMatrix(viewProj))),
-                            list.stepMutable(slot));
+                            list.stepMutable(tile, slot));
     p.indexCount    = drawIndexCount;
     p.instanceCount = static_cast<uint32_t>(matModel.size());
     p.uniforms      = list.allocator.allocUniforms(&du, sizeof(du));
@@ -942,11 +943,11 @@ bool MeshPass::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRe
                                     rhi::UniformValue::fromVec4(glm::value_ptr(hv)), block)) any = true;
         p.pushOff = any ? list.allocator.allocPush(block, sizeof(block)) : 0;
     }
-    list.stepMutable(slot).draws.push_back(std::move(p));
+    list.stepMutable(tile, slot).draws.push_back(std::move(p));
     // D5：着色+边线 —— 第二遍线框包（静态；深度偏移已在管线里，同 drawImpl）。
     // E6：动画模型跳过（线框布局是静态的，会画出 bind pose）。
     if (displayMode == 2 && !anim && m_rhiPipelineStateWire.valid()) {
-        if (!emitWireframePacket(list, slot, device, viewProj, matModel)) return false;
+        if (!emitWireframePacket(list, tile, slot, device, viewProj, matModel)) return false;
     }
     return true;
 }
@@ -954,12 +955,13 @@ bool MeshPass::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRe
 // recordWireframePass 的 Build 版（D5：纯线框与"着色+边线"第二遍共用）。
 // 恒静态 VB（m_rhiVB）——LOD/动画的 drawVB 只属于着色路径，同 legacy。
 // 返回 false = 资源不可用 → 调用方整帧回退。
-bool MeshPass::emitWireframePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                                   const Matrix& viewProj, const std::vector<Matrix>& matModel) {
+bool MeshPass::emitWireframePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                                   rhi::IRenderDevice* device, const Matrix& viewProj,
+                                   const std::vector<Matrix>& matModel) {
     if (!m_rhiPipelineStateWire.valid() || !m_rhiVB.valid() || !m_rhiIB.valid()) return false;
     if (matModel.empty()) return false;
 
-    rhi::RenderStep& st = list.stepMutable(slot);
+    rhi::RenderStep& st = list.stepMutable(tile, slot);
     device->packStepUniform(m_rhiPipelineStateWire, "uViewProj",
                             rhi::UniformValue::fromMat4(glm::value_ptr(Matrix::toMatrix(viewProj))), st);
 
@@ -1056,8 +1058,9 @@ bool MeshPass::emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IR
 
 // drawSelection 的 Build 版（管线/资源惰性创建与 drawSelection 逐行同款；
 // uniform 进步常量/每对象块，实例/骨骼进 arena）。
-bool MeshPass::emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                                   const Matrix& viewProj, const std::vector<Matrix>& matModel, int style) {
+bool MeshPass::emitSelectionPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                                   rhi::IRenderDevice* device, const Matrix& viewProj,
+                                   const std::vector<Matrix>& matModel, int style) {
     if (!device) return false;
     ensureGpuResources(device);
     if (!m_rhiVB.valid() || !m_rhiIB.valid()) return false;
@@ -1143,7 +1146,7 @@ bool MeshPass::emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi:
         : m_rhiOutlinePipeline;
     if (!pipe.valid()) return false;
 
-    rhi::RenderStep& st = list.stepMutable(slot);
+    rhi::RenderStep& st = list.stepMutable(tile, slot);
     device->packStepUniform(pipe, "uViewProj",
                             rhi::UniformValue::fromMat4(glm::value_ptr(Matrix::toMatrix(viewProj))), st);
 
@@ -1178,7 +1181,8 @@ bool MeshPass::emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi:
 }
 
 // drawPick 的 Build 版（ID 色直出进拾取 RT；sRGB 编码还原约定与 drawPick 一致）
-bool MeshPass::emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+bool MeshPass::emitPickPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                              rhi::IRenderDevice* device,
                               rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj,
                               const std::vector<Matrix>& matModel, uint16_t pickID) {
     if (!device || !pickPipeline.valid()) return false;
@@ -1186,7 +1190,7 @@ bool MeshPass::emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRen
     if (!m_rhiVB.valid() || !m_rhiIB.valid()) return false;
     if (matModel.empty()) return false;
 
-    rhi::RenderStep& st = list.stepMutable(slot);
+    rhi::RenderStep& st = list.stepMutable(tile, slot);
     device->packStepUniform(pickPipeline, "uViewProj",
                             rhi::UniformValue::fromMat4(glm::value_ptr(Matrix::toMatrix(viewProj))), st);
 

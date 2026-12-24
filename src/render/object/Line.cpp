@@ -71,13 +71,21 @@ void Line::refreshViewport() {
 }
 
 void Line::rebuildExpandData() {
-    m_rhiVerts.clear();
-    m_rhiIndices.clear();
+    buildExpandFor(m_rhiViewportW, m_rhiViewportH, m_rhiVerts, m_rhiIndices);
+}
+
+// 参数化展开（draw 的成员版本 / emit 的按-tile 版共用）：线段 → 三角形顶点/索引。
+// 像素→NDC 换算（screenScale）按给定视口尺寸烘进顶点——多视口每 tile 各一份。
+void Line::buildExpandFor(uint32_t vw, uint32_t vh,
+                          std::vector<ExpandVertex>& verts,
+                          std::vector<unsigned int>& indices) {
+    verts.clear();
+    indices.clear();
     const glm::vec2 screenScale(
-        (m_rhiViewportW > 0) ? 2.0f / static_cast<float>(m_rhiViewportW) : 0.0f,
-        (m_rhiViewportH > 0) ? 2.0f / static_cast<float>(m_rhiViewportH) : 0.0f);
-    m_rhiVerts.reserve(m_indices.size() / 2 * 4);
-    m_rhiIndices.reserve(m_indices.size() / 2 * 6);
+        (vw > 0) ? 2.0f / static_cast<float>(vw) : 0.0f,
+        (vh > 0) ? 2.0f / static_cast<float>(vh) : 0.0f);
+    verts.reserve(m_indices.size() / 2 * 4);
+    indices.reserve(m_indices.size() / 2 * 6);
     for (size_t i = 0; i + 1 < m_indices.size(); i += 2) {
         const unsigned int ia = m_indices[i];
         const unsigned int ib = m_indices[i + 1];
@@ -85,7 +93,7 @@ void Line::rebuildExpandData() {
         const glm::vec3 &A = m_points[ia];
         const glm::vec3 &B = m_points[ib];
         // 每段展开 4 顶点（端别 x 侧别），2 个三角形；cull=None，绕序无约束
-        const unsigned int base = static_cast<unsigned int>(m_rhiVerts.size());
+        const unsigned int base = static_cast<unsigned int>(verts.size());
         const float sides[2] = { -1.0f, 1.0f };
         for (int end = 0; end < 2; ++end) {
             for (int s = 0; s < 2; ++s) {
@@ -94,11 +102,11 @@ void Line::rebuildExpandData() {
                 v.posB = B;
                 v.meta = glm::vec4(static_cast<float>(end), sides[s], m_fWidth, 1.0f);   // D1 收尾：圆头端点
                 v.screen = screenScale;
-                m_rhiVerts.push_back(v);
+                verts.push_back(v);
             }
         }
         const unsigned int idx[6] = { base, base + 2, base + 1,   base + 1, base + 2, base + 3 };
-        m_rhiIndices.insert(m_rhiIndices.end(), idx, idx + 6);
+        indices.insert(indices.end(), idx, idx + 6);
     }
 }
 
@@ -155,44 +163,62 @@ bool Line::draw(rhi::IDeviceContext* cmd, const Matrix &mtx) {
 // 与 draw() 的差异仅在数据通路：draw 走上下文动态环（每帧上传），emit 把展开
 // 数据放进持久缓冲（脏时销毁重建——createBuffer 在 Build 期合法，ensure* 同例；
 // 数据/视口稳定后零每帧开销）。烘焙/视口条件逐行同源。
-bool Line::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot,
-                           rhi::IRenderDevice* device, const Matrix& viewProj) {
+bool Line::emitScenePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                           rhi::IRenderDevice* device, const Matrix& viewProj,
+                           const rhi::StepRect* tileRect) {
     if (!device || m_points.empty() || m_indices.empty()) return false;
     ensureGpuResources(device);
 
-    refreshViewport();
-    const bool needBake = m_rhiDirty
-        || m_rhiBakedViewportW != m_rhiViewportW
-        || m_rhiBakedViewportH != m_rhiViewportH;
-    if (needBake) {
-        rebuildExpandData();
-        m_rhiBakedViewportW = m_rhiViewportW;
-        m_rhiBakedViewportH = m_rhiViewportH;
-        m_rhiDirty = false;
-        if (m_rhiVB.valid()) device->destroyBuffer(m_rhiVB);
-        if (m_rhiIB.valid()) device->destroyBuffer(m_rhiIB);
-        rhi::BufferDesc vbd;
-        vbd.size  = static_cast<uint32_t>(m_rhiVerts.size() * sizeof(ExpandVertex));
-        vbd.usage = rhi::BUF_VERTEX;
-        vbd.initialData = m_rhiVerts.data();
-        m_rhiVB = device->createBuffer(vbd);
-        rhi::BufferDesc ibd;
-        ibd.size  = static_cast<uint32_t>(m_rhiIndices.size() * sizeof(unsigned int));
-        ibd.usage = rhi::BUF_INDEX;
-        ibd.initialData = m_rhiIndices.data();
-        m_rhiIB = device->createBuffer(ibd);
+    // 烘焙尺寸：tile 像素尺寸优先（多视口）；单视口走 refreshViewport 查询路径（同 draw）
+    uint32_t w = 0, h = 0;
+    if (tileRect && tileRect->w > 0 && tileRect->h > 0) {
+        w = static_cast<uint32_t>(tileRect->w);
+        h = static_cast<uint32_t>(tileRect->h);
+    } else {
+        refreshViewport();
+        w = m_rhiViewportW;
+        h = m_rhiViewportH;
     }
-    if (!m_rhiPipelineState.valid() || !m_rhiVB.valid() || !m_rhiIB.valid()) return false;
 
-    rhi::RenderStep& st = list.stepMutable(slot);
+    if (m_rhiDirty) {   // 数据/宽度变化：全部烘焙缓存失效销毁
+        for (auto& [key, b] : m_rhiBaked) {
+            if (b.vb.valid()) device->destroyBuffer(b.vb);
+            if (b.ib.valid()) device->destroyBuffer(b.ib);
+        }
+        m_rhiBaked.clear();
+        m_rhiDirty = false;
+    }
+    const uint64_t key = (static_cast<uint64_t>(w) << 32) | h;
+    auto it = m_rhiBaked.find(key);
+    if (it == m_rhiBaked.end()) {
+        Baked b;
+        b.bw = w; b.bh = h;
+        buildExpandFor(w, h, b.verts, b.indices);
+        rhi::BufferDesc vbd;
+        vbd.size  = static_cast<uint32_t>(b.verts.size() * sizeof(ExpandVertex));
+        vbd.usage = rhi::BUF_VERTEX;
+        vbd.initialData = b.verts.data();
+        b.vb = device->createBuffer(vbd);
+        rhi::BufferDesc ibd;
+        ibd.size  = static_cast<uint32_t>(b.indices.size() * sizeof(unsigned int));
+        ibd.usage = rhi::BUF_INDEX;
+        ibd.initialData = b.indices.data();
+        b.ib = device->createBuffer(ibd);
+        if (!b.vb.valid() || !b.ib.valid()) return false;
+        it = m_rhiBaked.emplace(key, std::move(b)).first;
+    }
+    Baked& baked = it->second;
+    if (!m_rhiPipelineState.valid()) return false;
+
+    rhi::RenderStep& st = list.stepMutable(tile, slot);
     device->packStepUniform(m_rhiPipelineState, "uMatrixMVP",
                             rhi::UniformValue::fromMat4(glm::value_ptr(Matrix::toMatrix(viewProj))), st);
 
     rhi::DrawPacket p{};
     p.pipeline    = m_rhiPipelineState;
-    p.vb          = m_rhiVB;
-    p.ib          = m_rhiIB;
-    p.indexCount  = static_cast<uint32_t>(m_rhiIndices.size());
+    p.vb          = baked.vb;
+    p.ib          = baked.ib;
+    p.indexCount  = static_cast<uint32_t>(baked.indices.size());
     {   // uColor：每对象 push 段（Vec3 → vec4 w=1，与 setUniform 约定一致）
         uint8_t block[rhi::kPushObjectSize] = {};
         if (device->packDrawUniform(m_rhiPipelineState, "uColor",

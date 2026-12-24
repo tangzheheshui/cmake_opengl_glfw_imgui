@@ -39,15 +39,18 @@ public:
     bool drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadowPipeline,
                        const Matrix& lightVP, const std::vector<Matrix>& matModel);
     // v5：帧图 emit（经 MeshPass 的 Build 版路径）
-    bool emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                         const Matrix& viewProj, const std::vector<Matrix>& matModel,
+    bool emitScenePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                         rhi::IRenderDevice* device, const Matrix& viewProj,
+                         const std::vector<Matrix>& matModel,
                          uint32_t flags, float opacity);
     bool emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                           rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP,
                           const std::vector<Matrix>& matModel);
-    bool emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                             const Matrix& viewProj, const std::vector<Matrix>& matModel, int style);
-    bool emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+    bool emitSelectionPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                             rhi::IRenderDevice* device, const Matrix& viewProj,
+                             const std::vector<Matrix>& matModel, int style);
+    bool emitPickPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                        rhi::IRenderDevice* device,
                         rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj,
                         const std::vector<Matrix>& matModel, uint16_t pickID);
     // D8 扩展：选中效果叠加层（描边/线框）

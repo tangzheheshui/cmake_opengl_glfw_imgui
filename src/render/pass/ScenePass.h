@@ -61,7 +61,7 @@ private:
     void drawGround(rhi::IDeviceContext* cmd, rhi::IRenderDevice* device,
                     const Matrix& viewProj, const RenderSettings& settings);
     // v5：地面 emit（一个包；uViewProj/uLightMat 都是步级常量）
-    void emitGroundPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+    void emitGroundPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot, rhi::IRenderDevice* device,
                           const Matrix& viewProj, const RenderSettings& settings);
 
     // ---- 场景绘制：多视口 → 逐 tile → 产出任务（不分发）----

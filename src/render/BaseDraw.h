@@ -28,11 +28,15 @@ public:
     virtual ~BaseDraw() = default;
     virtual bool draw(rhi::IDeviceContext* cmd, const Matrix &mtx) = 0;
     // v5 DrawList：draw 的 Build 版（产 RenderStep/DrawPacket，不录命令）。
+    // tile = 多视口 tile 序号（包写入 [tile, slot] 步）；tileRect = 该 tile 的
+    // 目标矩形（展开类几何——如宽线的像素→NDC 烘焙——需要 tile 像素尺寸；
+    // nullptr = 单视口全目标）。
     // 返回 false = 本对象类型未覆盖 emit（ScenePass 整帧回退闭包路径）——
     // 逐类型迁移的接缝；全部类型覆盖后闭包路径删除（路线阶段 3）。
-    virtual bool emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot,
-                                 rhi::IRenderDevice* device, const Matrix& viewProj) {
-        (void)list; (void)slot; (void)device; (void)viewProj;
+    virtual bool emitScenePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                                 rhi::IRenderDevice* device, const Matrix& viewProj,
+                                 const rhi::StepRect* tileRect = nullptr) {
+        (void)list; (void)tile; (void)slot; (void)device; (void)viewProj; (void)tileRect;
         return false;
     }
     virtual void update() {}

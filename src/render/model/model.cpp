@@ -69,8 +69,10 @@ bool Model::drawShadow(rhi::IDeviceContext* cmd, rhi::PipelineStateHandle shadow
 
 // v5：帧图 emit——draw 的 Build 版。选中/悬停 tint 效果（styles 0/3）与
 // E7 实例分拆在此逐行同源（描边/线框样式走 SS_Selection 叠加槽）。
-bool Model::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                            const Matrix& viewProj) {
+bool Model::emitScenePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                            rhi::IRenderDevice* device, const Matrix& viewProj,
+                            const rhi::StepRect* tileRect) {
+    (void)tileRect;   // Model 几何与视口无关（宽线展开类才需要 tile 像素尺寸）
     uint32_t flags = getLightOpen() ? DrawOption::LIGHT_OPEN : 0;
     float opacity = getAlpha();
     {
@@ -105,7 +107,7 @@ bool Model::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRende
         mesh->setBoneMat(m_FinalBoneMatrices);
         if (!needSplit) {
             // 整组一笔（无实例效果 / 效果作用于整组 / 描边线框样式）
-            if (!mesh->emitScenePacket(list, slot, device, viewProj, m_vec_modelMat,
+            if (!mesh->emitScenePacket(list, tile, slot, device, viewProj, m_vec_modelMat,
                                        effFlags ? effFlagsFull : baseFlags, opacity)) {
                 return false;
             }
@@ -118,12 +120,12 @@ bool Model::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRende
             if (i != effInstance) others.push_back(m_vec_modelMat[i]);
         }
         if (!others.empty()) {
-            if (!mesh->emitScenePacket(list, slot, device, viewProj, others, baseFlags, opacity)) {
+            if (!mesh->emitScenePacket(list, tile, slot, device, viewProj, others, baseFlags, opacity)) {
                 return false;
             }
         }
         std::vector<Matrix> one{m_vec_modelMat[static_cast<size_t>(effInstance)]};
-        if (!mesh->emitScenePacket(list, slot, device, viewProj, one, effFlagsFull, opacity)) {
+        if (!mesh->emitScenePacket(list, tile, slot, device, viewProj, one, effFlagsFull, opacity)) {
             return false;
         }
     }
@@ -141,10 +143,10 @@ bool Model::emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRend
 }
 
 // drawSelection 的 Build 版（SS_Selection 槽；管线惰性创建在 MeshPass 侧同款）
-bool Model::emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                                const Matrix& viewProj, int style) {
+bool Model::emitSelectionPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                                rhi::IRenderDevice* device, const Matrix& viewProj, int style) {
     for (auto mesh : m_mesh) {
-        if (!mesh->emitSelectionPacket(list, slot, device, viewProj, m_vec_modelMat, style)) {
+        if (!mesh->emitSelectionPacket(list, tile, slot, device, viewProj, m_vec_modelMat, style)) {
             return false;
         }
     }
@@ -155,7 +157,7 @@ bool Model::emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IR
 bool Model::emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                            rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj) {
     for (auto mesh : m_mesh) {
-        if (!mesh->emitPickPacket(list, slot, device, pickPipeline, viewProj, m_vec_modelMat, GetID())) {
+        if (!mesh->emitPickPacket(list, 0, slot, device, pickPipeline, viewProj, m_vec_modelMat, GetID())) {
             return false;
         }
     }

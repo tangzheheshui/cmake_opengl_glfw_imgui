@@ -20,8 +20,9 @@ public:
     ~CText() {}
     virtual bool draw(rhi::IDeviceContext* cmd, const Matrix &mtx) override;
     // v5 DrawList：顶点走持久 VB（字符串变化时 updateBuffer，pass 外合法）
-    bool emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot,
-                         rhi::IRenderDevice* device, const Matrix& viewProj) override;
+    bool emitScenePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                         rhi::IRenderDevice* device, const Matrix& viewProj,
+                         const rhi::StepRect* tileRect = nullptr) override;
     bool isOverlayDraw() const override { return true; }   // D4：天空之后绘制
     void SetText(const std::string &str);
 private:

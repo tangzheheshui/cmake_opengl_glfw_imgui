@@ -168,8 +168,10 @@ bool CText::draw(rhi::IDeviceContext* cmd, const Matrix &mtx) {
 // 与 draw() 的差异在数据通路：顶点走持久 VB（字符串变化时 updateBuffer——
 // 契约限 render pass 外调用，Build 期正合适），图集经 SRB 绑槽 0。
 // uniforms = 0（零块）：legacy 逐帧 setDrawConstants(zeroBlock) 同字节。
-bool CText::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot,
-                            rhi::IRenderDevice* device, const Matrix& viewProj) {
+bool CText::emitScenePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                            rhi::IRenderDevice* device, const Matrix& viewProj,
+                            const rhi::StepRect* tileRect) {
+    (void)tile; (void)tileRect;   // 文字顶点与视口无关（overlay quad）
     auto font = _fontMng.lock();
     if (!device || !font) return false;
     ensureGpuResources(device);

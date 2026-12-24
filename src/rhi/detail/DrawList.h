@@ -199,14 +199,30 @@ private:
     bool  mOverflowWarned = false;
 };
 
-// ---- 一帧的绘制列表（固定 7 槽 + 帧内数据集中地）。Build 期可写；freeze 后只读 ----
+// ---- 一帧的绘制列表（tile × 固定槽 + 帧内数据集中地）。Build 期可写；freeze 后只读 ----
+// 多视口：tile-major 线性存储 [tile * SS_Count + slot]，槽序即执行序——
+// 单视口 mTiles=1 退化为固定 7 槽；tile 步带 StepRect 视口（分发期串行，
+// 同 legacy 的 parallelSafe=false）。pick/shadow 只填 tile 0，UI 回调只填
+// 末 tile 的 Overlay 槽（freeze 断言）。
 class DrawList {
 public:
     FrameAllocator allocator;
 
-    RenderStep&       stepMutable(StepSlot s);   // 仅 Build 期（freeze 前）
-    const RenderStep& step(StepSlot s) const;    // Record 期只读
-    static constexpr uint32_t stepCount() { return SS_Count; }
+    static constexpr uint32_t kMaxTiles = 4;   // C2：左右分屏 / 2×2 四分屏
+
+    void setTileCount(uint32_t n) { mTiles = (n >= 1 && n <= kMaxTiles) ? n : 1; }
+    uint32_t tileCount() const { return mTiles; }
+
+    RenderStep&       stepMutable(uint32_t tile, StepSlot s);   // 仅 Build 期（freeze 前）
+    const RenderStep& step(uint32_t tile, StepSlot s) const;    // Record 期只读
+    // 单视口简写（tile 0）
+    RenderStep&       stepMutable(StepSlot s)       { return stepMutable(0, s); }
+    const RenderStep& step(StepSlot s) const         { return step(0, s); }
+    uint32_t stepCount() const { return mTiles * SS_Count; }   // 线性步数（tile-major）
+
+    // 线性下标访问（分发器遍历用；i = tile * SS_Count + slot）
+    RenderStep&       stepAt(uint32_t i)       { return mSteps[i]; }
+    const RenderStep& stepAt(uint32_t i) const { return mSteps[i]; }
 
     // 空槽 = 无绘制、无回调、无清屏 → 分发期跳过（不开 render pass）。
     // 固定槽位下"没内容"取代了旧 addStep 时代的"没调用"，语义等价：
@@ -215,16 +231,16 @@ public:
         return s.draws.empty() && !s.isCallback() && !s.clearColor && !s.clearDepth;
     }
 
-    // 置只读位 + 一致性断言：callback 只许在 Overlay 槽（结构性保证"恒末尾"）
-    // 且 writes==0（其动作对依赖推导不可见）；数据可见性不在此——VK coherent
-    // 映射写入即对 GPU 可见，non-coherent 的 flush 由提交方在 dispatch 开头做。
+    // 置只读位 + 一致性断言：callback 只许在【末 tile 的 Overlay 槽】
+    // （结构性保证"恒末尾"）且 writes==0（其动作对依赖推导不可见）。
     void freeze();
     bool frozen() const { return mFrozen; }
 
-    void clear();   // 帧间复用（成员持有，七槽逐个复位；draws 容量保留，零每帧分配）
+    void clear();   // 帧间复用（全部步逐个复位；draws 容量保留，零每帧分配）
 
 private:
-    RenderStep mSteps[SS_Count];
+    RenderStep mSteps[kMaxTiles * SS_Count];
+    uint32_t mTiles = 1;
     bool mFrozen = false;
 };
 
@@ -300,20 +316,22 @@ inline const uint8_t* FrameAllocator::instanceBytes(uint32_t offset) const  { re
 
 // ============ DrawList inline 实现 ============
 
-inline RenderStep& DrawList::stepMutable(StepSlot s) {
-    return mSteps[s];   // freeze 纪律由 freeze() 的断言与代码评审保证（Build 期专用）
+inline RenderStep& DrawList::stepMutable(uint32_t tile, StepSlot s) {
+    return mSteps[tile * SS_Count + s];   // freeze 纪律由 freeze() 的断言与代码评审保证（Build 期专用）
 }
 
-inline const RenderStep& DrawList::step(StepSlot s) const {
-    return mSteps[s];
+inline const RenderStep& DrawList::step(uint32_t tile, StepSlot s) const {
+    return mSteps[tile * SS_Count + s];
 }
 
 inline void DrawList::freeze() {
 #ifndef NDEBUG
+    const uint32_t overlayIdx = (mTiles - 1) * SS_Count + SS_Overlay;
     for (uint32_t i = 0; i < stepCount(); ++i) {
         if (mSteps[i].isCallback()) {
-            if (i != SS_Overlay) {
-                ENGINE_LOG_ERROR("[DRAWLIST] callback step %u 不在 Overlay 槽（结构性违例）", i);
+            if (i != overlayIdx) {
+                ENGINE_LOG_ERROR("[DRAWLIST] callback step %u 不在末 tile 的 Overlay 槽 %u（结构性违例）",
+                                 i, overlayIdx);
             }
             if (mSteps[i].writes != RB_None) {
                 ENGINE_LOG_ERROR("[DRAWLIST] callback step %u 声明 writes（不可推导）", i);
@@ -325,6 +343,7 @@ inline void DrawList::freeze() {
 }
 
 inline void DrawList::clear() {
+    mTiles = 1;
     for (RenderStep& s : mSteps) {
         s.target = RenderTargetHandle{};
         s.clearColor = false;

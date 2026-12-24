@@ -42,22 +42,26 @@ public:
                        const Matrix& lightVP, const std::vector<Matrix>& matModel);
     // ---- v5：帧图 emit（drawImpl/drawShadow 的 Build 期版本——组装数据进包，
     // 录制期翻译。displayMode/选中线框路径暂不 emit，分发器遇之回退闭包路径）----
-    bool emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                         const Matrix& viewProj, const std::vector<Matrix>& matModel,
+    bool emitScenePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                         rhi::IRenderDevice* device, const Matrix& viewProj,
+                         const std::vector<Matrix>& matModel,
                          uint32_t flags, float opacity);
     bool emitShadowPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                           rhi::PipelineStateHandle shadowPipeline, const Matrix& lightVP,
                           const std::vector<Matrix>& matModel);
     // drawSelection 的 Build 版（描边 hull / 线框叠加；管线惰性创建同款）
-    bool emitSelectionPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                             const Matrix& viewProj, const std::vector<Matrix>& matModel, int style);
+    bool emitSelectionPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                             rhi::IRenderDevice* device, const Matrix& viewProj,
+                             const std::vector<Matrix>& matModel, int style);
     // drawPick 的 Build 版（ID 色直出进拾取 RT；pick 管线归 PickPass）
-    bool emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+    bool emitPickPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                        rhi::IRenderDevice* device,
                         rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj,
                         const std::vector<Matrix>& matModel, uint16_t pickID);
     // recordWireframePass 的 Build 版（D5 显示模式；恒静态 VB）
-    bool emitWireframePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
-                             const Matrix& viewProj, const std::vector<Matrix>& matModel);
+    bool emitWireframePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                             rhi::IRenderDevice* device, const Matrix& viewProj,
+                             const std::vector<Matrix>& matModel);
 protected:
     void ensureGpuResources(rhi::IRenderDevice* device);   // 惰性创建 RHI 资源
     bool ensureAnimResources(rhi::IRenderDevice* device);  // E6：骨骼资源独立惰性建

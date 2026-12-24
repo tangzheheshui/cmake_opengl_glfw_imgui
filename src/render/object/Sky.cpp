@@ -133,13 +133,13 @@ void Sky::ensureGpuResources(rhi::IRenderDevice* device) {
 
 // v5：天空盒 emit——单绘制步：uViewMat@0/uProjMat@64 皆步级常量（pack 进
 // stepPush），packet 只带几何与纹理包。
-bool Sky::emitSkyPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+bool Sky::emitSkyPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot, rhi::IRenderDevice* device,
                        const Matrix& viewMat, const Matrix& projMat) {
     if (!device) return false;
     ensureGpuResources(device);
     if (!m_rhiPipelineState.valid() || !m_rhiVB.valid() || !m_rhiCubeTex.valid()) return false;
 
-    rhi::RenderStep& st = list.stepMutable(slot);
+    rhi::RenderStep& st = list.stepMutable(tile, slot);
     const glm::mat4 v = Matrix::toMatrix(viewMat);
     const glm::mat4 p = Matrix::toMatrix(projMat);
     device->packStepUniform(m_rhiPipelineState, "uViewMat",

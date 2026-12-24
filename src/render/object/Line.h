@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <map>
 #include <vector>
 #include "../BaseDraw.h"
 #include "rhi/RhiTypes.h"
@@ -28,9 +29,11 @@ public:
     // 默认 3200x1800 = 本 app 默认窗口（1600x900）在 macOS Retina 2x 下的尺寸。
     void setViewportSizeHint(uint32_t w, uint32_t h) { m_rhiViewportHintW = w; m_rhiViewportHintH = h; }
     virtual bool draw(rhi::IDeviceContext* cmd, const Matrix &mtx) override;
-    // v5 DrawList：展开数据走持久缓冲（脏时销毁重建，createBuffer 在 Build 期合法）
-    bool emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot,
-                         rhi::IRenderDevice* device, const Matrix& viewProj) override;
+    // v5 DrawList：展开数据走持久缓冲（脏时销毁重建，createBuffer 在 Build 期合法）。
+    // 宽线的像素→NDC 换算烘在顶点里——按 tile 像素尺寸分别烘焙。
+    bool emitScenePacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
+                         rhi::IRenderDevice* device, const Matrix& viewProj,
+                         const rhi::StepRect* tileRect = nullptr) override;
 private:
     void ensureGpuResources(rhi::IRenderDevice* device);
     // ---- D1: 宽线展开路径 ----
@@ -43,6 +46,9 @@ private:
     };
     void refreshViewport();                    // 问命令列表当前视口像素尺寸
     void rebuildExpandData();                  // 线段 → 三角形顶点/索引（CPU 展开）
+    void buildExpandFor(uint32_t vw, uint32_t vh,
+                        std::vector<ExpandVertex>& verts,
+                        std::vector<unsigned int>& indices);  // 参数化展开（draw/emit 共用）
     void uploadExpandData(rhi::IRenderDevice* device, rhi::IDeviceContext* ctx);
 private:
     std::vector<glm::vec3> m_points;
@@ -55,8 +61,17 @@ private:
     rhi::BufferHandle m_rhiIB;
     bool m_rhiDirty = true;   // 数据/宽度变化未上传标记
 
-    std::vector<ExpandVertex> m_rhiVerts;         // 展开后的三角形顶点
+    std::vector<ExpandVertex> m_rhiVerts;         // 展开后的三角形顶点（legacy 动态环路径）
     std::vector<unsigned int> m_rhiIndices;       // 展开后的三角形索引
+    // v5 DrawList：按 tile 像素尺寸分键的烘焙缓存（像素→NDC 换算烘在顶点里，
+    // 多视口每 tile 各一份；数据/宽度变化 m_rhiDirty 时全表失效）
+    struct Baked {
+        uint32_t bw = 0, bh = 0;
+        rhi::BufferHandle vb, ib;
+        std::vector<ExpandVertex> verts;
+        std::vector<unsigned int> indices;
+    };
+    std::map<uint64_t, Baked> m_rhiBaked;         // key = (w<<32)|h
     uint32_t m_rhiViewportW = 0;                  // 当前视口（像素）
     uint32_t m_rhiViewportH = 0;
     uint32_t m_rhiBakedViewportW = 0;             // 最近一次烘焙所用视口（变化时才重烘）

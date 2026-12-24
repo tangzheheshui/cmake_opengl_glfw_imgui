@@ -699,12 +699,59 @@ static RenderPassDesc toPassDesc(const RenderStep& step) {
 void VulkanCommandList::beginStep(const RenderStep& step) {
     _secondaryContents = step.secondaryContents;   // v5 阶段 1b：本步是否经 secondary
     RenderPassDesc d = toPassDesc(step);
+    // 多视口 tile 步：loadOp 清屏是全附件的——tile1 的清屏会擦掉 tile0 已画的
+    // 内容。改为 scissor 裁剪的 vkCmdClearAttachments（clear 请求记下，pass 开启
+    // 后在 tile 矩形内清，与 GL 的「scissor + glClear」逐 tile 清屏语义对齐）。
+    const bool tileClear = step.viewport.has_value() && (d.clearColor || d.clearDepth);
+    VkClearValue tileColor{}, tileDepth{};
+    if (tileClear) {
+        tileColor.color = {{ step.clearColorValue[0], step.clearColorValue[1],
+                             step.clearColorValue[2], step.clearColorValue[3] }};
+        tileDepth.depthStencil = {1.0f, 0};
+        d.clearColor = false;
+        d.clearDepth = false;
+    }
     if (!step.target.valid() && !_defaultTargetUsed) {
         d.firstDefaultTargetUse = true;   // 本帧第一个默认帧缓冲步：布局转换在此
         _defaultTargetUsed = true;
     }
     beginRenderPass(d);          // 既有全套（含失败早退：死 RT/无效附件）
     if (!_inRenderPass) return;
+    uint32_t stepW = 0, stepH = 0;
+    if (step.viewport) {   // 多视口 tile：视口/裁剪按 tile 矩形（负高度约定同 legacy tile 任务）
+        const StepRect& r = *step.viewport;
+        setViewport(static_cast<float>(r.x), static_cast<float>(r.y + r.h),
+                    static_cast<float>(r.w), static_cast<float>(-r.h));
+        setScissor(r.x, r.y, r.w, r.h);
+        stepW = static_cast<uint32_t>(r.w); stepH = static_cast<uint32_t>(r.h);
+    } else {               // 非 tile 步：复位全目标视口 + 清除 tile 残留裁剪
+        // 视口沿用后端负高度约定（同 beginRenderPass：y=+h, h=-h）
+        if (step.target.valid()) {
+            const VulkanRenderTargetRes& rt = _device->renderTargetRes(step.target);
+            stepW = rt.width; stepH = rt.height;
+        } else {
+            const VkExtent2D e = _device->swapchainExtent();
+            stepW = e.width; stepH = e.height;
+        }
+        if (stepW > 0 && stepH > 0) {
+            setViewport(0.0f, static_cast<float>(stepH), static_cast<float>(stepW), -static_cast<float>(stepH));
+            setScissor(0, 0, static_cast<int>(stepW), static_cast<int>(stepH));
+        }
+    }
+    if (tileClear && stepW > 0 && stepH > 0) {
+        // scissored 清屏：ClearRect 全幅，被当前 scissor（tile 矩形）裁剪
+        VkClearAttachment atts[2];
+        uint32_t n = 0;
+        atts[n].aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        atts[n].colorAttachment = 0;
+        atts[n].clearValue = tileColor;
+        ++n;
+        atts[n].aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        atts[n].clearValue = tileDepth;
+        ++n;
+        VkClearRect cr{ {{0, 0}, {stepW, stepH}}, 0, 1 };
+        vkCmdClearAttachments(commandBuffer(), n, atts, 1, &cr);
+    }
     // 步级常量整块下发（管线布局全局共享 → 无需管线先行绑定）。
     // [0,64) 步常量 + [64,128) 清零（每对象段由 packet 级子范围覆盖或保持零）。
     vkCmdPushConstants(commandBuffer(), _device->pipelineLayout(),

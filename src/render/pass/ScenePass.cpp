@@ -327,7 +327,7 @@ void ScenePass::ensureGroundResources(rhi::IRenderDevice* device) {
 // ================= v5：帧图 emit（与 appendTasks 同源同序；阶段 1 覆盖稳态）=================
 
 // 地面 emit：一个包；uViewProj/uLightMat 皆步级常量（与 drawGround 同值）。
-void ScenePass::emitGroundPacket(rhi::DrawList& list, rhi::StepSlot slot,
+void ScenePass::emitGroundPacket(rhi::DrawList& list, uint32_t tile, rhi::StepSlot slot,
                                 rhi::IRenderDevice* device, const Matrix& viewProj,
                                 const RenderSettings& settings) {
     ensureGroundResources(device);
@@ -335,7 +335,7 @@ void ScenePass::emitGroundPacket(rhi::DrawList& list, rhi::StepSlot slot,
     // 守卫与 legacy drawGround 一致：地面 = 阴影接收面，阴影 Pass 关/贴图无效则不画
     if (!settings.drawShadowPass || !m_shadowPass || !m_shadowPass->shadowTexture().valid()) return;
 
-    rhi::RenderStep& st = list.stepMutable(slot);
+    rhi::RenderStep& st = list.stepMutable(tile, slot);
     const glm::mat4 vp = Matrix::toMatrix(viewProj);
     const glm::mat4 lm = Matrix::toMatrix(m_shadowPass->shadowLightVP());
     device->packStepUniform(m_groundPipeline, "uViewProj",
@@ -360,57 +360,99 @@ bool ScenePass::emitSteps(rhi::DrawList& list, rhi::IRenderDevice* device,
     if (!device || !scene || !settings || !cam) return true;
     if (settings->emptyScene) return true;
 
-    const Matrix tileVP = cam->GetVPMatrix();
-    const auto drawList = scene->getSortedDrawList(cam->getPossition(), tileVP.buffer());
-    std::vector<std::shared_ptr<BaseDraw>> opaque, transparent;
-    for (auto& obj : drawList) {
-        if (Scene::isTransparentDraw(obj) || obj->isOverlayDraw())
-            transparent.push_back(obj);
-        else
-            opaque.push_back(obj);
-    }
-    // 逐对象产包（BaseDraw::emitScenePacket 虚分发；未覆盖类型返回 false
-    // → 整帧回退闭包，与资格门禁同语义——宁可回退不可近似）
-    auto emitList = [&](std::vector<std::shared_ptr<BaseDraw>>& objs, rhi::StepSlot slot) {
-        for (auto& obj : objs) {
-            if (!obj->emitScenePacket(list, slot, device, tileVP)) return true;   // true = 回退
+    const uint32_t tiles = (settings->viewportCount > 1) ? settings->viewportCount : 1;
+    list.setTileCount(tiles);
+    const auto fbSize = device->framebufferSize();
+    const int fw = static_cast<int>(fbSize.width), fh = static_cast<int>(fbSize.height);
+    const int cols = 2, rows = (tiles == 2) ? 1 : 2;   // C2：左右分屏 / 2×2 四分屏
+    const int tw = fw / cols, th = fh / rows;
+    const auto vpCams = scene->getViewportCameras();
+
+    // 剔除+排序：多视口每 tile 各自可见集（drawSceneViews 同款）；单视口一次
+    auto cullFor = [&](const std::shared_ptr<Camera>& tileCam,
+                       std::vector<std::shared_ptr<BaseDraw>>& opaque,
+                       std::vector<std::shared_ptr<BaseDraw>>& transparent) {
+        const glm::mat4 vp = Matrix::toMatrix(tileCam->GetVPMatrix());
+        const auto drawList = scene->getSortedDrawList(tileCam->getPossition(), glm::value_ptr(vp));
+        for (auto& obj : drawList) {
+            if (Scene::isTransparentDraw(obj) || obj->isOverlayDraw())
+                transparent.push_back(obj);
+            else
+                opaque.push_back(obj);
         }
-        return false;
     };
 
-    // ② 清屏 + 地面（固定槽 SS_Ground；本帧第一个默认帧缓冲步：首用转换由后端簿记）
-    {
-        rhi::RenderStep& st = list.stepMutable(rhi::SS_Ground);
-        st.clearColor = true;
-        st.clearDepth = true;
-        st.clearColorValue[0] = color::srgbToLinear(0.2f);
-        st.clearColorValue[1] = color::srgbToLinear(0.3f);
-        st.clearColorValue[2] = color::srgbToLinear(0.3f);
-        st.clearColorValue[3] = 1.0f;
-        emitGroundPacket(list, rhi::SS_Ground, device, tileVP, *settings);
-    }
-    // ③ 不透明（drawList 序 = 绘制序；块拆分由分发期的 secondary 承接）
-    if (emitList(opaque, rhi::SS_Opaque)) return true;
-    // ④ 天空（drawSkyPass 开关同 legacy；单包步，uViewMat/uProjMat 进 stepPush）
-    if (settings->drawSkyPass) {
-        if (auto sky = scene->GetSkyBox())
-            sky->emitSkyPacket(list, rhi::SS_Sky, device, cam->GetViewMatrix(), cam->GetProjectMatrix());
-    }
-    // ⑤ 透明（排序已定；blend 变体由 emitScenePacket 的 opacity 判定走）
-    list.stepMutable(rhi::SS_Transparent).allowParallel = false;   // blend 混合顺序敏感：secondary 有差异，串行
-    if (emitList(transparent, rhi::SS_Transparent)) return true;
-    // ⑥ 选中叠加（drawSelectionOverlay 的 emit 版：描边/线框包进 SS_Selection，
-    //    load 语义零块步——附件/深度全保留，同 legacy 的 rpLoad 任务）
-    if (settings->selectedId != 0 && settings->selectionStyle >= 1) {
-        for (auto& obj : drawList) {
-            if (obj->GetID() != settings->selectedId) continue;
-            if (auto model = std::dynamic_pointer_cast<Model>(obj)) {
-                if (!model->emitSelectionPacket(list, rhi::SS_Selection, device, tileVP,
-                                                settings->selectionStyle)) {
-                    return true;   // 未覆盖 → 整帧回退
+    // 逐 tile 展开（tile-major：槽序即执行序；tile 步带 StepRect 视口，
+    // 多视口恒串行——legacy parallelSafe=false 同语义）
+    for (uint32_t t = 0; t < list.tileCount(); ++t) {
+        // tile 相机/矩形（tile 0 = 主相机，tile i>0 依次用 viewport 相机）
+        std::shared_ptr<Camera> tileCam = cam;
+        rhi::StepRect rect{};
+        const bool hasRect = tiles > 1;
+        if (hasRect) {
+            const int rr = static_cast<int>(t) / cols, cc = static_cast<int>(t) % cols;
+            rect = rhi::StepRect{ cc * tw, rr * th, tw, th };
+            if (t > 0 && !vpCams.empty()) tileCam = vpCams[(t - 1) % vpCams.size()];
+            tileCam->setViewport(tw, th);   // 变更投影纵横比（同 legacy；相机为场景所有）
+        }
+        const Matrix tileVP = tileCam->GetVPMatrix();
+
+        std::vector<std::shared_ptr<BaseDraw>> opaque, transparent;
+        cullFor(tileCam, opaque, transparent);
+        auto emitList = [&](std::vector<std::shared_ptr<BaseDraw>>& objs, rhi::StepSlot slot) {
+            for (auto& obj : objs) {
+                if (!obj->emitScenePacket(list, t, slot, device, tileVP, hasRect ? &rect : nullptr)) {
+                    return true;   // true = 回退
                 }
             }
-            break;   // 同 drawSelectionOverlay：只取第一个命中
+            return false;
+        };
+
+        // ② 清屏 + 地面（每 tile：GL 走 scissor 裁剪清屏，VK 全清——各自与 legacy 对齐）
+        {
+            rhi::RenderStep& st = list.stepMutable(t, rhi::SS_Ground);
+            st.clearColor = true;
+            st.clearDepth = true;
+            st.clearColorValue[0] = color::srgbToLinear(0.2f);
+            st.clearColorValue[1] = color::srgbToLinear(0.3f);
+            st.clearColorValue[2] = color::srgbToLinear(0.3f);
+            st.clearColorValue[3] = 1.0f;
+            if (hasRect) st.viewport = rect;
+            emitGroundPacket(list, t, rhi::SS_Ground, device, tileVP, *settings);
+        }
+        // ③ 不透明（drawList 序 = 绘制序；块拆分由分发期的 secondary 承接）
+        if (emitList(opaque, rhi::SS_Opaque)) return true;
+        if (hasRect) {
+            auto& op = list.stepMutable(t, rhi::SS_Opaque);
+            op.viewport = rect;
+            op.allowParallel = false;   // tile 步恒串行（legacy parallelSafe=false 同语义）
+        }
+        // ④ 天空（drawSkyPass 开关同 legacy；单包步，uViewMat/uProjMat 进 stepPush）
+        if (settings->drawSkyPass) {
+            if (auto sky = scene->GetSkyBox())
+                sky->emitSkyPacket(list, t, rhi::SS_Sky, device,
+                                   tileCam->GetViewMatrix(), tileCam->GetProjectMatrix());
+        }
+        // ⑤ 透明（排序已定；blend 变体由 emitScenePacket 的 opacity 判定走）
+        {
+            auto& tr = list.stepMutable(t, rhi::SS_Transparent);
+            tr.allowParallel = false;   // blend 混合顺序敏感：串行
+            if (hasRect) tr.viewport = rect;
+        }
+        if (emitList(transparent, rhi::SS_Transparent)) return true;
+        // ⑥ 选中叠加（每 tile 一份，同 drawSceneTile 末段）
+        if (settings->selectedId != 0 && settings->selectionStyle >= 1) {
+            for (auto& obj : scene->GetObjs()) {
+                if (obj->GetID() != settings->selectedId) continue;
+                if (auto model = std::dynamic_pointer_cast<Model>(obj)) {
+                    if (!model->emitSelectionPacket(list, t, rhi::SS_Selection, device, tileVP,
+                                                    settings->selectionStyle)) {
+                        return true;   // 未覆盖 → 整帧回退
+                    }
+                }
+                break;   // 同 drawSelectionOverlay：只取第一个命中
+            }
+            if (hasRect) list.stepMutable(t, rhi::SS_Selection).viewport = rect;
         }
     }
     return true;
