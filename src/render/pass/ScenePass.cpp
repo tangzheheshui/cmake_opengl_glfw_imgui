@@ -78,7 +78,9 @@ bool ScenePass::appendTasks(std::vector<FrameTask>& out,
 
     const bool emptyScene = settings->emptyScene;   // 调试开关：仅清屏+UI
     static bool once = false;
-    if (!once) { once = true; ENGINE_LOG_ERROR("[SCENE] emptyScene=%d objs=%zu", emptyScene ? 1 : 0, scene->GetObjs().size()); }
+    // 正常状态信息（emptyScene 是调试开关，非错误），仅报一次；ERROR 级别曾污染所有
+    // 冒烟扫描的 error 过滤
+    if (!once) { once = true; ENGINE_LOG_INFO("[SCENE] emptyScene=%d objs=%zu", emptyScene ? 1 : 0, scene->GetObjs().size()); }
 
     if (emptyScene) return true;
     if (auto cam = scene->GetActiveCamera())

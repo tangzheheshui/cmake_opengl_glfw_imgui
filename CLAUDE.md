@@ -101,7 +101,7 @@ DYLD_LIBRARY_PATH=/opt/homebrew/lib ./build/app/Debug/my_app --backend=vulkan
 | `--stress=N` | N 只鸭子压测（纯 draw call 压力） |
 | `--mt=N` / `--mt-stats` | 多线程录制工作线程数（N 个池线程，主线程只提交+等待）/ 分段计时（性能数据需关验证层） |
 | `--frame-stats` | 每 60 帧输出 cull+sort / record 耗时 |
-| `--anim-demo` / `--anim` / `--anim-static` | 骨骼动画：加载 / 播放 / 静态 bind pose |
+| `--anim-demo` / `--anim` / `--anim-static` | 骨骼动画：加载 / 播放 / 静态 bind pose（多片段模型默认播名字含 walk 的片段，无则第一个） |
 | `--pick-test` | 第 40 帧自动拾取一次（自检） |
 | `--shadow-demo` / `--pbr-demo` / `--pbr-tex` / `--courtyard` | 各测试场景 |
 | `--alpha-demo` / `--alpha=N` | 透明排序 / 指定透明度 |

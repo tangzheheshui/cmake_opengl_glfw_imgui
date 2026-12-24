@@ -235,12 +235,11 @@ void Model::processAnimation(const aiScene* scene) {
         animation.name = std::string(pAni->mName.data);
         animation.duration = pAni->mDuration;
         animation.ticksPerSecond = pAni->mTicksPerSecond;
-        
+
         for(int j = 0; j < pAni->mNumChannels; j++) {
             auto channel = pAni->mChannels[j];
             NodeAnim nodeAni;
             nodeAni.name = channel->mNodeName.C_Str();
-            ENGINE_LOG_INFO("parserAni, nodeName = %s", nodeAni.name.c_str());
             // position
             for (int indexPos = 0; indexPos < channel->mNumPositionKeys; indexPos++) {
                 KeyPosition key;
@@ -248,7 +247,7 @@ void Model::processAnimation(const aiScene* scene) {
                 key.position = AssimpGLMHelpers::GetGLMVec(channel->mPositionKeys[indexPos].mValue);
                 nodeAni.positions.push_back(key);
             }
-            
+
             for (int indexPos = 0; indexPos < channel->mNumRotationKeys; indexPos++) {
                 KeyRotation key;
                 key.timeStamp = channel->mRotationKeys[indexPos].mTime;
@@ -258,9 +257,16 @@ void Model::processAnimation(const aiScene* scene) {
 
             animation.nodeAnims.push_back(nodeAni);
         }
-        // 目前只取一个动�?
-        m_model_data.animation = animation;
-        break;
+        // 引擎当前单片段播放：默认选名字含 walk 的片段（character_rigged 的走路），
+        // 没有则回落第一个。多片段切换待后续扩展。
+        std::string lower = animation.name;
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const bool prefer = lower.find("walk") != std::string::npos;
+        if (m_model_data.animation.nodeAnims.empty() || prefer) {
+            m_model_data.animation = animation;
+        }
+        if (prefer) break;
     }
 }
 
