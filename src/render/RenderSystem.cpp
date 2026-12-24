@@ -180,10 +180,9 @@ bool RenderSystem::drawListEligibleThisFrame() const {
     if (!m_rhiDevice) return diag("无设备");
     if (!m_rhiDevice->supportsDrawList()) return diag("后端未接 DrawList");
     const RenderSettings& st = m_settings;
-    if (st.displayMode != 0) return diag("线框显示模式");
     if (st.viewportCount > 1) return diag("多视口");
-    // 拾取段（SS_Pick）、选中叠加（SS_Selection）与悬停 tint（E7 实例分拆）
-    // 已 emit，不再门禁拦截
+    // 线框显示模式（D5）、拾取段（SS_Pick）、选中叠加（SS_Selection）与
+    // 悬停 tint（E7 实例分拆）已 emit，不再门禁拦截
     if (!mCurScene) return diag("无场景");
     // 非 Model 可绘制物不再门禁拦截：Line/Text 已 emit（BaseDraw::emitScenePacket
     // 虚分发），未覆盖类型由 emit 返回 false 在 emitSteps 内整帧回退——门禁与

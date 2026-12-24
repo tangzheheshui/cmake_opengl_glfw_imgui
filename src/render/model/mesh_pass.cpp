@@ -848,6 +848,20 @@ bool MeshPass::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRe
     const bool transparent = (opacity < 0.999f);
     rhi::PipelineStateHandle pipe = ensureDrawPipeline(device, anim, transparent);
 
+    // D5：显示模式（着色 / 线框 / 着色+边线）——与 drawImpl 分支同源。
+    // 线框管线仅静态布局（动画模型不建，恒着色）。
+    const int displayMode = rs.settings().displayMode;
+    if (displayMode != 0 && !anim && !m_rhiPipelineStateWire.valid()) {
+        ensureWirePipeline(device, displayMode);
+    }
+    if (displayMode == 1 && m_rhiPipelineStateWire.valid()) {
+        // ---- 纯线框（替代着色；恒静态 VB，同 recordWireframePass）----
+        if (emitWireframePacket(list, slot, device, viewProj, matModel)) {
+            return true;
+        }
+        return false;   // 线框包失败 → 整帧回退
+    }
+
     // ---- 绘制级 uniform（与 drawImpl 逐行同源）----
     engine::DrawUniforms du{};
     auto light = Light::GlobalLight();
@@ -929,6 +943,43 @@ bool MeshPass::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRe
         p.pushOff = any ? list.allocator.allocPush(block, sizeof(block)) : 0;
     }
     list.stepMutable(slot).draws.push_back(std::move(p));
+    // D5：着色+边线 —— 第二遍线框包（静态；深度偏移已在管线里，同 drawImpl）。
+    // E6：动画模型跳过（线框布局是静态的，会画出 bind pose）。
+    if (displayMode == 2 && !anim && m_rhiPipelineStateWire.valid()) {
+        if (!emitWireframePacket(list, slot, device, viewProj, matModel)) return false;
+    }
+    return true;
+}
+
+// recordWireframePass 的 Build 版（D5：纯线框与"着色+边线"第二遍共用）。
+// 恒静态 VB（m_rhiVB）——LOD/动画的 drawVB 只属于着色路径，同 legacy。
+// 返回 false = 资源不可用 → 调用方整帧回退。
+bool MeshPass::emitWireframePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                                   const Matrix& viewProj, const std::vector<Matrix>& matModel) {
+    if (!m_rhiPipelineStateWire.valid() || !m_rhiVB.valid() || !m_rhiIB.valid()) return false;
+    if (matModel.empty()) return false;
+
+    rhi::RenderStep& st = list.stepMutable(slot);
+    device->packStepUniform(m_rhiPipelineStateWire, "uViewProj",
+                            rhi::UniformValue::fromMat4(glm::value_ptr(Matrix::toMatrix(viewProj))), st);
+
+    rhi::DrawPacket p{};
+    p.pipeline      = m_rhiPipelineStateWire;
+    p.vb            = m_rhiVB;
+    p.ib            = m_rhiIB;
+    p.indexCount    = static_cast<uint32_t>(m_mesh_data->indices.size());
+    p.instanceCount = static_cast<uint32_t>(matModel.size());
+    p.instances     = list.allocator.allocInstances(matModel.data(),
+                          static_cast<uint32_t>(matModel.size() * sizeof(Matrix)));
+    {
+        const glm::vec4 wc = wireColorOf();
+        uint8_t block[rhi::kPushObjectSize] = {};
+        if (device->packDrawUniform(m_rhiPipelineStateWire, "uColor",
+                                    rhi::UniformValue::fromVec4(glm::value_ptr(wc)), block)) {
+            p.pushOff = list.allocator.allocPush(block, sizeof(block));
+        }
+    }
+    st.draws.push_back(std::move(p));
     return true;
 }
 

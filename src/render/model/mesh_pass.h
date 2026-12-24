@@ -55,6 +55,9 @@ public:
     bool emitPickPacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
                         rhi::PipelineStateHandle pickPipeline, const Matrix& viewProj,
                         const std::vector<Matrix>& matModel, uint16_t pickID);
+    // recordWireframePass 的 Build 版（D5 显示模式；恒静态 VB）
+    bool emitWireframePacket(rhi::DrawList& list, rhi::StepSlot slot, rhi::IRenderDevice* device,
+                             const Matrix& viewProj, const std::vector<Matrix>& matModel);
 protected:
     void ensureGpuResources(rhi::IRenderDevice* device);   // 惰性创建 RHI 资源
     bool ensureAnimResources(rhi::IRenderDevice* device);  // E6：骨骼资源独立惰性建
