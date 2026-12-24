@@ -13,6 +13,8 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <cstdlib>
+#include <crtdbg.h>
+#include <csignal>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -48,7 +50,21 @@ const char* argValue(int argc, char** argv, const char* name) {
 }
 } // namespace
 
+#ifdef _DEBUG
+// Debug CRT 断言（vector 越界等）→ SIGABRT → 崩溃回溯打印调用栈（--debug-log 时安装）
+static int AssertAbortHook(int, char*, int*) {
+    raise(SIGABRT);
+    return 1;
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifdef _DEBUG
+    // Debug 构建一律安装：CRT 断言（vector 越界等）默认弹模态对话框冻住进程，
+    // 且把多线程时序类越界伪装成「间歇性挂死」。钩子把断言转成 SIGABRT →
+    // 调试器直接断在越界点（VS Code F5 + cppvsdbg 可立即抓栈定位）。
+    _CrtSetReportHook2(_CRT_RPTHOOK_INSTALL, AssertAbortHook);
+#endif
     // --debug-log：stdout 无缓冲 + SIGABRT/SIGSEGV backtrace（崩溃定位手段）
     if (argValue(argc, argv, "debug-log")) {
         std::setvbuf(stdout, nullptr, _IONBF, 0);
