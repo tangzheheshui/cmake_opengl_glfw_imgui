@@ -13,10 +13,14 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 #include <cstdlib>
+#ifdef _WIN32
 #include <crtdbg.h>
+#endif
 #include <csignal>
+#ifdef _WIN32
 #include <windows.h>
 #include <dbghelp.h>
+#endif
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -52,9 +56,13 @@ const char* argValue(int argc, char** argv, const char* name) {
 }
 } // namespace
 
+#ifdef _WIN32
 #pragma comment(lib, "dbghelp.lib")
+#endif
 
-#ifdef _DEBUG
+// Debug CRT 断言钩子是 Windows CRT 专属（模态弹窗问题只存在于 MSVC Debug CRT）；
+// macOS/Linux 的 assert 直接打印并 abort，无需转换
+#if defined(_WIN32) && defined(_DEBUG)
 // Debug CRT 断言（vector 越界等）→ SIGABRT → 崩溃回溯打印调用栈（--debug-log 时安装）
 static void PrintAssertStack() {
     void* frames[32];
@@ -100,7 +108,7 @@ static int AssertAbortHook(int reportType, char* message, int*) {
 #endif
 
 int main(int argc, char** argv) {
-#ifdef _DEBUG
+#if defined(_WIN32) && defined(_DEBUG)
     // Debug 构建一律安装：CRT 断言（vector 越界等）默认弹模态对话框冻住进程，
     // 且把多线程时序类越界伪装成「间歇性挂死」。钩子把断言转成 SIGABRT →
     // 调试器直接断在越界点（VS Code F5 + cppvsdbg 可立即抓栈定位）。
@@ -166,6 +174,21 @@ int main(int argc, char** argv) {
     }
     if (argValue(argc, argv, "probe")) {
         initDesc.deviceDesc.probe = true;
+    }
+    // --pixel-probe="u,v;u,v"：指定屏幕点回读 RGBA+深度（归一化左上原点，与帧导出同向）
+    if (const char* pp = argValue(argc, argv, "pixel-probe")) {
+        const char* p = pp;
+        while (*p) {
+            float u, v;
+            if (std::sscanf(p, "%f,%f", &u, &v) == 2) {
+                initDesc.deviceDesc.pixelProbePoints.push_back({u, v});
+                while (*p && *p != ';') ++p;
+            } else { ++p; }
+            if (*p == ';') ++p;
+        }
+    }
+    if (const char* pf = argValue(argc, argv, "probe-frame")) {
+        initDesc.deviceDesc.probeFrame = std::atoi(pf);
     }
     // --validation=0：关验证层。性能基准必须关——验证层在每笔 vkCmd 上拿
     // shared_mutex，多线程录制被完全串行化（docs/架构设计.html 的验证层说明）；正确性由像素对比保障
