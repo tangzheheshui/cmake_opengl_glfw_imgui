@@ -151,6 +151,59 @@ bool Line::draw(rhi::IDeviceContext* cmd, const Matrix &mtx) {
     return true;
 }
 
+// ---- v5 DrawList：draw 的 Build 版 ----
+// 与 draw() 的差异仅在数据通路：draw 走上下文动态环（每帧上传），emit 把展开
+// 数据放进持久缓冲（脏时销毁重建——createBuffer 在 Build 期合法，ensure* 同例；
+// 数据/视口稳定后零每帧开销）。烘焙/视口条件逐行同源。
+bool Line::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot,
+                           rhi::IRenderDevice* device, const Matrix& viewProj) {
+    if (!device || m_points.empty() || m_indices.empty()) return false;
+    ensureGpuResources(device);
+
+    refreshViewport();
+    const bool needBake = m_rhiDirty
+        || m_rhiBakedViewportW != m_rhiViewportW
+        || m_rhiBakedViewportH != m_rhiViewportH;
+    if (needBake) {
+        rebuildExpandData();
+        m_rhiBakedViewportW = m_rhiViewportW;
+        m_rhiBakedViewportH = m_rhiViewportH;
+        m_rhiDirty = false;
+        if (m_rhiVB.valid()) device->destroyBuffer(m_rhiVB);
+        if (m_rhiIB.valid()) device->destroyBuffer(m_rhiIB);
+        rhi::BufferDesc vbd;
+        vbd.size  = static_cast<uint32_t>(m_rhiVerts.size() * sizeof(ExpandVertex));
+        vbd.usage = rhi::BUF_VERTEX;
+        vbd.initialData = m_rhiVerts.data();
+        m_rhiVB = device->createBuffer(vbd);
+        rhi::BufferDesc ibd;
+        ibd.size  = static_cast<uint32_t>(m_rhiIndices.size() * sizeof(unsigned int));
+        ibd.usage = rhi::BUF_INDEX;
+        ibd.initialData = m_rhiIndices.data();
+        m_rhiIB = device->createBuffer(ibd);
+    }
+    if (!m_rhiPipelineState.valid() || !m_rhiVB.valid() || !m_rhiIB.valid()) return false;
+
+    rhi::RenderStep& st = list.stepMutable(slot);
+    device->packStepUniform(m_rhiPipelineState, "uMatrixMVP",
+                            rhi::UniformValue::fromMat4(glm::value_ptr(Matrix::toMatrix(viewProj))), st);
+
+    rhi::DrawPacket p{};
+    p.pipeline    = m_rhiPipelineState;
+    p.vb          = m_rhiVB;
+    p.ib          = m_rhiIB;
+    p.indexCount  = static_cast<uint32_t>(m_rhiIndices.size());
+    {   // uColor：每对象 push 段（Vec3 → vec4 w=1，与 setUniform 约定一致）
+        uint8_t block[rhi::kPushObjectSize] = {};
+        if (device->packDrawUniform(m_rhiPipelineState, "uColor",
+                                    rhi::UniformValue::fromVec3(&m_color.x), block)) {
+            p.pushOff = list.allocator.allocPush(block, sizeof(block));
+        }
+    }
+    st.draws.push_back(std::move(p));
+    return true;
+}
+
 void Line::ensureGpuResources(rhi::IRenderDevice* device) {
     // 管线：D1 宽线着色器（vert_line_rhi / frag_line_rhi，GL/VK 各自变体同名）。
     // 展开后为三角形图元；线是细长条带，任何绕序都可能出现 → 关闭裁剪

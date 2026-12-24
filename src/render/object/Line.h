@@ -28,6 +28,9 @@ public:
     // 默认 3200x1800 = 本 app 默认窗口（1600x900）在 macOS Retina 2x 下的尺寸。
     void setViewportSizeHint(uint32_t w, uint32_t h) { m_rhiViewportHintW = w; m_rhiViewportHintH = h; }
     virtual bool draw(rhi::IDeviceContext* cmd, const Matrix &mtx) override;
+    // v5 DrawList：展开数据走持久缓冲（脏时销毁重建，createBuffer 在 Build 期合法）
+    bool emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot,
+                         rhi::IRenderDevice* device, const Matrix& viewProj) override;
 private:
     void ensureGpuResources(rhi::IRenderDevice* device);
     // ---- D1: 宽线展开路径 ----

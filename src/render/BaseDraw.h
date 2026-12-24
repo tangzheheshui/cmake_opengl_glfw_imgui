@@ -27,6 +27,14 @@ public:
     }
     virtual ~BaseDraw() = default;
     virtual bool draw(rhi::IDeviceContext* cmd, const Matrix &mtx) = 0;
+    // v5 DrawList：draw 的 Build 版（产 RenderStep/DrawPacket，不录命令）。
+    // 返回 false = 本对象类型未覆盖 emit（ScenePass 整帧回退闭包路径）——
+    // 逐类型迁移的接缝；全部类型覆盖后闭包路径删除（路线阶段 3）。
+    virtual bool emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot,
+                                 rhi::IRenderDevice* device, const Matrix& viewProj) {
+        (void)list; (void)slot; (void)device; (void)viewProj;
+        return false;
+    }
     virtual void update() {}
     virtual bool isClick(const glm::vec3 &worldStart, const glm::vec3 &worldEnd, float &fDeep) { return false; }
 public:

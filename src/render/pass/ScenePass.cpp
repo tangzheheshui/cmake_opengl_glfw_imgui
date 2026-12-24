@@ -369,10 +369,14 @@ bool ScenePass::emitSteps(rhi::DrawList& list, rhi::IRenderDevice* device,
         else
             opaque.push_back(obj);
     }
-    // 阶段 1 只 emit Model（Mesh 路径）；其它可绘制物整帧回退（保证逐像素一致）
-    for (auto& obj : scene->GetObjs()) {
-        if (!std::dynamic_pointer_cast<Model>(obj)) return true;   // true = 内容未覆盖，回退
-    }
+    // 逐对象产包（BaseDraw::emitScenePacket 虚分发；未覆盖类型返回 false
+    // → 整帧回退闭包，与资格门禁同语义——宁可回退不可近似）
+    auto emitList = [&](std::vector<std::shared_ptr<BaseDraw>>& objs, rhi::StepSlot slot) {
+        for (auto& obj : objs) {
+            if (!obj->emitScenePacket(list, slot, device, tileVP)) return true;   // true = 回退
+        }
+        return false;
+    };
 
     // ② 清屏 + 地面（固定槽 SS_Ground；本帧第一个默认帧缓冲步：首用转换由后端簿记）
     {
@@ -386,10 +390,7 @@ bool ScenePass::emitSteps(rhi::DrawList& list, rhi::IRenderDevice* device,
         emitGroundPacket(list, rhi::SS_Ground, device, tileVP, *settings);
     }
     // ③ 不透明（drawList 序 = 绘制序；块拆分由分发期的 secondary 承接）
-    for (auto& obj : opaque) {
-        if (auto model = std::dynamic_pointer_cast<Model>(obj))
-            model->emitScenePacket(list, rhi::SS_Opaque, device, tileVP);
-    }
+    if (emitList(opaque, rhi::SS_Opaque)) return true;
     // ④ 天空（drawSkyPass 开关同 legacy；单包步，uViewMat/uProjMat 进 stepPush）
     if (settings->drawSkyPass) {
         if (auto sky = scene->GetSkyBox())
@@ -397,9 +398,6 @@ bool ScenePass::emitSteps(rhi::DrawList& list, rhi::IRenderDevice* device,
     }
     // ⑤ 透明（排序已定；blend 变体由 emitScenePacket 的 opacity 判定走）
     list.stepMutable(rhi::SS_Transparent).allowParallel = false;   // blend 混合顺序敏感：secondary 有差异，串行
-    for (auto& obj : transparent) {
-        if (auto model = std::dynamic_pointer_cast<Model>(obj))
-            model->emitScenePacket(list, rhi::SS_Transparent, device, tileVP);
-    }
+    if (emitList(transparent, rhi::SS_Transparent)) return true;
     return true;
 }

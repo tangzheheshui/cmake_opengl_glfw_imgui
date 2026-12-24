@@ -3,6 +3,7 @@
 #include "Text.h"
 #include "FontManager.h"
 #include "RenderSystem.h"
+#include "rhi/IRenderDevice.h"
 #include "rhi/IDeviceContext.h"
 #include "log/LogMacros.h"
 #include "color/ColorSpace.h"
@@ -92,6 +93,36 @@ void CText::ensureGpuResources(rhi::IRenderDevice* device) {
     }
 }
 
+// 字形 quad 展开（draw / emitScenePacket 共用）：世界字形展开与 GL 遗留路径
+// 逐字段一致。返回非空 = 有可绘内容。
+void CText::rebuildVerts(class FontManager& font) {
+    m_rhiBuiltStr = m_str;
+    m_rhiVerts.clear();
+    float x = 0, y = 0;
+    const float z = 0.5f;
+    const uint32_t aw = font.sdfAtlasWidth();
+    const uint32_t ah = font.sdfAtlasHeight();
+    for (unsigned char c : m_str) {
+        const SdfGlyph* g = font.getSdfGlyph(c);
+        if (!g) continue;
+        const float xpos = x + g->bearingX * kTextScale;
+        const float ypos = y - (g->height - g->bearingY) * kTextScale;
+        const float w = g->width * kTextScale;
+        const float h = g->height * kTextScale;
+        const float u0 = static_cast<float>(g->u0) / aw, v0 = static_cast<float>(g->v0) / ah;
+        const float u1 = static_cast<float>(g->u1) / aw, v1 = static_cast<float>(g->v1) / ah;
+        // 与遗留路径同序：0=左上 1=右下 2=左下（三角形 0,1,2 / 0,3,1）
+        const float quad[4][5] = {
+            { xpos,     ypos + h, z, u0, v0 },
+            { xpos + w, ypos,     z, u1, v1 },
+            { xpos,     ypos,     z, u0, v1 },
+            { xpos + w, ypos + h, z, u1, v0 },
+        };
+        m_rhiVerts.insert(m_rhiVerts.end(), quad[0], quad[0] + 20);
+        x += static_cast<float>(g->advance) * kTextScale;
+    }
+}
+
 bool CText::draw(rhi::IDeviceContext* cmd, const Matrix &mtx) {
     auto& rs = RenderSystem::getInstance();
     auto* device = rs.rhiDevice();
@@ -101,33 +132,9 @@ bool CText::draw(rhi::IDeviceContext* cmd, const Matrix &mtx) {
     ensureGpuResources(device);
     if (!m_rhiBuilt) return false;
 
-    // 字符串变化才重建顶点（世界字形展开与 GL 遗留路径逐字段一致）
+    // 字符串变化才重建顶点
     if (m_rhiBuiltStr != m_str) {
-        m_rhiBuiltStr = m_str;
-        m_rhiVerts.clear();
-        float x = 0, y = 0;
-        const float z = 0.5f;
-        const uint32_t aw = font->sdfAtlasWidth();
-        const uint32_t ah = font->sdfAtlasHeight();
-        for (unsigned char c : m_str) {
-            const SdfGlyph* g = font->getSdfGlyph(c);
-            if (!g) continue;
-            const float xpos = x + g->bearingX * kTextScale;
-            const float ypos = y - (g->height - g->bearingY) * kTextScale;
-            const float w = g->width * kTextScale;
-            const float h = g->height * kTextScale;
-            const float u0 = static_cast<float>(g->u0) / aw, v0 = static_cast<float>(g->v0) / ah;
-            const float u1 = static_cast<float>(g->u1) / aw, v1 = static_cast<float>(g->v1) / ah;
-            // 与遗留路径同序：0=左上 1=右下 2=左下（三角形 0,1,2 / 0,3,1）
-            const float quad[4][5] = {
-                { xpos,     ypos + h, z, u0, v0 },
-                { xpos + w, ypos,     z, u1, v1 },
-                { xpos,     ypos,     z, u0, v1 },
-                { xpos + w, ypos + h, z, u1, v0 },
-            };
-            m_rhiVerts.insert(m_rhiVerts.end(), quad[0], quad[0] + 20);
-            x += static_cast<float>(g->advance) * kTextScale;
-        }
+        rebuildVerts(*font);
         if (!m_rhiVerts.empty()) {
             cmd->bindDynamicVertexBuffer(0, m_rhiVerts.data(),
                                          static_cast<uint32_t>(m_rhiVerts.size() * sizeof(float)));
@@ -154,6 +161,62 @@ bool CText::draw(rhi::IDeviceContext* cmd, const Matrix &mtx) {
     cmd->bindIndexBuffer(m_rhiIB);   // 索引布局固定（每字符 6 恒定），持久缓冲
     const uint32_t chars = static_cast<uint32_t>(m_str.size());
     cmd->drawIndexed(chars * 6);
+    return true;
+}
+
+// ---- v5 DrawList：draw 的 Build 版 ----
+// 与 draw() 的差异在数据通路：顶点走持久 VB（字符串变化时 updateBuffer——
+// 契约限 render pass 外调用，Build 期正合适），图集经 SRB 绑槽 0。
+// uniforms = 0（零块）：legacy 逐帧 setDrawConstants(zeroBlock) 同字节。
+bool CText::emitScenePacket(rhi::DrawList& list, rhi::StepSlot slot,
+                            rhi::IRenderDevice* device, const Matrix& viewProj) {
+    auto font = _fontMng.lock();
+    if (!device || !font) return false;
+    ensureGpuResources(device);
+    if (!m_rhiBuilt) return false;
+
+    if (m_rhiBuiltStr != m_str) {
+        rebuildVerts(*font);
+        if (!m_rhiVerts.empty()) {
+            // updateBuffer 是上下文方法（命令流语义）：Build 期录进本帧主命令
+            // 缓冲，先于 beginStep 的 render pass——执行序 = 更新先于绘制 ✓
+            if (auto* ctx = device->immediateContext()) {
+                ctx->updateBuffer(m_rhiVB, m_rhiVerts.data(),
+                                  static_cast<uint32_t>(m_rhiVerts.size() * sizeof(float)), 0);
+            }
+        }
+    }
+    if (m_rhiVerts.empty()) return true;   // 空串：无事可画（不产包，同 draw）
+
+    if (!m_rhiPipelineState.valid() || !m_rhiVB.valid() || !m_rhiIB.valid()) return false;
+    if (!m_rhiSrb.valid()) {   // 图集槽 0 绑定包（懒建一次；随设备存活）
+        rhi::ShaderBindingDesc sd{};
+        sd.textures[0]  = m_rhiAtlas;
+        sd.textureCount = 1;
+        m_rhiSrb = device->createShaderBinding(m_rhiPipelineState, sd);
+        if (!m_rhiSrb.valid()) return false;
+    }
+
+    rhi::RenderStep& st = list.stepMutable(slot);
+    device->packStepUniform(m_rhiPipelineState, "uMatrixMVP",
+                            rhi::UniformValue::fromMat4(viewProj.buffer()), st);
+
+    rhi::DrawPacket p{};
+    p.pipeline    = m_rhiPipelineState;
+    p.srb         = m_rhiSrb;
+    p.vb          = m_rhiVB;
+    p.ib          = m_rhiIB;
+    p.indexCount  = static_cast<uint32_t>(m_str.size()) * 6u;
+    {   // uColor：每对象 push 段（B3c：sRGB → 线性，同 draw）
+        float color[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+        color::srgbToLinear(color, 3);
+        uint8_t block[rhi::kPushObjectSize] = {};
+        if (device->packDrawUniform(m_rhiPipelineState, "uColor",
+                                    rhi::UniformValue::fromVec4(color), block)) {
+            p.pushOff = list.allocator.allocPush(block, sizeof(block));
+        }
+    }
+    st.draws.push_back(std::move(p));
     return true;
 }
 

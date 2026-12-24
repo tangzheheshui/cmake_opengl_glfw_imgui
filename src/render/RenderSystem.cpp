@@ -186,9 +186,9 @@ bool RenderSystem::drawListEligibleThisFrame() const {
     if (st.selectedId != 0) return diag("有选中");
     if (st.hoverEnabled && st.hoverId != 0) return diag("有悬停");
     if (!mCurScene) return diag("无场景");
-    for (auto& obj : mCurScene->GetObjs()) {
-        if (!std::dynamic_pointer_cast<Model>(obj)) return diag("含非 Model 可绘制物");
-    }
+    // 非 Model 可绘制物不再门禁拦截：Line/Text 已 emit（BaseDraw::emitScenePacket
+    // 虚分发），未覆盖类型由 emit 返回 false 在 emitSteps 内整帧回退——门禁与
+    // emit 覆盖判定合一，不再两处维护。
     return true;
 }
 
